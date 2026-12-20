@@ -12,8 +12,8 @@
 // are snapped to the nearest wall face of their room and turned into it by level.js, so they only need a point
 // within 0.3 m of the wall. Surface props take `y` = the top they stand on. Anything the story moves, hides or
 // animates has an id (CONTRACT2 "story-critical prop ids"); the rest is id-less and is batched with its room.
-// Nothing here is night-specific: mints, cups, the tray, the sheeted body, the linen cage and the extra wheelchairs
-// are spawned by the night scripts.
+// Nothing here is night-specific: mints, cups, the tray, the drip bag, the sheeted body on the slab, the cage Gideon
+// pulls and the extra wheelchairs are spawned by the night scripts.
 
 const PI = Math.PI;
 const N = 0, W = PI / 2, S = PI, E = -PI / 2;      // which way a prop's front looks
@@ -42,13 +42,17 @@ const SILL = 0.9;           // the casing under the window, level with the sill 
 
 const ROOM9 = [
   // --- the bed and what stands round it
-  { id: 'r9_bed', type: 'ward_bed', room: 'side_room_9', x: 57.8, z: 13.2, rot: W, opts: { state: 'backrest', cover: 'candlewick' } },
-  { id: 'r9_curtain', type: 'curtain_silhouette', room: 'side_room_9', x: 54, z: 11.475, rot: W, opts: { w: 3.95, side: 'right' } },
+  { id: 'r9_bed', type: 'ward_bed', room: 'side_room_9', x: 57.83, z: 13.2, rot: W, opts: { state: 'backrest', cover: 'candlewick' } },
+  // (lamp / projector are in the curtain's own frame — local x runs north, local z east — and are the lamp's bulb
+  //  and the point 13 m behind the cloth that props2.js recommends, so the cloth is right before the story sets it)
+  { id: 'r9_curtain', type: 'curtain_silhouette', room: 'side_room_9', x: 54, z: 11.475, rot: W,
+    opts: { w: 3.95, side: 'right', lamp: [-0.545, 1.12, 4.42], projector: [-2.125, 1.1, 13] } },
   { id: 'r9_bedside', type: 'bedside', room: 'side_room_9', x: 58.48, z: 12.12, rot: W },
   { id: 'r9_lamp_prop', type: 'lamp_fringed', room: 'side_room_9', x: 58.4, z: 12.0, y: BED_TOP },
-  { id: 'r9_photo', type: 'photo_frame', room: 'side_room_9', x: 58.59, z: 12.24, y: BED_TOP, rot: 2.45 },
+  // her photograph stands behind the lamp's foot, turned to the pillow, so that the lamp lights her face
+  { id: 'r9_photo', type: 'photo_frame', room: 'side_room_9', x: 58.62, z: 11.98, y: BED_TOP, rot: 2.62 },
   { id: 'r9_drip', type: 'iv_stand', room: 'side_room_9', x: 58.3, z: 14.15, rot: 0.6, opts: { bag: false } },
-  { id: 'r9_monitor', type: 'monitor', room: 'side_room_9', x: 58.58, z: 14.68, rot: W + 0.3 },
+  { id: 'r9_monitor', type: 'monitor', room: 'side_room_9', x: 58.57, z: 14.77, rot: W + 0.25 },
 
   // --- the armchair in the north-east corner, turned a little toward the bed, her blanket folded on the seat
   { id: 'r9_armchair', type: 'armchair', room: 'side_room_9', x: 58.2, z: 9.9, rot: S - 0.15 },
@@ -56,7 +60,7 @@ const ROOM9 = [
 
   // --- the window: curtained in the same chintz as the bed curtain, the wireless and the flowers on its ledge
   { type: 'window_night', room: 'side_room_9', x: 58.9, z: 16.2, rot: W, opts: { w: 1.6, blinds: 0, glow: false } },
-  { type: 'curtain_silhouette', room: 'side_room_9', x: 58.79, z: 16.2, rot: W, opts: { w: 2.0, h: 2.3, bottom: 0.96, glow: 0.22, lamp: [0, 1.5, 2.2] } },
+  { type: 'curtain_silhouette', room: 'side_room_9', x: 58.74, z: 16.2, rot: W, opts: { w: 2.0, h: 2.3, bottom: 0.96, glow: 0.22, lamp: [0, 1.5, 2.2] } },
   { type: 'cabinet_low', room: 'side_room_9', x: 58.62, z: 16.2, rot: W, opts: { w: 2.0 } },
   { id: 'r9_radio', type: 'radio_valve', room: 'side_room_9', x: 58.6, z: 15.65, y: SILL, rot: W + 0.12 },
   { id: 'r9_flowers', type: 'flowers_fresh', room: 'side_room_9', x: 58.58, z: 16.62, y: SILL },
@@ -78,7 +82,10 @@ const pipes = (x, length) => ({ type: 'pipes_overhead', room: 'b_corridor', x, z
 const BASEMENT = [
   ...[103, 108, 113, 118].map((x) => ({ type: 'caged_bulb', room: 'b_corridor', x, z: 13.5, rot: 0 })),
   pipes(102.575, 4.95), pipes(107.525, 4.95), pipes(112.475, 4.95), pipes(117.425, 4.95),
-  { type: 'pipe_run', room: 'b_corridor', x: 110, z: 12.1, rot: S, opts: { length: 19.8 } },
+  // a wall run on the north side, from the dead end to the dark stretch under the dead bulb: it stops short of the
+  // mortuary door because every door's sign hangs at exactly pipe height (2.45..2.61 m)
+  { type: 'pipe_run', room: 'b_corridor', x: 105.05, z: 12.1, rot: S, opts: { length: 9.9 } },
+  { type: 'vent_grille', room: 'b_corridor', x: 115.6, z: 12.1, rot: S },
   // the lift landing
   { id: 'lift_panel_b', type: 'elevator_panel', room: 'b_corridor', x: 119.9, z: 12.4, rot: W },
   { type: 'lift_indicator', room: 'b_corridor', x: 119.9, z: 13.5, rot: W, opts: { floor: 'B' } },
@@ -103,9 +110,10 @@ const MORTUARY = [
   // the slab's centre is exactly on anchor mort_table (the prop's origin is 0.125 m toward the foot): head south
   { id: 'mort_table', type: 'autopsy_table', room: 'mortuary', x: 110, z: 8.675, rot: 0 },
   { id: 'mort_trolley', type: 'body_trolley', room: 'mortuary', x: 107.2, z: 10.2, rot: 0 },
-  { id: 'mort_clipboard', type: 'clipboard', room: 'mortuary', x: 113.3, z: 11.9, y: 1.32, rot: N, wall: true,
+  { id: 'mort_clipboard', type: 'clipboard', room: 'mortuary', x: 113.3, z: 11.9, y: 1.34, rot: N, wall: true,
     opts: { hang: true, title: 'FRIDGE TEMPS, NIGHTS', lines: ["Porter's job.", '(HCA to cover this week. G.M.)'] } },
-  { type: 'drain', room: 'mortuary', x: 110.8, z: 7.55, rot: 0.1, opts: { stain: true } },
+  { type: 'drain', room: 'mortuary', x: 108.75, z: 8.8, rot: 0, opts: { stain: true, size: 0.38 } },
+  { type: 'floor_wet', room: 'mortuary', x: 109.0, z: 9.55, rot: 0.4, opts: { w: 1.3, d: 0.9, seed: 5 } },
   { type: 'pipe_run', room: 'mortuary', x: 110, z: 5.1, rot: S, opts: { length: 7.8 } },
   { type: 'hand_sink', room: 'mortuary', x: 113.9, z: 9.7, rot: W },
   { type: 'towel_dispenser', room: 'mortuary', x: 113.9, z: 9.05, rot: W },
@@ -114,11 +122,17 @@ const MORTUARY = [
 ];
 
 /* ------------------------------------------------------- the bed-lift car (B) */
-// 120..122.6 x 12.2..14.8, doors in the west wall.
+// 120..122.6 x 12.2..14.8, doors in the west wall. It is the same car as `lift_car` on level 4 (the ride is a
+// fade), so it is dressed exactly like dress_core.js dresses that one, moved by (+69, −7.5): the floor buttons
+// are where nights/common.js SPOTS.liftButtonsB expects them (east wall, z 12.85, 1.3 m up).
 
 const LIFT_B = [
-  { type: 'elevator_panel', room: 'b_lift_car', x: 120.55, z: 12.3, rot: S, opts: { text: 'FLOOR' } },
+  { type: 'elevator_panel', room: 'b_lift_car', x: 122.5, z: 12.85, rot: W, opts: { y: 1.3 } },
   { type: 'lift_indicator', room: 'b_lift_car', x: 120.1, z: 13.5, rot: E, opts: { floor: 'B' } },
+  { type: 'notice_a4', room: 'b_lift_car', x: 122.5, z: 13.85, rot: W,
+    opts: { title: 'BED LIFT', lines: ['Staff and porters only.', 'Max. load 1600 kg.', 'One bed, two attendants.', 'Lift serves: 4 \u2022 3 \u2022 2 \u2022 1 \u2022 G \u2022 B'], w: 0.3, h: 0.42, y: 1.5 } },
+  { type: 'vent_grille', room: 'b_lift_car', x: 121.95, z: 12.85, rot: 0, snap: false, opts: { mount: 'ceiling' } },
+  { type: 'wheel_lines', room: 'b_lift_car', x: 122.35, z: 13.5, rot: W, opts: { length: 2.1 } },
 ];
 
 export const PROPS = [...AIRLOCK, ...ROOM9, ...BASEMENT, ...MORTUARY, ...LIFT_B];

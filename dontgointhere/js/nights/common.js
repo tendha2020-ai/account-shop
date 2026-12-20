@@ -42,6 +42,11 @@
 //          await R.teaAtThree({ … });   await R.lightsToDay(reveal);   await R.clockOut({ lines });   await R.goHome();
 //        }
 //
+//   Need something on the ward BEFORE the fade-in (the check-in tableau, a prop, Gideon)? Dress first, then arrive:
+//        R.applyNightState();   …stage it…   const { dani } = await R.arrive({ state: false, lines: [...] });
+//   Doors that answer in words: `refuse(ctx, 'd_lift', SPECIAL.liftNotTasked)` (a locked door hides canOpen strings).
+//   Patients keep their signature pose until their obs are signed, then re-pose whenever unseen for 20 s
+//   (actor.repose = false stops it; actor.poses = [...] limits it). Mr. Okoro writes with `okoroWrites(ctx, 'N2-10')`.
 //   Dani between tasks: `daniTo(ctx, spot)`; she belongs on the Room 9 side of Casey (`eastOf(ctx, 1.6)`).
 //   Gideon is not on the ward outside scripted beats: ctx.spawn('gideon', null, anchor) … ctx.despawn('gideon').
 //   Room 9: story.js arms the outer door as "Locked. (Good.)" / "Listen" every night; `room9Window(ctx, …)` opens
@@ -61,7 +66,8 @@ export const SPOTS = {
   daniKiosk: { x: 11.75, z: 12.95, yaw: 2.2 },            // by the kiosk, the Room 9 side of whoever taps in
   daniCounter: { x: 13.0, z: 10.85, yaw: S },             // behind the station counter, facing the hall
   daniHallTreat: { x: 19.3, z: 13.3, yaw: W },            // in the hall by the treatment room, facing west
-  daniDoors: { x: 9.7, z: 20.5, yaw: W },                 // inside the ward doors, seeing you off
+  daniPorthole: { x: 8.78, z: 20.05, yaw: W },            // behind the north porthole of the ward doors, face in the glass
+  daniDoors: { x: 9.9, z: 20.3, yaw: W },                 // inside the ward doors, seeing you off
   daniStaffDoor: { x: 7.05, z: 14.6, yaw: -0.5 },         // just inside the staff-room door, holding it for you
   liftButtons: new THREE.Vector3(53.35, 1.3, 20.35),      // the floor buttons inside the car on level 4
   liftButtonsB: new THREE.Vector3(122.35, 1.3, 12.85),    // … and in the basement
@@ -80,6 +86,7 @@ export const SPOTS = {
  *   beds { n: ward_bed state }                              'made' | 'occupied' | 'rumpled' | 'stripped' | 'flat'
  *   curtains { n: 0..1 }      how far each bed's curtain is OPEN (default 1)
  *   headsEast                 sleeping heads turned toward Room 9 (from Tuesday)
+ *   (ctx.ward after applying: { monitors: { bed: loop }, byBed: { bed: actor }, vent, oxygen, mint })
  *   wheelchair { at, yaw }    where the wandering wheelchair stands
  *   mint { bed, kind }        the mint on tonight's victim's locker: 'mint' | 'humbug' | 'wrapper'
  *   board, fridge             whiteboard key (text.js BOARD), insulin vials in the fridge
@@ -151,7 +158,7 @@ export function applyNightState(ctx, n = ctx.night) {
   const st = NIGHT_STATE[n] || NIGHT_STATE[1];
   const level = ctx.level;
   ctx.state = st;
-  ctx.ward = ctx.ward || { monitors: {}, vent: null, oxygen: null, mint: null };
+  ctx.ward = ctx.ward || { monitors: {}, byBed: {}, vent: null, oxygen: null, mint: null };
 
   ctx.weather(st.weather);
   ctx.ambience(st.ambience, 3);
@@ -161,9 +168,9 @@ export function applyNightState(ctx, n = ctx.night) {
   ctx.light('R9_in_use', false, { instant: true });
 
   // doors: the lift, the fire stair and the ward doors answer in words (spec C, door schedule)
-  ctx.door('d_lift', { locked: true, canOpen: () => SPECIAL.liftNotTasked });
+  refuse(ctx, 'd_lift', SPECIAL.liftNotTasked);
   ctx.door('d_lift_b', { locked: true });
-  ctx.door('d_stair_b', { prompt: SPECIAL.stairB, onUse: (d) => { d.rattle('player'); return true; } });
+  refuse(ctx, 'd_stair_b', SPECIAL.stairB);
   for (const id in st.doors || {}) ctx.door(id, st.doors[id]);
 
   // beds, curtains, monitors
@@ -189,7 +196,9 @@ export function applyNightState(ctx, n = ctx.night) {
     } else {
       if (a.inBed) a.inBed(spec.bed, spec.pose || undefined);
       a.headTurn = st.headsEast && BEDS[spec.bed] && BEDS[spec.bed].head === 'n' ? 0.9 : 0;
+      a.repose = false;            // as you know them until their obs are done; after that they are never quite as you left them
     }
+    ctx.ward.byBed[spec.bed] = a;
   }
   for (const b of MONITOR_BEDS) {
     const on = occupied.has(b);
@@ -246,9 +255,50 @@ export function applyNightState(ctx, n = ctx.night) {
     if (st.bath.running) ctx.ward.bath = ctx.loop('bath_run', { at: 'bath_tub', volume: 0.8 });
     ctx.prop('floor_wet', { at: { x: 31.5, z: 14.75 }, opts: { w: 1.3, d: 0.8, seed: 4 } });        // creeping under the door
   }
+  placeReadables(ctx, n);
   if (typeof st.extra === 'function') st.extra(ctx);
   events.emit('story:state', { night: n });
   return st;
+}
+
+/**
+ * Things that can be read on any night ("Read"): { id, at: [prop id, anchor], doc: 'DOC-nn' | [docs cycled], from, to, y }.
+ * They sit below task prompts (priority 0), so they never get in the way of the job.
+ */
+export const READABLES = [
+  { id: 'read_locker6', at: ['locker6_note', 'locker6'], doc: 'DOC-01', y: 1.5 },
+  { id: 'read_notices', at: ['lobby_notice_noro', 'lobby_notice_closed'], doc: 'DOC-03', y: 1.5 },
+  { id: 'read_corkboard', at: ['corkboard'], doc: ['DOC-04'], to: 1, y: 1.5 },
+  { id: 'read_corkboard', at: ['corkboard'], doc: ['DOC-05', 'DOC-04'], from: 2, y: 1.5 },        // S22: the review notice
+  { id: 'read_board', at: ['whiteboard', 'board'], doc: 'BOARD', y: 1.6 },
+  { id: 'read_dial', at: ['station_phone'], doc: 'DOC-14', y: 1.15 },
+  { id: 'read_leaflet', at: ['rel_leaflets'], doc: 'DOC-10', y: 1.3 },
+];
+
+/** Register tonight's readables (applyNightState does). */
+export function placeReadables(ctx, n = ctx.night) {
+  for (const r of READABLES) {
+    if ((r.from && n < r.from) || (r.to && n > r.to)) continue;
+    const at = ctx.pos(r.at, r.y);
+    if (!at) continue;
+    let i = 0;
+    ctx.tap({
+      id: r.id, at, prompt: PROMPTS.read, priority: 0, radius: 1.9, angle: 0.4, once: false,
+      onUse: () => {
+        const docs = Array.isArray(r.doc) ? r.doc : [r.doc];
+        const d = docs[i++ % docs.length];
+        ctx.doc(d === 'BOARD' ? TEXT.boardNote((ctx.state && ctx.state.board) || n) : d);
+      },
+    });
+  }
+}
+
+/**
+ * A door that answers in words instead of opening: the prompt reads `text` and using it only rattles the handle.
+ * (door.canPlayerOpen strings are hidden behind "Locked." on a locked door, so this uses the prompt override.)
+ */
+export function refuse(ctx, doorId, text) {
+  return ctx.door(doorId, { locked: true, open: false, prompt: text, canOpen: null, onUse: (d) => { d.rattle('player'); return true; } });
 }
 
 /** The top of bed n's locker / table: where cups and mints are put down. */
@@ -292,6 +342,17 @@ export async function daniTo(ctx, spot, opts = {}) {
   return ok;
 }
 
+/**
+ * Mr. Okoro writes: the pad on his table shows the line's words (text.js LINES[id].pad) and the line is "said" as a
+ * pad subtitle. Returns the say() promise.   okoroWrites(ctx, 'N2-10', { wait: false })
+ */
+export function okoroWrites(ctx, id, opts = {}) {
+  const e = TEXT.line(id);
+  const api = ctx.api('pad_bed4');
+  if (e && e.pad && api && api.setText) api.setText(e.pad);
+  return ctx.say(id, opts);
+}
+
 /** Walk an actor toward the player and stop `dist` short (with a time limit; she speaks from where she got to). */
 export async function approach(ctx, actor, dist = 2.4, timeout = 7) {
   if (!actor || ctx.skipping) return;
@@ -324,15 +385,16 @@ export async function arrive(ctx, { wave = true, lines = [], variant = null, sta
   const st = state ? applyNightState(ctx) : ctx.state;
   const p = ctx.player;
   p.teleport('spawn');
-  const dani = ctx.spawn('dani', variant, 'wardDoor');
+  const dani = ctx.spawn('dani', variant, SPOTS.daniPorthole);
+  if (dani) dani.teleport(SPOTS.daniPorthole, W);
   ctx.door('d_ward', { locked: false, open: false, instant: true });
-  ctx.door('d_stair_a', { prompt: TEXT.wardDoorText(ctx.night), onUse: (d) => { d.rattle('player'); return true; } });
+  refuse(ctx, 'd_stair_a', TEXT.wardDoorText(ctx.night));
   await ctx.cardDone;
   ctx.mark('arrive', { at: 'spawn' });
   ctx.fade(0, 1.8);
   ctx.tutorial('move', 6);
   if (dani) {
-    if (wave) { dani.setAnim('wave'); dani.lookAt('player'); await ctx.sleep(2.8); }
+    if (wave) { dani.setAnim('wave'); dani.lookAt('player'); await ctx.sleep(2.4); }
     else await ctx.sleep(1.2);
     ctx.door('d_ward', { open: true, by: 'dani' });
     dani.setAnim('idle');
@@ -384,7 +446,8 @@ export async function handover(ctx, { lines = [], before = null } = {}) {
   ctx.mark('handover', { at: 'stFront' });
   ctx.objective(OBJ.meetDani, ['whiteboard', 'board_view']);
   daniTo(ctx, 'dani_board');
-  await ctx.until(() => ctx.player.room === 'nurses_station' && ctx.player.pos.z < 10.6);
+  // she starts as soon as you are in the station with her (no need to stand on a spot)
+  await ctx.until(() => ctx.player.room === 'nurses_station' && ctx.player.pos.z < 11.3);
   ctx.objective(OBJ.meetDani, null);
   ctx.waypoint(null);
   if (before) await before(ctx);
@@ -412,13 +475,13 @@ export async function obsRound(ctx, beds, perBedHook = null, { from = '21:00', t
   refresh();
   await Promise.all(beds.map(async (b) => {
     ctx.lamp('bed' + b, 'amber');
-    await ctx.tap({ id: 'obs_bed' + b, at: monitorAt(b), prompt: PROMPTS.takeObs, hold, y: 1.25 });
+    await ctx.tap({ id: 'obs_bed' + b, at: monitorAt(b), prompt: PROMPTS.takeObs, hold, y: 1.25, radius: 3.0 });     // reachable across the bed, from either side
     ctx.sound('beep', { at: monitorAt(b), volume: 0.6 });
     const r = perBedHook ? perBedHook(b, 'obs', ctx) : null;
     targets.set(b, ctx.pos(chartAt(b), 1.0));
     ctx.waypoints([...targets.values()]);
     if (r && typeof r.then === 'function') await ctx.wait(r, 20);
-    await ctx.tap({ id: 'chart_bed' + b, at: chartAt(b), prompt: PROMPTS.signChart, y: 1.0 });
+    await ctx.tap({ id: 'chart_bed' + b, at: chartAt(b), prompt: PROMPTS.signChart, y: 1.0, radius: 2.7 });
     const chart = ctx.api('chart_bed' + b);
     if (chart && chart.setSigned) chart.setSigned(true);
     ctx.sound('paper', { at: chartAt(b), volume: 0.7 });
@@ -427,6 +490,8 @@ export async function obsRound(ctx, beds, perBedHook = null, { from = '21:00', t
     left--;
     if (left > 0) { refresh(); ctx.clock(Math.round(t0 + (t1 - t0) * (beds.length - left) / beds.length), { gate: t1 + 1 }); }
     if (perBedHook) perBedHook(b, 'signed', ctx);
+    const pt = ctx.ward && ctx.ward.byBed && ctx.ward.byBed[b];
+    if (pt && pt.repose === false) pt.repose = true;
   }));
   ctx.objective(null);
   ctx.clock(to);
@@ -589,7 +654,7 @@ export async function mortuaryRun(ctx, hooks = {}, { holdSeconds = 2 } = {}) {
   await ctx.tap({ id: 'lift_call', at: callAt, prompt: PROMPTS.callLift, y: 1.25 });
   ctx.sound('elevator_ding', { at: callAt });
   { const pn = ctx.api('lift_panel_4'); if (pn && pn.setLit) pn.setLit(true); }
-  ctx.door('d_lift', { locked: false, canOpen: null, open: true });
+  ctx.door('d_lift', { locked: false, canOpen: null, prompt: null, onUse: null, open: true });
   ctx.waypoint(SPOTS.liftButtons);
   await ctx.tap({ id: 'lift_B', at: SPOTS.liftButtons, prompt: PROMPTS.liftB, enabled: () => p.room === 'lift_car', radius: 2.2, los: false });
   await ride(true);
@@ -611,7 +676,7 @@ export async function mortuaryRun(ctx, hooks = {}, { holdSeconds = 2 } = {}) {
   await ride(false);
   ctx.objective(null);
   await ctx.inZone('lift_out_4', { timeout: 30 });
-  ctx.door('d_lift', { open: false, locked: true, canOpen: () => SPECIAL.liftNotTasked });
+  refuse(ctx, 'd_lift', SPECIAL.liftNotTasked);
   ctx.door('d_lift_b', { open: false, locked: true, instant: true });
   if (hooks.onReturn) await hooks.onReturn(ctx);
 }
@@ -628,7 +693,8 @@ export async function mortuaryRun(ctx, hooks = {}, { holdSeconds = 2 } = {}) {
  *     shutDoor = true                  she shuts the staff-room door ("keeps the heat in")
  *     pour = true, onPour(ctx, { dani })   she goes to the kettle first; onPour is the moment she pours
  *     daniSeat = 'dani_seat_n1'        anchor she sits at (N2: 'dani_seat_n2', her back to the glass); null = she stands
- *     lines = []                       ids / hooks, said once the door is shut
+ *     lines = []                       ids / hooks, said once she is in the room (while she shuts the door and pours)
+ *     daniSpeed = 2.1                  how briskly she walks ahead to the staff room
  *     afterLines(ctx, { dani, spot, seatedAt })   the night's event at the table (awaited)
  *     releaseClock = '03:20', minSeat = 0 (seconds the seat holds at least)
  *     seat = {}                        extra ctx.seat options
@@ -637,7 +703,7 @@ export async function mortuaryRun(ctx, hooks = {}, { holdSeconds = 2 } = {}) {
  */
 export async function teaAtThree(ctx, o = {}) {
   const { objective = OBJ.tea, mark = 'tea', before = null, sitClock = '03:00', shutDoor = true, pour = true, onPour = null,
-    daniSeat = 'dani_seat_n1', lines = [], afterLines = null, releaseClock = '03:20', minSeat = 0, seat = {} } = o;
+    daniSeat = 'dani_seat_n1', lines = [], afterLines = null, releaseClock = '03:20', minSeat = 0, seat = {}, daniSpeed = 2.1 } = o;
   ctx.mark(mark, { at: 'h0' });
   const dani = ctx.cast.dani || null;
   if (before) await before(ctx, { dani });
@@ -645,7 +711,7 @@ export async function teaAtThree(ctx, o = {}) {
   ctx.objective(objective, seatAt);
   ctx.lamp('staff', 'amber');
   ctx.door('d_staff', { locked: false });
-  const inside = dani ? daniTo(ctx, SPOTS.daniStaffDoor, { face: false }) : Promise.resolve();
+  const inside = dani ? daniTo(ctx, SPOTS.daniStaffDoor, { face: false, speed: daniSpeed }) : Promise.resolve();   // she goes ahead, briskly
 
   await ctx.tap({ id: 'sit_down', at: seatAt, prompt: PROMPTS.sitDown, y: 1.0, radius: 2.3 });
   const a = ctx.anchor('staff_seat');
@@ -656,13 +722,10 @@ export async function teaAtThree(ctx, o = {}) {
   ctx.objective(null);
   if (sitClock) ctx.clock(sitClock);
 
-  let doorShut = () => {};
-  const shut = new Promise((resolve) => { doorShut = resolve; });
   const daniSits = (async () => {
-    if (!dani) { doorShut(); return; }
+    if (!dani) return;
     await ctx.wait(inside, 16);                           // she may still be on her way in
     if (shutDoor) { ctx.door('d_staff', { open: false, by: 'dani' }); await ctx.sleep(0.7); }
-    doorShut();
     if (pour) {
       await ctx.walk(dani, 'dani_kettle', { arriveYaw: N, timeout: 7 });
       if (onPour) onPour(ctx, { dani });
@@ -677,7 +740,7 @@ export async function teaAtThree(ctx, o = {}) {
       dani.lookAt('player');
     }
   })();
-  await ctx.wait(shut, 18);
+  await ctx.wait(inside, 16);                              // the talk starts as soon as she is in the room with you
   await play(ctx, lines);
   await ctx.wait(daniSits, 14);
   if (afterLines) await afterLines(ctx, { dani, spot, seatedAt });
@@ -740,7 +803,6 @@ export async function clockOut(ctx, { lines = [], before = null } = {}) {
 export async function goHome(ctx, { wave = true, onShut = null, hold = 3.2 } = {}) {
   ctx.mark('gohome', { at: 'wl_n' });
   const p = ctx.player, dani = ctx.cast.dani || null;
-  const doorPos = ctx.stand('wardDoor');
   ctx.objective(OBJ.goHome, new THREE.Vector3(8.2, 1.3, 20.5));
   if (dani) daniTo(ctx, SPOTS.daniDoors);
   let used = false;
@@ -751,14 +813,14 @@ export async function goHome(ctx, { wave = true, onShut = null, hold = 3.2 } = {
   await ctx.until(() => p.room === 'lift_lobby' && p.pos.x < 7.3);
   ctx.objective(null);
   ctx.door('d_ward', { prompt: TEXT.wardDoorText(ctx.night), onUse: () => true });
-  if (dani && doorPos) {
-    await ctx.walk(dani, { x: doorPos.x + 0.25, z: doorPos.z }, { arriveYaw: W, timeout: 3 });
+  if (dani) {
+    await ctx.walk(dani, SPOTS.daniPorthole, { arriveYaw: W, timeout: 3 });
     if (wave) dani.setAnim('wave');
     dani.lookAt('player');
   }
   ctx.door('d_ward', { open: false });
   if (!ctx.skipping) {
-    const eye = new THREE.Vector3(8.4, 1.5, 20.5);
+    const eye = new THREE.Vector3(8.3, 1.5, 20.05);
     if (p.lookTrack) p.lookTrack(eye, 0.9);
     ctx.onCleanup(() => p.lookTrack && p.lookTrack(null));
     await ctx.sleep(1.5);
@@ -836,6 +898,7 @@ export function ritual(ctx) {
     clockOut: (o) => clockOut(ctx, o),
     goHome: (o) => goHome(ctx, o),
     room9Window: (o) => room9Window(ctx, o),
+    refuse: (doorId, text) => refuse(ctx, doorId, text),
     daniTo: (spot, o) => daniTo(ctx, spot, o),
     play: (lines, o) => play(ctx, lines, o),
   };

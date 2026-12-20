@@ -11,6 +11,7 @@
 // Story-critical ids placed here (CONTRACT2): bath, bath_curtain, wheelchair_main, resus_dummy,
 // store_cupboard, lift_panel_4, lift_indicator_4, key_switch_4, pa_handset.
 // Nothing night-specific lives here (mints, cups, wet patches, extra wheelchairs, the cage Gideon pulls).
+// Two entries hang on door leaves (`door`, `side`, `dx` from the hinge): the bathroom's ENGAGED plate and DOC-16.
 
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
 
@@ -74,7 +75,7 @@ const BATHROOM = [
   wall('notice_a4', 'bathroom', 33.9, 18.2, { title: 'BATH HOIST', lines: ['Two staff at all times.', 'Check the water: 38\u00b0C, no hotter.', 'Never leave a patient in the bath.', 'Turn the taps OFF.'], w: 0.3, h: 0.42, y: 1.5 }),
   wall('vent_grille', 'bathroom', 30.4, 20.9),
   // the ENGAGED slider on the hall face of the door
-  { type: 'door_plate', room: 'corr_main', door: 'd_bath', side: 'a', dx: 0.8, y: 0, opts: { text: 'ENGAGED', w: 0.17, y: 1.22 } },
+  { type: 'door_plate', room: 'corr_main', x: 31.5, z: 15, rot: 0, door: 'd_bath', side: 'a', dx: 0.8, y: 0, opts: { text: 'ENGAGED', w: 0.17, y: 1.22 } },
 ];
 
 /* ---------------------------------------------------------- relatives' room */
@@ -165,7 +166,7 @@ const SERVICE = [
   wall('lift_indicator', 'service_lobby', 50.9, 21.0, { floor: '4' }, { id: 'lift_indicator_4' }),
   wall('pa_handset', 'service_lobby', 50.9, 19.0, null, { id: 'pa_handset' }),
   // DOC-16, on the fire door itself
-  { type: 'notice_a4', room: 'service_lobby', door: 'd_stair_b', side: 'a', dx: 0.49, y: 0,
+  { type: 'notice_a4', room: 'service_lobby', x: 48, z: 24, rot: 0, door: 'd_stair_b', side: 'a', dx: 0.49, y: 0,
     opts: { style: 'warning', lines: ['FIRE EXIT', 'STAIR B', 'PUSH BAR TO OPEN', 'THIS DOOR IS ALARMED'], w: 0.3, h: 0.42, y: 1.52, tilt: 0 } },
   // linen cage parking, west of the fire door (the anchor cage_park is the empty slot beside this one)
   put('linen_cage', 'service_lobby', 47.02, 23.33, S),

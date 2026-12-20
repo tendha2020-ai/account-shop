@@ -44,7 +44,6 @@ const hallProps = [
   hall('notice_a4', 11.42, 14.9, 0, { opts: { title: 'ALL STAFF', lines: ['Clock IN and OUT at the', 'TIMEKEEPER terminal.', '', 'Bank staff: temp badges from', 'the nurse in charge.', '', 'No badge, no pay.  Payroll'], y: 1.52 } }),
   // the card clock it replaced is still on the wall opposite the station; nobody ever took it down
   hall('time_clock', 14.72, 14.9, 0, { opts: { time: '04:52', y: 1.42 } }),
-  hall('notice_a4', 14.72, 14.9, 0, { opts: { lines: ['OUT OF USE', 'Use the kiosk.', 'Estates'], w: 0.15, h: 0.11, y: 1.93, tilt: -0.04 } }),
   hall('noticeboard', 18.2, 14.9, 0, { opts: { w: 1.3, h: 0.9, y: 1.66, seed: 7, sparse: 0.18 } }),
 
   // --- west end wall, either side of the staff-room door
@@ -131,12 +130,11 @@ const stationProps = [
   st('clipboard', 14.74, 6.4, 0.5, { y: TOP.worktop }),
   st('plant', 8.38, 6.38, 0.6, { opts: { seed: 3 } }),
 
-  // --- west wall: the admin desk with the terminal, notices above it
+  // --- west wall: the admin desk with the terminal
   st('desk_office', 8.47, 9.1, E),
   st('computer', 8.42, 8.86, E, { id: 'station_computer', y: TOP.desk }),
   st('file_box', 8.4, 9.56, E, { y: TOP.desk, opts: { open: true } }),
   st('chair', 9.32, 8.9, W + 0.35),
-  st('noticeboard', 8.1, 7.55, 0, { opts: { w: 1.1, h: 0.85, y: 1.6, seed: 31 } }),
 
   // --- east wall: the notes cupboard, the locked door through to the treatment room
   st('cabinet_tall', 15.655, 7.55, W, { opts: { doors: 'solid', seed: 2 } }),

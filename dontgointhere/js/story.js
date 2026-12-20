@@ -22,13 +22,14 @@
 //   time      sleep(s)  until(fn, timeout)  after(s, fn)  every(s, fn)  event(name, filter)  on(name, fn)
 //             wait(promise, timeout?)   ← wrap EVERY promise that does not come from ctx (actor.goTo, hud.*, audio.*)
 //   speech    say(id | [ids] | { who, text }, { actor, mode, wait = true, seconds })   think(id)   pa(id)   look(text)
-//   goals     objective(text | null, target?)   waypoint(target | [targets] | null, label?)
+//   goals     objective(text | null, target?)   waypoint(place | null, label?)   waypoints([places], label?) (nearest wins)
 //             tap({ id, at, prompt, hold, radius, priority = 5, lamp, once = true, enabled, y, angle, los, onUse })
 //                → Promise (with .handle, .cancel(), .done)        lamp(id, 'off' | 'amber' | 'red')
 //             near(at, dist, { timeout })   inRoom(id, { timeout })   inZone(id, { timeout })   when(fn, timeout)
 //             lookAt(target, { angle = 0.35, dist = 30, fallback = 8 }) → Promise<bool>
 //   clock     clock('HH:MM', { tick, gate })   gates(['HH:MM', …])   atClock('HH:MM', fn)   clockText()
-//   things    item(id, on, count?)   flag(name, value?)   prop(type, { at, id, rot, y, opts })   removeProp(group)
+//   things    item(id, on, count?)   hasItem(id)   flag(name, value?)   prop(type, { at, id, rot, y, opts })   removeProp(group)
+//             hold(group | null)  (carry a prop in the hand, lower right)   place(group, x, y, z, yaw)   stand(at) → { x, z, yaw }
 //             api(propId) → the prop's userData.api or null     propGroup(id)     touch(group) (remember its place)
 //             pos(at, y?) → Vector3 | null (prop id, then anchor)     anchor(name) → { pos, yaw } | null
 //             door(id, { locked, open, ajar, prompt, canOpen, onUse, enabled, instant })   light(id, on, opts)
@@ -36,8 +37,9 @@
 //   people    cast.dani / .gideon / .pym / .edie / .okoro / .aggie / .unknown      spawn(id, variant?, anchor?)
 //             despawn(id)    walk(actor, to, opts) → Promise<bool> (goTo with a fallback teleport)
 //   staging   cutscene(async fn)   seat(anchor, opts) → spot   unseat()   fade(to, seconds)   card(text, opts)
-//             terminal(night | lines, opts)   doc(id)   tutorial(key)   ending(id, { variant })   checkpoint(tag?)
-//   systems   dread(v)   dreadSetup({ floor, cap, gideon })   bubble(force | null)   weather(kind)
+//             terminal(night | lines, opts)   doc(id)   tutorial(key)   toast(text)   ending(id, { variant })   checkpoint(tag?)
+//             cardDone (promise: the night card has gone)   skipIntro
+//   systems   dread(v)   dreadSetup({ floor, cap, gideon })   bubble(force | null)   weather(kind)   ambience(mood)
 //             lights.setHall(deadFromEast, flickerIndex)   lights.day()   lights.night()   lights.eve()
 //   debug     mark(label, { at, yaw })   onCleanup(fn)
 //
@@ -45,7 +47,7 @@
 // or is an objective the player can always complete; nothing awaited survives stop(); stop() puts doors, lights,
 // lamps, moved props, the player and the mix back to the level's defaults.
 
-import { THREE, G, events, setState, createScope, writeSave, clamp, clamp01, lerp, angleDelta } from './core.js';
+import { THREE, G, events, setState, createScope, writeSave, clamp, clamp01, lerp } from './core.js';
 import * as audio from './audio.js';
 import { fx, lights as fixtureApi } from './render.js';
 import { addInteractable, removeInteractable, listInteractables, isEnabled } from './interact.js';
@@ -91,7 +93,7 @@ const clockString = (t) => pad2(Math.floor(t / 60) % 24) + ':' + pad2(Math.floor
 export function lineSeconds(text) {
   const n = String(text || '').length;
   const cards = Math.max(1, Math.ceil(n / 90));
-  return clamp(0.95 * cards + n * 0.052, 1.7, 11);
+  return clamp(0.75 * cards + n * 0.048, 1.5, 10);
 }
 
 const warned = new Set();
@@ -130,7 +132,7 @@ export function initStory() {
     fade: null,
     marks: [], mark: null, skipTarget: null, skipping: false,
     sayChain: Promise.resolve(),
-    touched: new Map(), lamps: new Map(), loops: new Set(), props: new Set(), actors: new Set(), taps: new Set(),
+    startFlags: null, touched: new Map(), lamps: new Map(), loops: new Set(), props: new Set(), actors: new Set(), taps: new Set(),
     chair: null, poseT: 0, okoroLook: false,
     baseFov: 0, fovOn: false,
   };
@@ -560,7 +562,7 @@ export function initStory() {
   }
   function updateChair(dt) {
     const c = S.chair, p = player(), l = level();
-    if (!c || c.turned || !c.group || !c.group.visible || !p || !l) return;
+    if (!c || c.turned || !c.group || !c.group.visible || !p || !l || G.night < 2) return;      // Monday is left alone
     c.group.getWorldPosition(_v);
     if (l.roomAt(_v.x, _v.z) !== 'corr_main') return;
     const room = p.room && l.rooms ? l.rooms.get(p.room) : null;
@@ -615,7 +617,7 @@ export function initStory() {
   function speak(who, text, { actor = null, mode = null, seconds = 0, thought = false, pad = false, style = null } = {}) {
     if (!text || S.skipping) return Promise.resolve();
     const scope = S.scope;
-    const secs = seconds > 0 ? seconds : lineSeconds(text);
+    const secs = seconds > 0 ? seconds : Math.max(lineSeconds(text), pad ? 3.0 : 0);
     const h = hud();
     if (thought) {
       if (h && h.thought) h.thought(text, { seconds: secs });
@@ -635,7 +637,7 @@ export function initStory() {
       }
       if (a && a.lookAt && who !== 'CASEY' && !a.bedPose && a.autoLook !== false) safe(() => a.lookAt('player'));
     }
-    return scope ? scope.sleep(secs + 0.22) : Promise.resolve();
+    return scope ? scope.sleep(secs + 0.18) : Promise.resolve();
   }
   function sayOne(entry, opts) {
     let e = entry;
@@ -789,7 +791,8 @@ export function initStory() {
         const promise = new Promise((resolve) => { resolveFn = resolve; });
         promise.done = false;
         promise.cancel = () => end(false);
-        if (skipNow()) { finished = true; promise.done = true; resolveFn(true); promise.handle = null; return promise; }
+        // fast-forward: a task completes itself; a standing prompt (once: false — look texts, readables) is still put up
+        if (skipNow() && once) { finished = true; promise.done = true; resolveFn(true); promise.handle = null; return promise; }
         handle = addInteractable({
           id, pos, prompt, hold, radius, angle, priority, needsLOS: false, enabled: visible,
           onInteract: (h) => {
@@ -904,11 +907,14 @@ export function initStory() {
         const { at, ...rest } = o;
         if (at != null && !rest.pos) rest.pos = posOf(at, o.y ?? 1.2) || undefined;
         const h = safe(() => audio.loop(name, rest), null);
-        if (!h) return { stop() {}, setVolume() {}, setPos() {}, setRate() {} };
-        S.loops.add(h);
-        const stop = h.stop.bind(h);
-        h.stop = (fade) => { S.loops.delete(h); stop(fade); };
-        return h;
+        const w = {
+          stop(fade) { S.loops.delete(w); if (h) safe(() => h.stop(fade)); },
+          setVolume(v, ramp) { if (h) safe(() => h.setVolume(v, ramp)); },
+          setPos(v) { if (h && h.setPos) safe(() => h.setPos(v)); },
+          setRate(r) { if (h && h.setRate) safe(() => h.setRate(r)); },
+        };
+        if (h) S.loops.add(w);
+        return w;
       },
       wheelchair: setWheelchair,
 
@@ -1126,6 +1132,7 @@ export function initStory() {
     S.skipTarget = opts.skipTo || null;
     S.skipping = !!S.skipTarget;
     ctx.skipIntro = !!opts.skipIntro || S.skipping;
+    if (!opts.adhoc) S.startFlags = { night, flags: { ...G.flags } };
     if (opts.save !== false && !opts.adhoc) safe(() => writeSave({ night }));
     fx.fade = 1;
     lightsApi.eve({ instant: true });
@@ -1137,7 +1144,7 @@ export function initStory() {
     if (night > 1 || G.flags.badge) setItem('badge', true);
     if (night > 1 || G.flags.mints) setItem('mint', true, G.flags.mints > 1 ? G.flags.mints : undefined);
     if (kit) setItem('torch', true);
-    if (p) p.hasFlashlight = kit;
+    if (p) { safe(() => p.setFlashlight && p.setFlashlight(false, { silent: true })); p.hasFlashlight = kit; }
     events.emit('night:start', { night });
 
     // the night card runs while the script dresses the ward behind it
@@ -1226,11 +1233,17 @@ export function initStory() {
     /** Begin a night: 1..5. opts { skipIntro (no card), skipTo (a ctx.mark label), save = true }. */
     start(night = 1, opts = {}) { begin(night, null, opts); },
     stop,
-    restartNight() { begin(G.night || 1, null, {}); },
+    /** The night again from its card, with the flags it started with (what the night granted is taken back). */
+    restartNight() {
+      const n = G.night || 1;
+      if (S.startFlags && S.startFlags.night === n) { for (const k of Object.keys(G.flags)) delete G.flags[k]; Object.assign(G.flags, S.startFlags.flags); }
+      begin(n, null, {});
+    },
     update,
     /** Restart the current night fast-forwarded to a mark. Returns false when no night was ever started. */
     skipTo(label, night = G.night || 1) {
       if (!label) return false;
+      if (S.startFlags && S.startFlags.night === night) { for (const k of Object.keys(G.flags)) delete G.flags[k]; Object.assign(G.flags, S.startFlags.flags); }
       begin(night, null, { skipTo: String(label) });
       return true;
     },

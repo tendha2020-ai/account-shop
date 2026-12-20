@@ -5,7 +5,7 @@
 
 import { THREE, G } from '../core.js';
 import * as TEXT from '../text.js';
-import { ritual, SPOTS, daniTo } from './common.js';
+import { ritual, SPOTS, daniTo, okoroWrites, lockerTop } from './common.js';
 
 const { OBJ, PROMPTS, seq } = TEXT;
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
@@ -23,6 +23,11 @@ export async function run(ctx) {
   const { pym, edie, okoro, aggie } = ctx.cast;
   if (pym) pym.setBedPose('sit_up');
 
+  { // Bed 8's locker: "Bare. Not even a carrier bag."
+    const top = lockerTop(ctx, 8);
+    if (top) ctx.tap({ id: 'look_bed8', at: new THREE.Vector3(top.x, top.y + 0.1, top.z), prompt: TEXT.LOOKS.bed8Locker, priority: 1, radius: 1.7, angle: 0.3, once: false });
+  }
+
   // Gideon at the station counter with the linen trolley, humming (the check-in tableau, and E1-03)
   const gideon = ctx.spawn('gideon', null, 'gideon_station');
   const trolley = ctx.prop('linen_trolley', { at: 'gideon_trolley_station', id: 'gideon_trolley', rot: E });
@@ -31,8 +36,9 @@ export async function run(ctx) {
   /* ------------------------------------------------------------------ E1-01: you made it */
   const { dani } = await R.arrive({
     state: false,
-    lines: ['N1-01', 'N1-02', 'N1-03', (c) => c.near(c.cast.dani, 3.4, { timeout: 6 }), 'N1-04',
-      (c) => { c.item('badge', true); c.flag('badge', true); c.sound('pickup'); }],
+    lines: ['N1-01', 'N1-02', 'N1-03', (c) => c.near(c.cast.dani, 3.4, { timeout: 4 }),
+      // the temp badge changes hands as she starts to explain it: nobody has to stand and wait for the end of the line
+      (c) => { c.item('badge', true); c.flag('badge', true); c.sound('pickup'); c.say('N1-04', { wait: false }); }],
   });
 
   /* ------------------------------------------------------------------ E1-02: clock in */
@@ -47,7 +53,8 @@ export async function run(ctx) {
   await ctx.say('N1-08');
   ctx.item('mint', true); ctx.flag('mints', 1); ctx.sound('wrapper');                 // S10: Casey got one first
   if (gideon) gideon.setAnim('idle', { fade: 0.5 });
-  await ctx.say(['N1-09', 'N1-10', 'N1-11']);
+  await ctx.say(['N1-09', 'N1-10']);
+  ctx.say('N1-11', { wait: false });                   // said as he takes hold of the trolley: he is already leaving
 
   /* ------------------------------------------------------------------ E1-04: the trolley, the palm on the door */
   let ruleStarted = false;
@@ -83,41 +90,45 @@ export async function run(ctx) {
   await R.handover({
     lines: [
       ...seq('N1-12', 'N1-17'),
-      async (c) => {                                    // she steps out to the mouth of the station and points down the hall
+      async (c) => {                                    // "One rule." — she steps out to the mouth of the station and points down the hall
         ruleStarted = true;
-        if (!dani) return;
-        await c.walk(dani, { x: 14.6, z: 12.85 }, { arriveYaw: E, timeout: 6 });
-        dani.autoLook = false;
-        dani.setAnim('point', { fade: 0.3 });
-        dani.lookAt(V(47.9, 1.5, 13.5));
+        const line = c.say('N1-18');
+        if (dani) {
+          dani.autoLook = false;
+          await c.walk(dani, { x: 14.6, z: 12.85 }, { arriveYaw: E, timeout: 6 });
+          dani.setAnim('point', { fade: 0.3 });
+          dani.lookAt(V(47.9, 1.5, 13.5));
+        }
+        await line;
       },
-      'N1-18', 'N1-19',
+      'N1-19',
       (c) => { if (dani) { dani.setAnim('idle', { fade: 0.4 }); dani.autoLook = true; dani.lookAt('player'); } },
       'N1-20',
       async (c) => {                                    // S8: the wristband printer whirs; she pockets the band
         const pr = c.api('wristband_printer');
         if (pr && pr.print) pr.print();
         c.sound('printer', { at: printerAt, y: 1.15 });
-        const line = c.say('N1-21');
-        if (dani) {
+        c.say('N1-21', { wait: false });
+        c.after(3.4, () => {                            // "Here. Torch." — the round can start while she is still talking
+          p.hasFlashlight = true;
+          c.flag('torch', true);
+          c.item('torch', true);
+          c.sound('pickup');
+          c.tutorial('torch', 5);
+          c.tutorial('lamps', 6);
+        });
+        (async () => {
+          if (!dani) return;
           await c.walk(dani, { x: 9.45, z: 10.6 }, { arriveYaw: 2.6, timeout: 7 });
           if (pr && pr.take) pr.take();
           c.sound('paper', { at: printerAt, y: 1.15, volume: 0.6 });
-          dani.face && c.wait(dani.face('player', 0.4), 1.5);
-        }
-        await line;
-      },
-      (c) => {                                          // "Here. Torch."
-        p.hasFlashlight = true;
-        c.flag('torch', true);
-        c.item('torch', true);
-        c.sound('pickup');
-        c.tutorial('torch', 5);
-        c.tutorial('lamps', 6);
+          await c.sleep(1.6);
+          daniTo(c, SPOTS.daniCounter);
+        })();
+        await c.sleep(3.5);
       },
     ],
   });
-  daniTo(ctx, SPOTS.daniCounter);
 
   /* ------------------------------------------------------------------ E1-06 / E1-07: obs round (5) */
   let signed = 0;
@@ -125,14 +136,14 @@ export async function run(ctx) {
     if (phase === 'signed') { if (++signed === 3 && dani) daniTo(c, SPOTS.daniHallTreat); return; }
     switch (bed) {
       case 1:
-        if (pym) { pym.repose = false; pym.setBedPose('wave'); c.after(3.2, () => pym.setBedPose('sit_up')); }
+        if (pym) { pym.setBedPose('wave'); c.after(3.2, () => { if (pym.bedPose === 'wave') pym.setBedPose('sit_up'); }); }
         c.say(['N1-22', 'N1-23'], { wait: false });
         break;
       case 2:
-        if (edie) { edie.repose = false; edie.setBedPose('sit_up'); }
+        if (edie) edie.setBedPose('sit_up');
         c.say('N1-24', { wait: false });
         break;
-      case 4: c.say('N1-25', { wait: false }); break;
+      case 4: okoroWrites(c, 'N1-25', { wait: false }); break;
       case 6: c.say(['N1-26', 'N1-27', 'N1-28'], { wait: false }); break;
       case 8: c.say('N1-29', { wait: false }); break;
       default: break;
@@ -182,7 +193,7 @@ export async function run(ctx) {
     if (panel && panel.setLamp) panel.setLamp(2, false);
     p.speedMul = 0.42; p.canRun = false;               // "Hold her arm, don't steer."
     ctx.onCleanup(() => { p.speedMul = 1; p.canRun = true; });
-    const letGo = ctx.skipping ? () => {} : edie.follow('player', { distance: 0.9, side: 1, speed: 0.8, maxSpeed: 1.1, haltWhenTargetHalts: true, waitBeyond: 6 });
+    const letGo = ctx.skipping ? () => {} : edie.follow('player', { distance: 0.95, side: 1, speed: 0.8, maxSpeed: 1.1, haltWhenTargetHalts: false, waitBeyond: 6 });
     ctx.onCleanup(letGo);
     ctx.objective(OBJ.ediesBell, 'bed2_side');
     ctx.after(2.5, () => ctx.say(['N1-35', 'N1-36', 'N1-37'], { wait: false }));      // S14: the wireless
@@ -213,7 +224,7 @@ export async function run(ctx) {
   ctx.clock('02:55');
   ctx.fade(0, 0.9);
   await ctx.sleep(0.5);
-  await ctx.say('N1-38');
+  ctx.say('N1-38', { wait: false });                   // she says it over her shoulder, already on her way to put the kettle on
 
   await R.teaAtThree({
     mark: 'tea_sit',
@@ -281,7 +292,10 @@ export async function run(ctx) {
   });
 
   /* ------------------------------------------------------------------ E1-19: clock out, go home */
-  await R.clockOut({ before: (c) => { if (dani) daniTo(c, { x: 11.6, z: 13.0 }); }, lines: ['N1-48', 'N1-49', 'N1-50'] });
+  await R.clockOut({
+    before: (c) => { if (dani) daniTo(c, { x: 11.6, z: 13.0 }); },
+    lines: [(c) => { c.say(['N1-48', 'N1-49', 'N1-50'], { wait: false }); }],     // "Go on, go home." — you may
+  });
   ctx.flag('night1', true);
   await R.goHome();
 }
