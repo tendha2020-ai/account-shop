@@ -1,7 +1,7 @@
 // main.js — boot, main loop, pause/menu flow and the debug API.
 
 import {
-  THREE, G, events, setState, loadSettings, loadSave, clearSave, tickTimers, clamp,
+  THREE, G, events, setState, loadSettings, loadSave, clearSave, tickTimers, clamp, createScope,
 } from './core.js';
 import * as render from './render.js';
 import * as input from './input.js';
@@ -13,6 +13,8 @@ import { buildLevel } from './level.js';
 import { initPlayer } from './player.js';
 import { initActors } from './actors.js';
 import { initStory } from './story.js';
+import { spawnCast } from './cast.js';
+import * as signature from './signature.js';
 import { listInteractables, getInteractable, trigger, isEnabled, promptOf } from './interact.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +25,9 @@ let lastNow = 0;
 let pausedFrom = 'playing';
 let menuT = 0;
 let booted = false;
+let demo = null;                 // the running window.__dgit.demo(), if any
+const mirror = { subtitle: null, thought: null, objective: null, items: [], clock: null };   // what the HUD was last told (debug state)
+const storyLog = [];             // the last 200 game events (window.__dgit.log)
 
 /* -------------------------------------------------------------------- boot */
 
@@ -43,8 +48,14 @@ function bootError(err) {
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
+/** The makers' signature (signature.js) is decoration: it must never be able to stop the boot. */
+function sign(step) {
+  try { signature[step]?.(); } catch (err) { console.warn('[signature] ' + step, err); }
+}
+
 async function boot() {
   loadSettings();
+  sign('signBootScreen');
   progress(0.08, 'Clocking in');
   await nextFrame();
 
@@ -64,6 +75,7 @@ async function boot() {
   await nextFrame();
 
   buildLevel();
+  sign('placeWorldSignatures');
   progress(0.62, 'Changing into uniform');
   await nextFrame();
 
@@ -81,6 +93,7 @@ async function boot() {
 
   wireUi();
   installDebug();
+  sign('mountSignature');
   showMenu();
 
   booted = true;
@@ -95,8 +108,32 @@ async function boot() {
 
 /* ---------------------------------------------------------------- UI flow */
 
+/** Put back to neutral everything a night may have bent (the story's stop() does its own tidying first). */
+function neutral() {
+  stopDemo();
+  timeScale = 1;
+  const fx = render.fx;
+  fx.fear = 0; fx.red = 0; fx.glitch = 0; fx.blur = 0; fx.flash = 0; fx.exposure = 1;
+  const p = G.player;
+  if (p) {
+    p.reset?.();
+    p.setFlashlight?.(false, { silent: true });
+    p.hasFlashlight = false;                     // as after a page load: each night's script hands the torch over (again)
+    if (p.torch) p.torch.intensity = 0;          // player.update does not run behind the menu
+  }
+  input.setRunToggle?.(false);
+  audio.setMuffle?.(0, 0.2);
+  audio.setHeartbeat?.(0, 0);
+  audio.setDread?.(0);
+  hud.setObjective?.(null);
+  hud.setChecklist?.(null);
+  hud.setClock?.(null);
+  hud.setItems?.([]);
+}
+
 function showMenu() {
   const save = loadSave();
+  neutral();
   setState('menu');
   input.setEnabled(false);
   input.setTouchVisible(false);
@@ -183,6 +220,7 @@ function wireUi() {
         audio.unlockAudio();
         hud.hidePause?.();
         audio.resume?.();
+        stopDemo();
         beginNight(clamp(e.night | 0, 1, 5));
         break;
       case 'pause': pause(); break;
@@ -194,7 +232,24 @@ function wireUi() {
         input.setEnabled(true);
         input.setTouchVisible(true);
         if (!G.isTouch) input.requestLock();
+        stopDemo();
         G.story.restartNight();
+        break;
+      case 'retry':            // ending screens, if the story forwards their choice as a ui event
+        audio.unlockAudio();
+        hud.hidePause?.();
+        audio.resume?.();
+        stopDemo();
+        beginNight(clamp((e.night | 0) || G.night || 1, 1, 5));
+        break;
+      case 'again':
+        audio.unlockAudio();
+        hud.hidePause?.();
+        audio.resume?.();
+        stopDemo();
+        clearSave({ keepEndings: true });
+        G.flags = Object.create(null);
+        beginNight(1);
         break;
       case 'quit':
       case 'title':
@@ -222,6 +277,17 @@ function wireUi() {
     }
   });
   window.addEventListener('blur', () => { if (G.state === 'playing' && !G.debug) pause(); });
+
+  // Lightning: audio.thunder() announces the flash and the picture answers, softly (and barely at all with
+  // "Reduce flashes" on). A double flicker, the second one weaker.
+  events.on('thunder', (e) => {
+    if (G.state !== 'playing' && G.state !== 'cutscene') return;
+    const k = clamp(e && e.intensity != null ? e.intensity : 0.8, 0, 1) * (G.settings.reduceFlashes ? 0.2 : 1);
+    render.fx.flash = Math.max(render.fx.flash, 0.07 + 0.13 * k);
+    setTimeout(() => {
+      if (G.state === 'playing' || G.state === 'cutscene') render.fx.flash = Math.max(render.fx.flash, 0.04 + 0.08 * k);
+    }, 140);
+  });
 }
 
 /* -------------------------------------------------------------- menu shot */
@@ -258,7 +324,7 @@ function frame(now) {
 
   input.updateInput?.();
 
-  if (G.state === 'playing' && input.pressed('pause')) pause();
+  if ((G.state === 'playing' || G.state === 'cutscene') && input.pressed('pause')) pause();
 
   if (dt > 0) {
     // large time scales (debug fast-forward) are sub-stepped so scripts and physics stay stable
@@ -271,6 +337,9 @@ function frame(now) {
       G.player.update(h);
       G.actors.update(h);
       G.level.update(h);
+      // a press (E, F) belongs to one step only: below 20 fps there are two steps per frame, and the torch
+      // would otherwise be switched on and straight off again
+      if (i === 0 && steps > 1) input.endFrame();
     }
     G.dt = dt;
   } else if (G.state === 'menu') {
@@ -294,22 +363,187 @@ function frame(now) {
 
 /* ------------------------------------------------------------------- debug */
 
+const pad2 = (n) => String(n | 0).padStart(2, '0');
+const r2 = (v) => +(+v || 0).toFixed(2);
+
+// Events that fire many times a second and say nothing about the story.
+const QUIET_EVENTS = new Set(['step', 'heartbeat', 'light:tick', 'settings', 'quality', 'pointerlock']);
+
+function logEvent(name, data) {
+  if (QUIET_EVENTS.has(name)) return;
+  if (name === 'ui' && data && data.action === 'gesture') return;
+  const rec = { t: r2(G.time), e: name };
+  if (data && typeof data === 'object') {
+    for (const k in data) {
+      const v = data[k];
+      if (v == null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') rec[k] = typeof v === 'number' ? r2(v) : v;
+      else if (v && v.isVector3) rec[k] = [r2(v.x), r2(v.z)];
+      else if (v && typeof v.id === 'string') rec[k] = v.id;
+    }
+  } else if (data !== undefined) rec.data = data;
+  storyLog.push(rec);
+  if (storyLog.length > 200) storyLog.splice(0, storyLog.length - 200);
+}
+
+/**
+ * Debug mirrors: remember what the HUD was last told (subtitle, thought, objective, items, clock) and keep
+ * a rolling log of game events. Nothing in the game reads these; they only feed window.__dgit.
+ */
+function installMirrors() {
+  const wrap = (name, before, after) => {
+    const raw = hud[name];
+    if (typeof raw !== 'function') return;
+    hud[name] = function (...args) {
+      let token;
+      try { token = before(...args); } catch { /* a mirror must never break the HUD */ }
+      const out = raw.apply(this, args);
+      if (after) { try { after(out, token); } catch { /* ignore */ } }
+      return out;
+    };
+  };
+  const line = (key) => [
+    (a, b) => {
+      const who = key === 'subtitle' ? a : null, text = key === 'subtitle' ? b : a;
+      return (mirror[key] = text == null || text === '' ? null : { who: who == null ? null : String(who), text: String(text), t: r2(G.time) });
+    },
+    (out, rec) => { if (rec && out && out.then) out.then(() => { if (mirror[key] === rec) mirror[key] = null; }, () => {}); },
+  ];
+  wrap('subtitle', ...line('subtitle'));
+  wrap('thought', ...line('thought'));
+  wrap('setObjective', (text) => { mirror.objective = text == null || text === '' ? null : String(text); });
+  wrap('setClock', (text) => { mirror.clock = text == null ? null : String(text); });
+  wrap('setItems', (items) => {
+    mirror.items = Array.isArray(items) ? items.map((i) => (i && (i.id || i.icon || i.label)) + (i && i.count > 1 ? ' x' + i.count : '')) : [];
+  });
+
+  const rawEmit = events.emit;
+  events.emit = (name, data) => { try { logEvent(name, data); } catch { /* ignore */ } return rawEmit(name, data); };
+}
+
+/* ---- the demo: Dani and Gideon on the real ward (window.__dgit.demo()) ---- */
+
+function stopDemo() {
+  if (!demo) return false;
+  const d = demo;
+  demo = null;
+  d.alive = false;
+  d.scope.cancel();
+  try { d.stopFollow?.(); } catch { /* gone */ }
+  for (const id of d.actorIds) {
+    const a = G.actors.get?.(id);
+    if (!a) continue;
+    try { a.hum?.(false); a.stopChase?.(); a.stop?.(); a.detachProp?.(); } catch { /* gone */ }
+    G.actors.remove(id);
+  }
+  if (d.trolley) { try { G.level.removeProp(d.trolley); } catch { /* gone */ } }
+  return true;
+}
+
+/** A free standing spot near the player and out of their way: behind them, else to one side, else the nearest free cell. */
+function spotNearPlayer(dist) {
+  const p = G.player, w = G.world;
+  const bx = Math.sin(p.yaw), bz = Math.cos(p.yaw);            // unit vector pointing behind the player
+  for (const [k, side] of [[dist, 0], [dist * 0.6, 0], [0.3, dist * 0.8], [0.3, -dist * 0.8], [0, 1.2], [0, -1.2]]) {
+    const x = p.pos.x + bx * k + bz * side, z = p.pos.z + bz * k - bx * side;
+    if (G.level.roomAt(x, z) && w.circleFree(x, z, 0.42) && w.segmentClear(p.pos.x, p.pos.z, x, z)) return { x, z };
+  }
+  return G.nav.nearestFree?.(p.pos.x + bx * 0.8, p.pos.z + bz * 0.8) || { x: p.pos.x, z: p.pos.z };
+}
+
+/**
+ * Proof that actors + level + player work together, on whatever ward is loaded:
+ *   - Gideon pushes a linen trolley up and down the hall, humming, keys on every step, calling at Side Room 8
+ *     (he opens and closes its real door himself);
+ *   - Dani follows the player about 3.5 m behind, stops when they stop, opens doors after them;
+ *   - the player is handed the torch.
+ * opts: { night = 1, chase = false (Gideon drops the trolley and hunts the player instead), patients = false,
+ *         tp = anchor | [x, z] (where to put the player first) }.
+ * Uses the cast ids 'dani' and 'gideon', so it REPLACES the story's own two if a real night is running: meant
+ * for the empty ward (placeholder story) or for eyeballing. __dgit.demo(false) / demoStop() removes it again.
+ */
+function startDemo(opts = {}) {
+  if (opts === false) return stopDemo();
+  if (G.state === 'menu') { audio.unlockAudio(); beginNight(opts.night || 1); }
+  stopDemo();
+  const level = G.level, p = G.player;
+  const scope = createScope();
+  const d = demo = { alive: true, scope, actorIds: [], trolley: null, stopFollow: null, doors: [], laps: 0 };
+
+  if (opts.tp) { if (typeof opts.tp === 'string') p.teleport(opts.tp); else p.teleport({ x: opts.tp[0], z: opts.tp[1] }, opts.tp[2]); }
+  p.hasFlashlight = true;
+  hud.setItems?.([{ id: 'badge' }, { id: 'torch' }]);
+  hud.setClock?.('20:47');
+  scope.on('door', (e) => { if (e && e.by !== 'player' && e.by !== 'script') d.doors.push(r2(G.time) + ' ' + e.by + ' ' + e.action + ' ' + e.id); });
+
+  // --- Gideon and the trolley
+  const gideon = spawnCast('gideon', null, { x: 13.3, z: 13.45 });
+  d.actorIds.push('gideon');
+  gideon.yaw = -Math.PI / 2;
+  try {
+    d.trolley = level.spawnProp('linen_trolley', { id: 'demo_trolley', room: 'corr_main', x: 14.25, z: 13.45, rot: -Math.PI / 2 });
+  } catch (err) { console.warn('[demo] no trolley:', err); }
+
+  if (opts.chase) {
+    gideon.startChase(typeof opts.chase === 'object' ? opts.chase : {});
+  } else {
+    if (d.trolley) gideon.attachProp(d.trolley, { offset: { x: 0, z: -0.95 }, sound: 'wheel_loaded' });
+    gideon.hum(true);
+    (async () => {
+      const anim = d.trolley ? 'push' : 'walk';
+      const leg = async (to, o) => { if (!d.alive) return false; const ok = await gideon.goTo(to, o); if (d.alive) await scope.sleep(ok ? 0.4 : 1.5); return ok; };
+      while (d.alive) {
+        await leg('h_8', { anim });
+        await leg('room8', { anim, closeDoors: true });
+        if (d.alive) { gideon.hum(false); await scope.sleep(3); gideon.hum(true); }
+        await leg('h_c', { anim, closeDoors: true });          // far enough past the door to pull it shut behind him
+        await leg('h0', { anim });
+        if (d.alive) await scope.sleep(2);
+        d.laps++;
+      }
+    })().catch((err) => console.error('[demo]', err));
+  }
+
+  // --- Dani, at the player's shoulder
+  const dani = spawnCast('dani', null, spotNearPlayer(2.4));
+  d.actorIds.push('dani');
+  dani.face?.('player', 0.01);
+  d.stopFollow = dani.follow('player', { distance: 3.5, speed: 1.6, maxSpeed: 2.7, waitBeyond: 0 });
+
+  if (opts.patients) {
+    for (const id of ['pym', 'edie', 'okoro', 'aggie', 'unknown']) { if (spawnCast(id)) d.actorIds.push(id); }
+  }
+  return {
+    gideon: [r2(gideon.pos.x), r2(gideon.pos.z)], dani: [r2(dani.pos.x), r2(dani.pos.z)], trolley: !!d.trolley,
+    note: 'Gideon walks h0 <-> Side Room 8 with the trolley; Dani follows you. __dgit.demo(false) stops it.',
+  };
+}
+
 function installDebug() {
+  installMirrors();
   const api = {
     G,
     render, audio, input,
-    /** Teleport: anchor name or (x, z). */
+    /** Teleport: tp('anchor', yaw?) or tp(x, z, yaw?) or tp([x, z], yaw?). */
     tp(a, b, c) {
       if (typeof a === 'string') G.player.teleport(a, b);
+      else if (Array.isArray(a)) G.player.teleport({ x: a[0], z: a[1] }, b);
+      else if (a && typeof a === 'object') G.player.teleport(a, b);
       else G.player.teleport(new THREE.Vector3(a, 0, b), c);
+      render.lights.snap?.();
       return api.state();
     },
+    /** Start (or restart at) a night, from the menu or mid-game. */
     start(night = 1) {
+      night = clamp(night | 0 || 1, 1, 5);
       if (G.state === 'menu') { audio.unlockAudio(); beginNight(night); } else {
-        G.story.stop(); hud.hidePause?.(); setState('playing'); input.setEnabled(true); G.story.start(night);
+        stopDemo();
+        G.story.stop(); hud.hidePause?.(); audio.resume?.(); setState('playing');
+        input.setEnabled(true); input.setTouchVisible(true);
+        G.story.start(night);
       }
       return true;
     },
+    /** Restart the night fast-forwarded to a ctx.mark('label') beat (story.js). */
     skipTo(label) { return G.story.skipTo ? G.story.skipTo(label) : false; },
     /** Fire an interactable by id regardless of distance. */
     use(id) {
@@ -317,29 +551,56 @@ function installDebug() {
       if (!h) return false;
       return trigger(h);
     },
+    /** Complete a hold interactable by id (same as use: the hold is skipped). */
     hold(id) { return api.use(id); },
+    /** Enabled interactables with their prompt text. */
     prompts() {
       return listInteractables().filter(isEnabled).map((h) => ({ id: h.id, prompt: promptOf(h), hold: h.hold }));
     },
+    /** Time scale (0.1 .. 40); the simulation is sub-stepped. */
     fast(mult = 1) { timeScale = clamp(+mult || 1, 0.1, 40); return timeScale; },
-    menu() { G.story.stop(); showMenu(); },
+    /** The last 200 game events, oldest first: { t, e: eventName, …payload }. */
+    log: storyLog,
+    menu() { G.story.stop(); audio.stopAll?.(0.3); showMenu(); return true; },
     pause, resume,
+    /** Dani + Gideon on the ward (see startDemo). demo(false) removes them. */
+    demo: startDemo,
+    demoStop: stopDemo,
+    get demoInfo() { return demo ? { laps: demo.laps, doors: demo.doors.slice(), actors: demo.actorIds.slice() } : null; },
+    /** Draw calls / triangles of the last frame and the rooms being drawn. */
+    perf() {
+      const s = render.stats();
+      return { drawCalls: s.drawCalls, triangles: s.triangles, tier: s.tier, scale: s.scale, fps: Math.round(s.fps), rooms: G.level.visibleRooms ? G.level.visibleRooms() : [] };
+    },
     state() {
-      const p = G.player;
-      const st = G.story.debugState ? G.story.debugState() : {};
+      const p = G.player, st = G.story;
+      const extra = st.debugState ? st.debugState() : {};
+      const c = st.clock;
+      const say = (m) => (m ? (m.who ? m.who + ': ' : '') + m.text : null);
       return {
+        ...extra,                                   // whatever the night director wants to add
         state: G.state,
         night: G.night,
-        time: +G.time.toFixed(2),
+        clock: extra.clock || mirror.clock || (c && c.h != null ? pad2(c.h) + ':' + pad2(c.m) : null),
+        objective: extra.objective ?? mirror.objective,
         room: p.room,
-        pos: [+p.pos.x.toFixed(2), +p.pos.z.toFixed(2)],
-        yaw: +p.yaw.toFixed(2),
+        pos: [r2(p.pos.x), r2(p.pos.z)],
+        yaw: r2(p.yaw),
+        pitch: r2(p.pitch),
+        dread: r2(st.dread),
         flags: { ...G.flags },
+        items: mirror.items.slice(),
+        prompts: listInteractables().filter(isEnabled).map((h) => h.id),
         actors: G.actors.all ? G.actors.all().map((a) => ({
-          id: a.id, pos: [+a.pos.x.toFixed(2), +a.pos.z.toFixed(2)], anim: a.character && a.character.anim, visible: a.visible !== false,
+          id: a.id, pos: [r2(a.pos.x), r2(a.pos.z)], anim: a.character && a.character.anim, room: a.room || null, visible: a.visible !== false,
         })) : [],
+        subtitle: say(mirror.subtitle),
+        thought: say(mirror.thought),
+        time: r2(G.time),
+        torch: { has: !!p.hasFlashlight, on: !!p.flashlight },
+        hidden: !!p.hidden,
+        seated: !!p.seated,
         stats: render.stats(),
-        ...st,
       };
     },
   };

@@ -1,7 +1,18 @@
 // hud.js — every piece of DOM UI in "Dont Go In There": main menu, pause, settings, how to play,
-// objective + checklist, prompt, reticle, subtitles, thoughts, title cards, clock, stamina, items,
-// waypoint, the document reader, toasts, endings, credits, flash text and the debug line.
+// objective + checklist, prompt, reticle + hold ring, subtitles, thoughts, title cards, clock, stamina,
+// items, waypoint, the document reader, the clock-in terminal, the clipping, the call bell, tutorial
+// cards, the threat pulse, the locker slats, toasts, endings, credits, flash text and the debug line.
 // Styles live in css/hud.css (class prefix "dg-"). Nothing here runs until initHud(root).
+//
+// API (G.hud): showMenu hideMenu showPause hidePause settingsPanel setObjective setChecklist setPrompt
+//   setReticle setHold (= setHoldProgress) subtitle thought setSpeakers titleCard setClock setStamina
+//   setItems setWaypoint showNote showTerminal showClipping showCallBell setThreat setSlats tutorial toast
+//   showEnding showCredits flashText setVisible debug update — plus the extras at the bottom of the file.
+//
+// Overlays that are read while the game goes on (note, terminal, clipping) hold input off through
+// input.setBlocked(), so a resume or a script calling setEnabled(true) cannot let the player walk off.
+// They close on tap / click / E / Enter / Space / Esc; with the mouse captured, Esc reaches us as the
+// 'pointerlock' event and any click closes.
 //
 // Timing: transient HUD text (subtitles, thoughts, title cards, toasts, flash text, typewriters) runs
 // on real time but freezes while G.state === 'paused'. Menus, notes, endings and credits never freeze.
@@ -42,6 +53,7 @@ const SPEAKERS = {
   switchboard: { name: 'Switchboard', color: C_SYSTEM, system: true },
   security: { name: 'Security', color: C_SYSTEM, system: true },
   margaret: { name: 'Margaret', color: C_SYSTEM, system: true },   // only ever a voice on the phone
+  'new starter': { name: 'New starter', color: '#c9cfc8' },
   '???': { name: '???', color: '#b9655e' },
   unknown: { name: '???', color: '#b9655e' },
 };
@@ -52,7 +64,6 @@ const ICONS = {
   keycard: '<rect x="2" y="3.5" width="12" height="9" rx="1"/><path d="M2 6.5h12M4.5 10h3"/>',
   key: '<circle cx="5" cy="8" r="2.6"/><path d="M7.6 8H14M11.5 8v2.4M13.4 8v1.8"/>',
   keys: '<circle cx="4.6" cy="9.6" r="2.3"/><path d="M6.9 9.6H13M10.8 9.6v2M12.4 9.6v1.5"/><circle cx="6.4" cy="4.6" r="1.9"/><path d="M8.3 4.6h5M11.6 4.6v1.6"/>',
-  flashlight: '<path d="M2 6.5h6l3-2h3v7h-3l-3-2H2z"/><path d="M4.6 8h1.8"/>',
   battery: '<rect x="2" y="5" width="11" height="6" rx="1"/><path d="M14.5 7v2M4.3 7v2M6.5 7v2M8.7 7v2"/>',
   note: '<path d="M4 2h6l2.5 2.5V14H4z"/><path d="M10 2v2.5h2.5M6 7.2h4.5M6 9.4h4.5M6 11.6h3"/>',
   pills: '<g transform="rotate(-32 8 8)"><rect x="2.5" y="5.7" width="11" height="4.6" rx="2.3"/><path d="M8 5.7v4.6"/></g>',
@@ -70,14 +81,36 @@ Object.assign(ICONS, {
   biscuits: '<circle cx="8" cy="8" r="5"/><path d="M6 6.4h.01M9.9 6.2h.01M8 8.6h.01M5.8 10h.01M10.2 9.8h.01" stroke-width="1.6"/>',
   glasses: '<circle cx="4.8" cy="9.2" r="2.3"/><circle cx="11.2" cy="9.2" r="2.3"/><path d="M7.1 9.2h1.8M2.6 8.6 3.7 5M13.4 8.6 12.3 5"/>',
 });
+// The things Casey actually carries (design spec I, "HUD"), drawn on a 20 px grid.
+const ICONS20 = {
+  badge: '<rect x="4.6" y="5.2" width="10.8" height="12.2" rx="1.2"/><path d="M8.3 5.2V3h3.4v2.2"/><circle cx="10" cy="9.7" r="1.9"/><path d="M7.1 14.3h5.8"/>',
+  mint: '<ellipse cx="10" cy="10" rx="3.5" ry="3.1"/><path d="M6.5 10 2.5 7.1v5.8zM13.5 10l4-2.9v5.8z"/><path d="M8.5 8.3c.3 1.2.3 2.2 0 3.4M11.5 8.3c.3 1.2.3 2.2 0 3.4"/>',
+  tray: '<path d="M2 11.8h16l-1.1 3.3a1.3 1.3 0 0 1-1.2.9H4.3a1.3 1.3 0 0 1-1.2-.9z"/><g transform="rotate(-22 9.4 7.2)"><rect x="6" y="6.1" width="6.6" height="2.3" rx=".5"/><path d="M12.6 7.25h2.6M4 7.25h2M4 6v2.5"/></g>',
+  cup: '<path d="M5.7 7.6h8.6l-.9 8.9a1 1 0 0 1-1 .9H7.6a1 1 0 0 1-1-.9z"/><path d="M4.7 5h10.6v2.6H4.7z" fill="currentColor"/><path d="M8.4 5V3.6h3.2V5"/>',
+  teeth: '<path d="M3.2 8.4c0-2.4 3-4 6.8-4s6.8 1.6 6.8 4v3c0 2.6-3 4.4-6.8 4.4s-6.8-1.8-6.8-4.4z"/><path d="M3.2 10h13.6M6.7 10V7.3M10 10V6.9M13.3 10V7.3M6.7 10v2.7M10 10v3.1M13.3 10v2.7"/>',
+  biscuits: '<circle cx="8.4" cy="11.4" r="5.5"/><path d="M11.6 5.4a5.5 5.5 0 0 1 4.9 9.4"/><path d="M6.4 9.6h.01M10.2 9.8h.01M8.3 12.1h.01M6.2 13.7h.01M10.5 13.6h.01" stroke-width="1.8"/>',
+  key: '<circle cx="5.9" cy="10" r="3.3"/><path d="M9.2 10h8.3M14.3 10v3M17 10v2.1"/><path d="M4.9 10h.01" stroke-width="1.8"/>',
+  glasses: '<circle cx="5.7" cy="8.8" r="2.9"/><circle cx="14.3" cy="8.8" r="2.9"/><path d="M8.6 8.5c.9-.7 1.9-.7 2.8 0"/><path d="M2.9 9.6c-.4 4.6 3.4 7.4 7.1 7.4s7.5-2.8 7.1-7.4" stroke-dasharray=".9 1.9"/>',
+  medal: '<path d="M5 2.4 10 8.8l5-6.4" stroke-dasharray=".9 1.9"/><circle cx="10" cy="13" r="4.4"/><circle cx="10" cy="11.6" r=".9"/><path d="M10 12.5v2.7M8.5 13.6h3"/>',
+  slipper: '<rect x="2.2" y="13.2" width="15.6" height="2.8" rx="1.4"/><path d="M8.6 13.2c.5-3.3 2.6-5.4 5-5.4 2.3 0 3.9 2 4.1 5.4"/><circle cx="12.3" cy="10.7" r="1.1"/>',
+  torch: '<path d="M2.4 8h7.3l3.1-2.3h4.8v8.6h-4.8L9.7 12H2.4z"/><path d="M5.3 10h2.3M12.8 5.7v8.6"/>',
+};
+// what each one is called when the caller gives no label
+const ITEM_LABELS = {
+  badge: 'Temp badge', mint: 'Mint', tray: 'Blue tray', cup: 'Black-lid cup', teeth: 'Teeth', biscuits: 'Biscuits',
+  key: 'Lift key', glasses: 'Glasses', medal: 'Medal', slipper: 'Slipper', torch: 'Torch',
+};
 // other spellings the story may use (compared lower-case, letters only)
 const ICON_ALIAS = {
-  card: 'keycard', torch: 'flashlight', paper: 'note', chart: 'clipboard', liftkey: 'key', wardkeys: 'keys',
-  tempbadge: 'badge', blacklidcup: 'cup', blacklid: 'cup', bluetray: 'tray', biscuit: 'biscuits', mints: 'mint',
+  card: 'keycard', flashlight: 'torch', paper: 'note', chart: 'clipboard', liftkey: 'key', wardkeys: 'keys',
+  tempbadge: 'badge', blacklidcup: 'cup', blacklid: 'cup', cupblack: 'cup', bluetray: 'tray', biscuit: 'biscuits',
+  mints: 'mint', humbug: 'mint', teethcup: 'teeth', dentures: 'teeth', specs: 'glasses', glasseschain: 'glasses',
+  stchristopher: 'medal', medalchain: 'medal', slippers: 'slipper', pinkslipper: 'slipper',
 };
 function iconName(icon) {
   const k = String(icon || '').toLowerCase().replace(/[^a-z]/g, '');
-  return ICONS[k] ? k : (ICON_ALIAS[k] || '');
+  if (ICONS20[k] || ICONS[k]) return k;
+  return ICON_ALIAS[k] || '';
 }
 
 const KEYMAP = {
@@ -91,6 +124,7 @@ const REPEATABLE = { up: 1, down: 1, left: 1, right: 1, pageup: 1, pagedown: 1, 
 /* ------------------------------------------------------------ module state */
 
 let R = null;                 // the #hud root; null until initHud
+let U = null;                 // the under-layer (slats, threat): a sibling of #hud that sits BELOW the touch controls
 const D = {};                 // element references
 const mods = { render: null, input: null, audio: null };   // optional neighbours, loaded lazily
 const stack = [];             // open modal screens, top last
@@ -125,6 +159,14 @@ const S = {
   hold: 0,
   lastHover: 0,
   debugText: '',
+  touch: false,               // touch layout (follows the device in use)
+  clockMin: -1, clockDigits: null, clockAnims: [], clockPlain: false,
+  term: null,                 // open terminal
+  clip: null,                 // open clipping
+  bell: null, bellAt: 0, bellLit: null,
+  threatDir: '', threatK: -1,
+  slats: false,
+  tutQueue: [], tut: null,
 };
 
 /* ----------------------------------------------------------------- helpers */
@@ -141,8 +183,10 @@ function add(parent, ...kids) {
 }
 function svgIcon(name) {
   const span = h('span', 'dg-ico');
-  span.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2"' +
-    ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.generic) + '</svg>';
+  const big = ICONS20[name];
+  span.innerHTML = '<svg viewBox="0 0 ' + (big ? '20 20' : '16 16') + '" fill="none" stroke="currentColor" stroke-width="' +
+    (big ? '1.35' : '1.2') + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    (big || ICONS[name] || ICONS.generic) + '</svg>';
   return span;
 }
 function sfx(name, volume = 1) {
@@ -459,7 +503,8 @@ function act(action, e) {
   }
 }
 function onKeyDown(e) {
-  if (!stack.length || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!stack.length) { if (S.bell && bellKey(e)) e.preventDefault(); return; }
   const action = KEYMAP[e.code];
   if (!action) return;
   if (e.repeat && !REPEATABLE[action]) { e.preventDefault(); return; }
@@ -552,10 +597,17 @@ function buildGameLayer() {
   // top-right: clock. Held items sit bottom-left (touch: under the clock, the thumbs own the bottom corners)
   const tr = D.tr = h('div', 'dg-tr');
   D.clock = h('div', 'dg-clock');
-  D.clockH = h('span');
+  D.clockFace = h('span', 'dg-clock__face');
+  D.clockCells = [];
+  for (let i = 0; i < 4; i++) {
+    const cell = h('span', 'dg-clock__d');
+    cell.appendChild(h('b', null, '0'));
+    D.clockCells.push(cell);
+  }
   D.clockC = h('span', 'dg-clock__colon', ':');
-  D.clockM = h('span');
-  add(D.clock, D.clockH, D.clockC, D.clockM);
+  D.clockText = h('span', 'dg-clock__text');
+  add(D.clockFace, D.clockCells[0], D.clockCells[1], D.clockC, D.clockCells[2], D.clockCells[3], D.clockText);
+  add(D.clock, D.clockFace);
   D.items = h('ul', 'dg-items');
   add(tr, D.clock);
 
@@ -580,6 +632,37 @@ function buildGameLayer() {
   add(g, tl, tr, D.items, D.way, D.reticle, D.prompt, D.stamina);
 
   D.toasts = h('div', 'dg-toasts');
+
+  // tutorial card (top centre, one at a time)
+  D.tut = h('div', 'dg-tut');
+  D.tutText = h('div', 'dg-tut__text');
+  add(D.tut, h('i', 'dg-tut__mark'), D.tutText);
+
+  // the last scene's only control
+  D.bell = h('div', 'dg-bell');
+  D.bell.setAttribute('role', 'button');
+  D.bell.setAttribute('aria-label', 'Call bell');
+  D.bell.dataset.ui = '';
+  D.bellBtn = h('div', 'dg-bell__btn');
+  D.bellBtn.innerHTML = '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"' +
+    ' stroke-linejoin="round" aria-hidden="true"><path d="M24 9.5c-6.4 0-10.5 4.6-10.5 11v6.8L10 33h28l-3.5-5.7v-6.8c0-6.4-4.1-11-10.5-11z"/>' +
+    '<path d="M20.2 36.8a4 4 0 0 0 7.6 0M24 6v3.5"/></svg>';
+  D.bellKey = keycap('E', 'dg-bell__key');
+  add(D.bell, add(h('div', 'dg-bell__ring'), D.bellBtn), add(h('div', 'dg-bell__label'), D.bellKey, h('span', null, 'Call bell')));
+  const bellDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pressBell();
+  };
+  D.bell.addEventListener('pointerdown', bellDown);
+  D.bell.addEventListener('click', (e) => e.stopPropagation());
+
+  // under-layer: what the player sees through / around, drawn below the touch controls
+  D.slats = h('div', 'dg-slats');
+  add(D.slats, h('i', 'dg-slats__bars'), h('i', 'dg-slats__shade'));
+  D.threat = h('div', 'dg-threat');
+  add(D.threat, h('i', 'dg-threat__l'), h('i', 'dg-threat__r'), h('i', 'dg-threat__b'));
 
   // subtitles: a thought line above a spoken line
   D.subs = h('div', 'dg-subs');
@@ -638,8 +721,8 @@ function buildMenu() {
   add(logo, add(h('div', 'dg-logo__mark'), title, door), h('p', 'dg-tagline', 'You work nights. There is one rule.'));
 
   const list = D.menuList = h('nav', 'dg-menu__list');
-  // The spec's title screen says "Clock in": it continues the week if there is one, otherwise starts it.
-  D.miContinue = navItem('Clock in', () => menuGo('continue'));
+  // "Continue — Night n" (only with a save) → ui continue.  "Clock in" → ui start (a new week; asks first if one is running).
+  D.miContinue = navItem('Continue', () => menuGo('continue'));
   D.miContinueNote = h('span', 'dg-item__note');
   D.miContinue.appendChild(D.miContinueNote);
   D.miNew = navItem('Clock in', onNewGame);
@@ -666,7 +749,7 @@ function menuGo(action) {
 }
 async function onNewGame() {
   if (!D.miContinue.hidden) {
-    const ok = await confirmBox({ title: 'Start over?', text: 'You will go back to Monday night. The week so far will be lost.', yes: 'Start over', no: 'Cancel' });
+    const ok = await confirmBox({ title: 'Start the week again?', text: 'You will clock in on Monday night. The week so far will be lost.', yes: 'Clock in', no: 'Cancel' });
     if (!ok) return;
   }
   menuGo('start');
@@ -686,7 +769,11 @@ function buildPause() {
     navItem('Settings', () => openSettings()),
     navItem('Controls', () => openHowTo()),
     navItem('Restart night', async () => {
-      if (await confirmBox({ title: 'Restart the night?', text: 'You will start this shift again from the beginning.', yes: 'Restart', no: 'Cancel' })) ui('restart');
+      if (await confirmBox({ title: 'Restart the night?', text: 'You will start this shift again from the beginning.', yes: 'Restart', no: 'Cancel' })) {
+        dropNote();          // whatever the old night left on screen goes with it
+        reset();
+        ui('restart');
+      }
     }),
     navItem('Quit to menu', async () => {
       if (await confirmBox({ title: 'Quit to the menu?', text: 'Anything since your last checkpoint will be lost.', yes: 'Quit', no: 'Cancel' })) ui('quit');
@@ -922,6 +1009,7 @@ function paintSettings() {
   if (!R) return;
   R.classList.toggle('is-left', !!G.settings.leftHanded);
   R.classList.toggle('is-calm', !!G.settings.reduceFlashes);
+  if (U) U.classList.toggle('is-calm', !!G.settings.reduceFlashes);
   R.style.setProperty('--sub', String(clamp(Number(G.settings.subtitleSize) || 1, 0.7, 1.6)));
 }
 function openSettings() {
@@ -976,8 +1064,9 @@ function buildHowTo() {
   const touch = controlGroup('Touch', [
     [[zone('Left side')], 'Put your thumb down anywhere: a stick appears. Push it to the edge to run.'],
     [[zone('Everywhere else')], 'Drag to look around.'],
-    [[zone('Big button')], 'Use what you are looking at. It shows what it will do.'],
-    [[zone('Small buttons')], 'Torch, and run.'],
+    [[zone('Big button')], 'Use what you are looking at. It shows what it will do. Some things you hold.'],
+    [[zone('Torch')], 'Light.'],
+    [[zone('Run')], 'Hold to run. You tire quickly.'],
     [[zone('Top corner')], 'Pause.'],
   ], 'Left-handed? Swap the sides in Settings.');
 
@@ -1137,9 +1226,44 @@ function tryCloseNote() {
   if (performance.now() - S.note.openedAt < 320) return;   // the press that opened it
   hud.closeNote();
 }
-// While the pointer is locked, clicks never reach the note: any click then means "close".
-function onLockedMouseDown() {
-  if (S.note && document.pointerLockElement) tryCloseNote();
+/** Close (or, for a terminal still typing, finish) whatever is being read. force = close outright (Esc). */
+function closeReader(force) {
+  const top = stack[stack.length - 1];
+  if (!top) return false;
+  if (top === scr.note) { tryCloseNote(); return true; }
+  if (top === scr.terminal) { terminalTap(!!force); return true; }
+  if (top === scr.clipping) { tryCloseClipping(); return true; }
+  return false;
+}
+// While the pointer is locked, clicks never reach an overlay: any click then means "close" (or rings the bell).
+function onLockedMouseDown(e) {
+  if (!document.pointerLockElement) return;
+  if (closeReader(false)) return;
+  if (S.bell && !stack.length && e.button === 0) pressBell();
+}
+// Esc is swallowed by the browser while the mouse is captured; input.js tells us the lock went instead.
+function onPointerLock(e) {
+  if (e && e.locked === false && e.byUser) closeReader(true);
+}
+
+/**
+ * Hold the player's input off while something is being read. input.setBlocked keeps it off even if the game calls
+ * setEnabled(true) in the meantime (resume from pause); older input stand-ins fall back to setEnabled.
+ */
+const legacyBlocks = { n: 0, was: null };
+function blockInput(key, on) {
+  const inp = mods.input;
+  if (!inp) return;
+  try {
+    if (typeof inp.setBlocked === 'function') { inp.setBlocked('hud:' + key, on); return; }
+    if (typeof inp.setEnabled !== 'function') return;
+    if (on) {
+      if (legacyBlocks.n++ === 0) { legacyBlocks.was = !inp.input || !!inp.input.enabled; inp.setEnabled(false); inp.setTouchVisible?.(false); }
+    } else if (legacyBlocks.n > 0 && --legacyBlocks.n === 0) {
+      if (legacyBlocks.was && G.state !== 'paused' && G.state !== 'menu') inp.setEnabled(true);
+      inp.setTouchVisible?.(null);
+    }
+  } catch { /* input is optional */ }
 }
 
 /* ------------------------------------------------- build: ending + credits */
@@ -1219,12 +1343,19 @@ export function initHud(root) {
     document.body.appendChild(R);
   }
   R.classList.add('dg-hud');
-  R.classList.toggle('is-touch', !!G.isTouch);
   R.classList.toggle('is-debug', !!G.debug);
   R.dataset.state = G.state;
+  // Slats and the threat pulse belong to the view, not the interface: they live in a sibling layer that paints
+  // under the touch controls (#touch is z-index 20, this is 10, #hud is 30).
+  U = h('div', 'dg-under');
+  U.setAttribute('aria-hidden', 'true');
+  U.dataset.state = G.state;
+  if (R.parentNode) R.parentNode.insertBefore(U, R); else document.body.appendChild(U);
 
   buildGameLayer();
   buildNote();
+  buildTerminal();
+  buildClipping();
   buildEnding();
   buildMenu();
   buildPause();
@@ -1233,14 +1364,19 @@ export function initHud(root) {
   buildConfirm();
 
   // paint order = DOM order
-  add(R, D.game, D.toasts, D.subs, D.card, D.flash, D.note, D.ending, D.credits, D.menu, D.pause,
-    D.settings, D.how, D.confirm, D.rotate, D.debug);
+  add(U, D.slats, D.threat);
+  add(R, D.game, D.bell, D.tut, D.toasts, D.subs, D.card, D.flash, D.terminal, D.clipping, D.note, D.ending, D.credits,
+    D.menu, D.pause, D.settings, D.how, D.confirm, D.rotate, D.debug);
 
   hud.settingsPanel.el = D.settings;
+  S.touch = null;
+  syncTouch();
   paintSettings();
 
   events.on('state', onState);
   events.on('settings', () => paintSettings());
+  events.on('inputmode', syncTouch);
+  events.on('pointerlock', onPointerLock);
   window.addEventListener('keydown', onKeyDown);
   document.addEventListener('mousedown', onLockedMouseDown, true);
   document.addEventListener('fullscreenchange', paintSettings);
@@ -1283,9 +1419,23 @@ export function initHud(root) {
   return hud;
 }
 
+/** The touch layout follows the device in use (a touch laptop driven by its keyboard gets the desktop HUD). */
+function syncTouch() {
+  if (!R) return;
+  const t = inputMode() === 'touch';
+  if (t === S.touch) return;
+  S.touch = t;
+  R.classList.toggle('is-touch', t);
+  if (U) U.classList.toggle('is-touch', t);
+  D.prompt.classList.toggle('is-on', !!S.prompt && !t);
+  if (S.term) paintTerminalHint();
+  if (S.clip) paintClippingHint();
+}
+
 function onState({ state, prev }) {
   if (!R) return;
   R.dataset.state = state;
+  if (U) U.dataset.state = state;
   if (prev === 'paused' && state !== 'paused' && isOpen(scr.pause)) hud.hidePause();
   if ((state === 'playing' || state === 'cutscene') && isOpen(scr.menu)) hud.hideMenu();
   if (state !== 'playing') S.rotateT = 0;
@@ -1294,6 +1444,7 @@ function onState({ state, prev }) {
 function onResize() {
   for (const s of stack) if (s.scroller) s.scroller.refresh();
   S.wpMode = '';
+  if (S.term) measureTerminal();
 }
 
 function tick() {
@@ -1305,10 +1456,13 @@ function tick() {
   if (G.state !== 'paused') {
     runTimers(gameTimers, dt);
     if (typers.length) runTypers(dt);
+    if (S.term && !S.term.done) runTerminal(dt);
   }
+  syncTouch();
   updateStamina(dt);
   updateWaypoint();
   if (stack.length) pollPad(dt);
+  else if (S.bell) pollBell();
   if (G.isTouch && G.state === 'playing' && S.rotateT < 8) {
     S.rotateT += dt;
     if (S.rotateT >= 8) D.rotate.classList.add('is-quiet');
@@ -1317,12 +1471,23 @@ function tick() {
 
 /* ------------------------------------------------------------ api: screens */
 
+// Endings already seen are shown as one faint line under the menu: their names, no counter (design spec).
+const ENDING_NAMES = [
+  [/bed.?9|bed_?nine|main|caught|f1\b/i, 'Bed 9'],
+  [/went|early|rule|broke|room.?9|f2\b/i, 'You went in there'],
+];
+function endingName(id) {
+  const str = String(id == null ? '' : id).trim();
+  for (const [re, name] of ENDING_NAMES) if (re.test(str)) return name;
+  return str.replace(/[_-]+/g, ' ');
+}
+
 /**
- * Main menu: "Clock in" (ui start, or ui continue when canContinue), "Start over" (only with a save; asks, then ui start),
- * Settings, How to play, and Credits once `endings` is not empty. Optional `night` (1..5) names the day to continue
- * (default: read from the save); optional `totalEndings` draws found/total marks.
+ * Main menu: "Continue — Night n" (only when canContinue; ui continue), "Clock in" (ui start; asks first when a week is
+ * running), "Settings", "How to play", and "Credits" once `endings` is not empty. `night` (1..5) is the night to continue
+ * (default: read from the save). Endings seen are named faintly at the bottom; there is no counter.
  */
-function showMenu({ canContinue = false, endings = [], totalEndings = 0, night = 0 } = {}) {
+function showMenu({ canContinue = false, endings = [], night = 0 } = {}) {
   if (!R) return;
   releasePointer();
   // anything modal or transient from the game goes away
@@ -1330,32 +1495,31 @@ function showMenu({ canContinue = false, endings = [], totalEndings = 0, night =
   closeScreen(scr.settings);
   closeScreen(scr.how);
   closeScreen(scr.pause);
-  if (S.note) hud.closeNote();
+  dropNote();
   hideEnding(true);
   if (S.credits) creditsDone(true);
   reset();
 
   D.miContinue.hidden = !canContinue;
-  D.miNew.querySelector('.dg-item__label').textContent = canContinue ? 'Start over' : 'Clock in';
   let day = '';
+  let n = 0;
   if (canContinue) {
-    let n = night | 0;
+    n = night | 0;
     if (!n) { try { const save = loadSave(); n = save ? save.night | 0 : 0; } catch { n = 0; } }
-    if (n >= 1 && n <= DAYS.length) day = DAYS[n - 1] + ' night';
+    if (n >= 1 && n <= DAYS.length) day = DAYS[n - 1];
   }
+  D.miContinue.querySelector('.dg-item__label').textContent = n >= 1 ? 'Continue \u2014 Night ' + n : 'Continue';
   D.miContinueNote.textContent = day;
-  const found = Array.isArray(endings) ? endings.length : 0;
-  D.miCredits.hidden = found === 0;
-  D.menuEndings.textContent = '';
-  // The design has no endings counter; marks are drawn only when the caller asks for them with totalEndings.
-  const total = Math.max(totalEndings | 0, 0);
-  if (found > 0 && total >= found) {
-    const marks = h('span', 'dg-menu__marks');
-    for (let i = 0; i < total; i++) marks.appendChild(h('i', i < found ? 'is-on' : ''));
-    add(D.menuEndings, h('span', 'dg-menu__endlabel', 'Endings found'), marks, h('span', 'dg-menu__endcount', found + '/' + total));
+  const seen = [];
+  for (const id of (Array.isArray(endings) ? endings : [])) {
+    const name = endingName(id);
+    if (name && !seen.includes(name)) seen.push(name);
   }
+  D.miCredits.hidden = seen.length === 0;
+  D.menuEndings.textContent = '';
+  for (const name of seen) add(D.menuEndings, add(h('span', 'dg-menu__seen'), h('i'), h('span', null, name)));
   D.menuHint.textContent = '';
-  if (!G.isTouch) {
+  if (inputMode() !== 'touch') {
     add(D.menuHint, keycap('\u2191'), keycap('\u2193'), h('span', null, 'select'), keycap('Enter'), h('span', null, 'confirm'));
   } else {
     add(D.menuHint, h('span', null, 'Headphones recommended'));
@@ -1490,10 +1654,11 @@ function setReticle(mode) {
   paintReticle();
 }
 
+function speakerKey(id) { return String(id).trim().toLowerCase().replace(/[_\s]+/g, ' '); }
 function speakerInfo(speaker) {
   const id = String(speaker).trim();
-  const key = id.toLowerCase();
-  const known = SPEAKERS[key];
+  const key = speakerKey(id);
+  const known = SPEAKERS[key] || SPEAKERS[key.replace(/ /g, '')] || SPEAKERS[key.replace(/^(mr|mrs|ms)\.? /, '')];
   if (known) return known;
   // unregistered: show the id itself ("night_nurse" → "night nurse"; CSS upper-cases it)
   const info = { name: id.replace(/[_-]+/g, ' ').trim() || id, color: SPEAKER_TINTS[hashStr(key) % SPEAKER_TINTS.length] };
@@ -1501,21 +1666,31 @@ function speakerInfo(speaker) {
   return info;
 }
 function autoSeconds(text) { return clamp(1.7 + text.length * 0.058, 2.4, 10); }
-/** Design rule: a subtitle card holds at most ~90 characters (two lines); longer lines become consecutive cards. */
+/**
+ * Design rule: a subtitle card holds at most ~90 characters (two lines); longer lines become consecutive cards,
+ * cut at sentence breaks. Among the breaks that fit, the one that shares the text most evenly between the cards
+ * wins, so "Bed 1 … Go with it." and "Bed 2 … Go with that too." each get their own card.
+ */
+const isSentenceEnd = (c) => c === '.' || c === '!' || c === '?' || c === '\u2026';
+const isClauseEnd = (c) => c === ',' || c === ';' || c === ':' || c === '\u2014';
+function findBreak(rest, target, lo, hi, test) {
+  let best = -1, bestD = Infinity;
+  for (let i = Math.max(1, lo); i <= hi && i < rest.length; i++) {
+    if (rest[i] !== ' ' || (test && !test(rest[i - 1]))) continue;
+    const d = Math.abs(i - target);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
 function splitCards(text, max = 90) {
   let rest = text.trim();
   if (rest.length <= max) return [rest];
   const out = [];
   while (rest.length > max) {
-    let cut = -1;
-    for (let i = max; i >= max * 0.4 && cut < 0; i--) {          // end of a sentence
-      const c = rest[i - 1];
-      if ((c === '.' || c === '!' || c === '?' || c === '\u2026') && rest[i] === ' ') cut = i;
-    }
-    for (let i = max; i >= max * 0.5 && cut < 0; i--) {          // a clause
-      const c = rest[i - 1];
-      if ((c === ',' || c === ';' || c === ':' || c === '\u2014') && rest[i] === ' ') cut = i;
-    }
+    const target = rest.length / Math.ceil(rest.length / max);
+    let cut = findBreak(rest, target, Math.floor(max * 0.2), max, isSentenceEnd);
+    if (cut < 0) cut = findBreak(rest, target, Math.floor(max * 0.45), max, isClauseEnd);
+    if (cut < 0) cut = findBreak(rest, target, Math.floor(max * 0.45), max, null);
     if (cut < 0) cut = rest.lastIndexOf(' ', max);
     if (cut <= 0) cut = max;
     out.push(rest.slice(0, cut).trim());
@@ -1524,7 +1699,64 @@ function splitCards(text, max = 90) {
   if (rest) out.push(rest);
   return out;
 }
-function showLine(slot, speaker, text, seconds) {
+/** How many lines `text` takes in this slot as it is styled right now (the slot must be laid out). */
+function lineCount(slot, text) {
+  const box = slot.onEl.parentNode;
+  slot.onEl.textContent = '';
+  slot.offEl.textContent = text;
+  const lh = parseFloat(getComputedStyle(box).lineHeight);
+  const hgt = box.getBoundingClientRect().height;
+  return lh > 0 && hgt > 0 ? Math.round(hgt / lh) : 1;
+}
+/** Split at 90 characters, then keep tightening until no card needs a third line at this screen and text size. */
+function fitCards(slot, text) {
+  let max = 90;
+  let cards = splitCards(text, max);
+  for (let tries = 0; tries < 6; tries++) {
+    let worst = 0;
+    for (const c of cards) worst = Math.max(worst, lineCount(slot, c));
+    if (worst <= 2 || max <= 34) break;
+    max = Math.max(34, Math.floor(max * (worst > 3 ? 0.6 : 0.8)));
+    cards = splitCards(text, max);
+  }
+  return cards;
+}
+/**
+ * Subtitle styles. Accepts 'distant', 'small grey', ['small', 'grey'] or { small: true, grey: true, distant: true }:
+ *   small    a size down                         grey     no speaker tint, grey text
+ *   distant  dimmer (heard from far off)         muffled  = small + grey (the line through the wall)
+ */
+const STYLE_FLAGS = ['small', 'grey', 'distant'];
+function styleFlags(style, into) {
+  if (!style) return into;
+  if (typeof style === 'string') {
+    for (const w of style.toLowerCase().split(/[\s,+|]+/)) {
+      if (w === 'muffled' || w === 'wall') { into.small = true; into.grey = true; }
+      else if (w === 'gray') into.grey = true;
+      else if (w === 'dim' || w === 'far') into.distant = true;
+      else if (STYLE_FLAGS.includes(w)) into[w] = true;
+    }
+  } else if (Array.isArray(style)) {
+    for (const w of style) styleFlags(w, into);
+  } else if (typeof style === 'object') {
+    for (const k of STYLE_FLAGS) if (style[k]) into[k] = true;
+    if (style.muffled) { into.small = true; into.grey = true; }
+    if (style.gray) into.grey = true;
+  }
+  return into;
+}
+/** subtitle(speaker, text, 4) or subtitle(speaker, text, { seconds, style, small, grey, distant }). */
+function lineOpts(arg) {
+  const o = { seconds: 0, small: false, grey: false, distant: false };
+  if (typeof arg === 'number') { o.seconds = arg; return o; }
+  if (arg && typeof arg === 'object') {
+    if (arg.seconds > 0) o.seconds = Number(arg.seconds);
+    styleFlags(arg, o);
+    styleFlags(arg.style, o);
+  }
+  return o;
+}
+function showLine(slot, speaker, text, arg) {
   if (!R) return Promise.resolve();
   if (slot.resolve) { const r = slot.resolve; slot.resolve = null; r(); }   // replaced: release whoever waited
   slot.timer = cancel(slot.timer);
@@ -1539,25 +1771,36 @@ function showLine(slot, speaker, text, seconds) {
     hide();
     return Promise.resolve();
   }
+  const o = lineOpts(arg);
   if (slot.name) {
-    const info = speaker != null && speaker !== '' ? speakerInfo(speaker) : null;
-    slot.name.hidden = !info;
-    if (info) {
-      slot.name.textContent = info.name;
-      slot.el.style.setProperty('--sp', info.color);
-    } else {
-      slot.el.style.removeProperty('--sp');
+    // "DANI (distant)" / "OKORO (pad)": the bracket is a stage direction, not part of the name
+    let id = speaker != null ? String(speaker).trim() : '';
+    const m = /^(.*?)\s*\(([^)]*)\)\s*$/.exec(id);
+    if (m) {
+      id = m[1];
+      if (/distant|far|off/i.test(m[2])) o.distant = true;
+      if (/muffled|wall/i.test(m[2])) { o.small = true; o.grey = true; }
     }
+    const info = id !== '' ? speakerInfo(id) : null;
+    slot.name.hidden = !info;
+    if (info && !o.grey) slot.el.style.setProperty('--sp', info.color); else slot.el.style.removeProperty('--sp');
+    if (info) slot.name.textContent = info.name;
     slot.el.classList.toggle('is-italic', !!(info && info.italic));
     slot.el.classList.toggle('is-system', !!(info && info.system));
   }
-  const cards = splitCards(text);
-  let total = 0;
-  if (seconds > 0) total = seconds; else for (const c of cards) total += autoSeconds(c);
+  slot.el.classList.toggle('is-small', o.small);
+  slot.el.classList.toggle('is-grey', o.grey);
+  slot.el.classList.toggle('is-distant', o.distant);
   if (slot.el.classList.contains('is-gone')) {
     slot.el.classList.remove('is-gone');
     void slot.el.offsetWidth;
   }
+  typeDone(slot);
+  slot.full = null;
+  const cards = fitCards(slot, text);
+  slot.offEl.textContent = '';
+  let total = 0;
+  if (o.seconds > 0) total = o.seconds; else for (const c of cards) total += autoSeconds(c);
   slot.el.classList.add('is-on');
   let i = 0;
   return new Promise((resolve) => {
@@ -1577,10 +1820,23 @@ function showLine(slot, speaker, text, seconds) {
     next();
   });
 }
-/** Spoken line. Resolves when its time is up or when another line replaces it. seconds defaults from the length. */
-function subtitle(speaker, text, seconds) { return showLine(S.sub, speaker, text, seconds); }
-/** The player's own thought: italic, no speaker, shown above the spoken line. */
-function thought(text, seconds) { return showLine(S.thought, null, text, seconds); }
+/**
+ * Spoken line. Resolves when its time is up or when another line replaces it. The third argument is seconds or
+ * { seconds, style } (style: 'small' | 'grey' | 'distant' | 'muffled', combinable; or the flags directly:
+ * { small: true, grey: true }). Time defaults from the length. At most two lines show at once: longer text is
+ * split at sentence breaks into consecutive cards inside the one promise.
+ */
+function subtitle(speaker, text, opts) { return showLine(S.sub, speaker, text, opts); }
+/** The player's own thought: italic, no speaker, shown above the spoken line. Second argument as for subtitle. */
+function thought(text, opts) { return showLine(S.thought, null, text, opts); }
+/** Register speakers in one go: { DANI: { name: 'Dani', color: '#ecd27c' }, … } (cast.js SPEAKERS). */
+function setSpeakers(map) {
+  if (!map || typeof map !== 'object') return;
+  for (const id of Object.keys(map)) {
+    const v = map[id];
+    hud.registerSpeaker(id, typeof v === 'string' ? { color: v } : (v || {}));
+  }
+}
 
 /** Card on black. style: 'night' (default) | 'time' | 'red' | 'quiet' | 'over' (no black). Resolves after `seconds`. */
 function titleCard({ big = '', small = '', seconds = 4, style = 'night' } = {}) {
@@ -1625,27 +1881,90 @@ function titleCard({ big = '', small = '', seconds = 4, style = 'night' } = {}) 
   });
 }
 
-/** "02:14" top-right, or null to hide. */
+/**
+ * "02:14" top-right, or null to hide. A change of one minute rolls the digits that changed; a jump (a task
+ * snapping the clock forward) spins every changed column through the digits in between over 0.6 s.
+ */
 function setClock(text) {
   if (!R) return;
   text = text == null || text === '' ? null : String(text);
   if (text === S.clock) return;
+  const wasShown = !!S.clock;
   S.clock = text;
   D.clock.classList.toggle('is-on', !!text);
-  if (!text) return;
-  const i = text.indexOf(':');
-  if (i > 0) {
-    D.clockH.textContent = text.slice(0, i);
-    D.clockC.hidden = false;
-    D.clockM.textContent = text.slice(i + 1);
-  } else {
-    D.clockH.textContent = text;
-    D.clockC.hidden = true;
-    D.clockM.textContent = '';
+  if (!text) { S.clockMin = -1; return; }
+  const m = /^(\d)(\d):(\d)(\d)$/.exec(text);
+  if (!m) {                                        // not a time: show it as it is
+    stopClockRoll();
+    S.clockPlain = true; S.clockMin = -1; S.clockDigits = null;
+    D.clock.classList.add('is-plain');
+    D.clockText.textContent = text;
+    return;
   }
-  D.clock.classList.remove('is-tick');
-  void D.clock.offsetWidth;
-  D.clock.classList.add('is-tick');
+  if (S.clockPlain) { S.clockPlain = false; D.clock.classList.remove('is-plain'); D.clockText.textContent = ''; }
+  const digits = [m[1], m[2], m[3], m[4]];
+  const minutes = (+m[1] * 10 + +m[2]) * 60 + (+m[3] * 10 + +m[4]);
+  const prev = S.clockDigits;
+  const delta = S.clockMin >= 0 ? (minutes - S.clockMin + 1440) % 1440 : 0;
+  S.clockMin = minutes;
+  S.clockDigits = digits;
+  stopClockRoll();
+  const still = !wasShown || !prev || document.hidden ||
+    (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const jump = delta > 1 && delta < 1439;
+  let lag = 0;
+  for (let i = 3; i >= 0; i--) {                   // minutes first, like a counter
+    const cell = D.clockCells[i];
+    const to = digits[i];
+    const from = prev ? prev[i] : to;
+    if (still || from === to || typeof cell.animate !== 'function') { setClockCell(cell, to); continue; }
+    // the strip of digits this column passes through, old at the top
+    const seq = [from];
+    if (jump) {
+      const d = +from;
+      const mod = CLOCK_MOD[i];                    // a tens-of-minutes wheel only carries 0..5
+      const steps = (+to - d + mod) % mod || mod;
+      const stride = steps > 5 ? 2 : 1;            // a long way round: every other digit is enough for the eye
+      for (let k = stride; k < steps; k += stride) seq.push(String((d + k) % mod));
+    }
+    seq.push(to);
+    cell.textContent = '';
+    const strip = h('span', 'dg-clock__strip');
+    for (const ch of seq) strip.appendChild(h('b', null, ch));
+    cell.appendChild(strip);
+    cell.classList.add('is-rolling');
+    const dur = jump ? 600 : 300;
+    const anim = strip.animate(
+      [{ transform: 'translateY(0)' }, { transform: 'translateY(' + (-(seq.length - 1) / seq.length * 100).toFixed(3) + '%)' }],
+      { duration: dur - lag, delay: lag, easing: jump ? 'cubic-bezier(.3, 0, .15, 1)' : 'cubic-bezier(.3, .7, .2, 1)', fill: 'both' });
+    const rec = { anim, cell, to };
+    anim.onfinish = () => {
+      const k = S.clockAnims.indexOf(rec);
+      if (k >= 0) S.clockAnims.splice(k, 1);
+      setClockCell(cell, to);
+    };
+    S.clockAnims.push(rec);
+    if (jump) lag += 45;
+  }
+  if (!still) {
+    D.clock.classList.remove('is-tick');
+    void D.clock.offsetWidth;
+    D.clock.classList.add('is-tick');
+  }
+}
+const CLOCK_MOD = [3, 10, 6, 10];
+function setClockCell(cell, ch) {
+  cell.classList.remove('is-rolling');
+  if (cell.firstChild && cell.firstChild.nodeName === 'B' && cell.childNodes.length === 1) cell.firstChild.textContent = ch;
+  else { cell.textContent = ''; cell.appendChild(h('b', null, ch)); }
+}
+function stopClockRoll() {
+  const list = S.clockAnims.splice(0);
+  for (const rec of list) {
+    rec.anim.onfinish = null;
+    try { rec.anim.cancel(); } catch { /* ignore */ }
+    setClockCell(rec.cell, rec.to);
+  }
 }
 
 /** 0..1; the bar shows only while below 1. */
@@ -1670,27 +1989,34 @@ function updateStamina(dt) {
   }
 }
 
-/** Held things: [{ icon, label, count? }]. icon: keycard|key|keys|flashlight|battery|note|pills|badge|clipboard|phone|syringe, or a 1-2 character glyph. */
+/**
+ * Held things: [{ id, label?, count? }]. `id` picks the drawn icon — badge, mint, tray, cup, teeth, biscuits, key,
+ * glasses, medal, slipper, torch (plus keycard, keys, battery, note, pills, clipboard, phone, syringe) — and a default
+ * label. `icon` is accepted in place of `id`; a 1–2 character string is shown as a glyph.
+ */
 function setItems(items) {
   if (!R) return;
-  const list = Array.isArray(items) ? items : [];
-  const sig = list.map((it) => (it.icon || '') + '|' + (it.label || '') + '|' + (it.count ?? '')).join('\n');
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const sig = list.map((it) => (it.id || '') + '|' + (it.icon || '') + '|' + (it.label || '') + '|' + (it.count ?? '')).join('\n');
   if (sig === S.itemsSig) return;
-  const old = S.itemLabels || [];
+  const old = S.itemKeys || [];
   S.itemsSig = sig;
-  S.itemLabels = list.map((it) => String(it.label || ''));
+  const keys = [];
   D.items.textContent = '';
   for (const it of list) {
-    const label = String(it.label || '');
-    const li = h('li', 'dg-items__i' + (old.includes(label) ? '' : ' is-new'));
-    const icon = String(it.icon || '');
-    const known = iconName(icon);
-    if (known || icon.length > 2 || !icon) li.appendChild(svgIcon(known));
-    else li.appendChild(h('span', 'dg-ico dg-ico--glyph', icon));
+    const raw = String(it.icon || it.id || '');
+    const known = iconName(raw) || iconName(it.id);
+    const label = String(it.label || ITEM_LABELS[known] || String(it.id || '').replace(/[_-]+/g, ' '));
+    const key = String(it.id || known || label);
+    keys.push(key);
+    const li = h('li', 'dg-items__i' + (old.includes(key) ? '' : ' is-new'));
+    if (known || raw.length > 2 || !raw) li.appendChild(svgIcon(known));
+    else li.appendChild(h('span', 'dg-ico dg-ico--glyph', raw));
     li.appendChild(h('span', 'dg-items__l', label));
-    if (it.count != null) li.appendChild(h('span', 'dg-items__n', '\u00d7' + it.count));
+    if (it.count != null && it.count !== 1) li.appendChild(h('span', 'dg-items__n', '\u00d7' + it.count));
     D.items.appendChild(li);
   }
+  S.itemKeys = keys;
   D.items.classList.toggle('is-on', list.length > 0);
 }
 
@@ -1854,13 +2180,9 @@ function showNote({ id = null, title = '', body = '', style = 'paper', sub = '' 
     }
   }
 
-  const note = S.note = { id, openedAt: performance.now(), resolve: null, inputWas: null };
+  const note = S.note = { id, openedAt: performance.now(), resolve: null };
   // "pauses input": the player must not walk off while reading
-  const inp = mods.input;
-  if (inp && inp.input && typeof inp.setEnabled === 'function') {
-    note.inputWas = !!inp.input.enabled;
-    try { inp.setEnabled(false); inp.setTouchVisible?.(false); } catch { /* ignore */ }
-  }
+  blockInput('note', true);
   openScreen(scr.note);
   scr.note.sc.to(0);
   // layout settles after the open transition starts; measure again for the "more below" cue
@@ -1879,24 +2201,29 @@ function showNote({ id = null, title = '', body = '', style = 'paper', sub = '' 
 function closeNote() {
   const note = S.note;
   if (!note) return;
+  dropNote();
+  sfx('paper', 0.5);
+  if (note.resolve) note.resolve();
+}
+/** Take the document away without waking whoever opened it (menu, restart: that script is gone). */
+function dropNote() {
+  const note = S.note;
+  if (!note) return;
   S.note = null;
   closeScreen(scr.note);
-  const inp = mods.input;
-  if (note.inputWas !== null && inp && typeof inp.setEnabled === 'function') {
-    try {
-      if (note.inputWas && G.state !== 'paused' && G.state !== 'menu') inp.setEnabled(true);
-      inp.setTouchVisible?.(null);        // back to automatic
-    } catch { /* ignore */ }
-  }
-  sfx('paper', 0.5);
+  blockInput('note', false);
   events.emit('note:close', { id: note.id });
-  if (note.resolve) note.resolve();
 }
 
 /* ----------------------------------------------------- api: ending/credits */
 
-/** Ending screen on black: sub, title, lines revealed one by one, then buttons. Resolves with the chosen button's action. */
-function showEnding({ id = null, title = '', lines = [], sub = '', buttons = null } = {}) {
+/**
+ * Ending screen on black: sub, title, lines revealed one by one, then buttons. Resolves with the chosen button's action.
+ * A line is a string or { text, terminal?, strong?, dim?, gap? } (terminal = green kiosk type with its spacing kept).
+ * Without `buttons`: "Retry Night n" (action 'retry') + "Title" ('title') when `night` is given, else
+ * "Clock in again" ('again') + "Title" ('title') — the labels of design spec F.
+ */
+function showEnding({ id = null, title = '', lines = [], sub = '', buttons = null, night = 0 } = {}) {
   if (!R) return Promise.resolve(null);
   releasePointer();
   hideEnding(true);
@@ -1910,7 +2237,13 @@ function showEnding({ id = null, title = '', lines = [], sub = '', buttons = nul
   D.endLines.textContent = '';
   D.endBtns.textContent = '';
   const list = Array.isArray(lines) ? lines : [lines];
-  const btns = buttons && buttons.length ? buttons : [{ label: 'Main menu', action: 'menu' }];
+  const btns = buttons && buttons.length ? buttons
+    : night >= 1 ? [{ label: 'Retry Night ' + (night | 0), action: 'retry' }, { label: 'Title', action: 'title' }]
+      : [{ label: 'Clock in again', action: 'again' }, { label: 'Title', action: 'title' }];
+  D.endTitle.hidden = !title;
+  D.endSub.hidden = !sub;
+  D.ending.classList.toggle('no-title', !title);
+  D.ending.classList.toggle('is-title', String(title).trim().toLowerCase() === TITLE.toLowerCase());
 
   return new Promise((resolve) => {
     en.resolve = resolve;
@@ -1929,10 +2262,17 @@ function showEnding({ id = null, title = '', lines = [], sub = '', buttons = nul
     en.timers.push(afterReal(t, () => { D.endSub.classList.add('is-on'); D.endTitle.classList.add('is-on'); }));
     t += 1.6;
     for (const line of list) {
-      const p = h('p', 'dg-ending__line', String(line));
+      const obj = line && typeof line === 'object' ? line : { text: line };
+      const str = obj.text == null ? '' : String(obj.text);
+      let cls = 'dg-ending__line';
+      if (obj.terminal || obj.style === 'terminal') cls += ' is-terminal';
+      if (obj.strong || obj.style === 'strong') cls += ' is-strong';
+      if (obj.dim || obj.style === 'dim') cls += ' is-dim';
+      if (obj.gap || str === '') cls += ' is-gap';
+      const p = h('p', cls, str);
       D.endLines.appendChild(p);
       en.timers.push(afterReal(t, () => p.classList.add('is-on')));
-      t += clamp(0.9 + String(line).length * 0.035, 1.2, 3.4);
+      t += str === '' ? 0.3 : clamp(0.9 + str.length * 0.035, 1.2, 3.4);
     }
     en.timers.push(afterReal(t + 0.4, endingReady));
   });
@@ -1998,6 +2338,427 @@ function showCredits({ lines = null } = {}) {
   });
 }
 
+/* ----------------------------------------------------------- api: terminal */
+
+// The TIMEKEEPER kiosk: green phosphor text typed line by line over the lower third of the view, the hall still
+// visible above and behind it. On a wide screen the text sits in two columns — the header and the sign-off on the
+// left, the door log on the right — so the log grows in the same place every night.
+
+function buildTerminal() {
+  const t = D.terminal = h('div', 'dg-term');
+  D.termBand = h('div', 'dg-term__band');
+  D.termGrid = h('div', 'dg-term__grid');
+  D.termA = h('div', 'dg-term__a');
+  D.termB = h('div', 'dg-term__b');
+  D.termC = h('div', 'dg-term__c');
+  D.termCur = h('i', 'dg-term__cur');
+  D.termHint = h('div', 'dg-term__hint');
+  add(D.termGrid, D.termA, D.termB, D.termC);
+  add(D.termBand, h('i', 'dg-term__scan'), D.termGrid, D.termHint);
+  add(t, D.termBand);
+  t.addEventListener('click', () => terminalTap(false));
+  makeScreen('terminal', t, {
+    back: () => terminalTap(true),
+    onKey: (action) => {
+      if (action === 'ok' || action === 'use' || action === 'space') terminalTap(false);
+      return action !== 'back';
+    },
+  });
+}
+
+const TERM_CLOSE_RE = /^\[[^\]]*\]$/;
+const TERM_BODY_RE = /\bdoor\s+log\b/i;
+const TERM_FOOT_RE = /^\s*(have a safe shift|thank you\b|goodbye\b)/i;
+
+/** Sort the lines into header / body / sign-off. Blank lines split sections; otherwise the kiosk's own wording does. */
+function terminalSections(list) {
+  const rows = [];
+  for (const raw of list) {
+    if (raw == null) continue;
+    const o = typeof raw === 'object' ? raw : { text: raw };
+    const text = String(o.text == null ? '' : o.text).replace(/\s+$/, '');
+    rows.push({ text, dim: !!o.dim, gap: text.trim() === '' });
+  }
+  while (rows.length && rows[rows.length - 1].gap) rows.pop();
+  let close = null;
+  if (rows.length && TERM_CLOSE_RE.test(rows[rows.length - 1].text.trim())) close = rows.pop().text.trim();
+  while (rows.length && rows[rows.length - 1].gap) rows.pop();
+  let a = [], b = [], c = [];
+  if (rows.some((r) => r.gap)) {
+    const parts = [[]];
+    for (const r of rows) { if (r.gap) { if (parts[parts.length - 1].length) parts.push([]); } else parts[parts.length - 1].push(r); }
+    a = parts[0] || [];
+    b = parts[1] || [];
+    c = [].concat(...parts.slice(2));
+  } else {
+    let i = rows.findIndex((r, k) => k > 0 && (r.dim || TERM_BODY_RE.test(r.text)));
+    let j = rows.findIndex((r) => TERM_FOOT_RE.test(r.text));
+    if (i < 0 && j > 0) i = j;
+    if (i < 0) a = rows;
+    else {
+      if (j < i) j = rows.length;
+      a = rows.slice(0, i); b = rows.slice(i, j); c = rows.slice(j);
+    }
+  }
+  return { a, b, c, close };
+}
+
+/**
+ * The clock-in terminal. `lines`: array of strings or { text, dim } (dim = the small grey line), or one string with
+ * newlines. Typed line by line unless { typed: false }; a tap / click / E while it types finishes it, the next one
+ * closes it (Esc closes at once). A last line in square brackets — "[TAP TO CLOSE]" — is the blinking close prompt
+ * and is added when missing. Input is held off while it is up. Resolves when it closes.
+ * Extra options: close: false (no prompt, not closable by the player — pair with hud.closeTerminal() or `seconds`),
+ * seconds (close by itself that long after the last line), beep: false.
+ */
+function showTerminal(lines, { typed = true, close = true, seconds = 0, beep = true } = {}) {
+  if (!R) return Promise.resolve();
+  if (S.term) closeTerminal();
+  if (S.note) hud.closeNote();
+  const list = Array.isArray(lines) ? lines : String(lines == null ? '' : lines).replace(/\r/g, '').split('\n');
+  const sec = terminalSections(list);
+  const canClose = close !== false;
+  const closeText = canClose ? (typeof close === 'string' ? close : sec.close || '[TAP TO CLOSE]') : null;
+
+  const t = S.term = {
+    rows: [], i: 0, acc: 0, wait: 0.5, done: false, canClose, seconds: Math.max(0, Number(seconds) || 0),
+    openedAt: performance.now(), doneAt: 0, resolve: null, auto: null,
+  };
+  const fill = (el, rows, cps, pause) => {
+    el.textContent = '';
+    for (const r of rows) {
+      const line = h('div', 'dg-term__line' + (r.dim ? ' is-dim' : '') + (r.close ? ' is-close' : ''));
+      const on = h('span');
+      const off = h('span', 'dg-ghost', r.text);
+      add(line, on, off);
+      el.appendChild(line);
+      t.rows.push({ el: line, on, off, text: r.text, n: 0, cps: r.dim ? cps * 0.85 : cps, pause });
+    }
+    el.hidden = rows.length === 0;
+  };
+  const tail = sec.c.slice();
+  if (closeText) tail.push({ text: closeText, close: true });
+  // header quick (it is the same every night), the log deliberate, the sign-off in between
+  fill(D.termA, sec.a, 95, 0.07);
+  fill(D.termB, sec.b, 54, 0.2);
+  fill(D.termC, tail, 70, 0.14);
+  D.terminal.classList.toggle('is-cols', sec.b.length > 0 && sec.a.length > 0);
+  D.terminal.classList.toggle('is-note', sec.b.length > 0 && sec.b.every((r) => r.dim));   // Night 1: one small grey line
+  D.terminal.classList.remove('is-done');
+  D.termCur.remove();
+  paintTerminalHint();
+  blockInput('terminal', true);
+  openScreen(scr.terminal);
+  measureTerminal();
+  afterReal(0.05, measureTerminal);
+  if (beep !== false) sfx('kiosk_beep', 0.8);
+  const promise = new Promise((resolve) => { t.resolve = resolve; });
+  if (!typed) finishTerminal();
+  return promise;
+}
+function paintTerminalHint() {
+  const t = S.term;
+  D.termHint.textContent = '';
+  if (!t || !t.canClose) return;
+  const mode = inputMode();
+  if (mode !== 'touch') add(D.termHint, keycap(mode === 'gamepad' ? 'A' : 'E'), h('span', null, 'close'));
+}
+function measureTerminal() {
+  if (!S.term || !R) return;
+  R.style.setProperty('--term-h', Math.round(D.termBand.getBoundingClientRect().height) + 'px');
+}
+function runTerminal(dt) {
+  const t = S.term;
+  if (t.wait > 0) { t.wait -= dt; if (t.wait > 0) return; }
+  const row = t.rows[t.i];
+  if (!row) { finishTerminal(); return; }
+  if (row.n === 0 && t.acc === 0) {
+    row.el.insertBefore(D.termCur, row.off);
+    if (t.i > 0) sfx('ui_hover', 0.3);
+  }
+  t.acc += dt * row.cps;
+  const n = Math.min(row.text.length, Math.max(1, t.acc | 0));
+  if (n !== row.n) {
+    row.n = n;
+    row.on.textContent = row.text.slice(0, n);
+    row.off.textContent = row.text.slice(n);
+  }
+  if (n >= row.text.length) {
+    t.i++;
+    t.acc = 0;
+    t.wait = row.pause;
+    if (t.i >= t.rows.length) finishTerminal();
+  }
+}
+function finishTerminal() {
+  const t = S.term;
+  if (!t || t.done) return;
+  t.done = true;
+  t.doneAt = performance.now();
+  for (const row of t.rows) { row.n = row.text.length; row.on.textContent = row.text; row.off.textContent = ''; }
+  const last = t.rows[t.rows.length - 1];
+  if (last) last.el.appendChild(D.termCur);
+  D.terminal.classList.add('is-done');
+  if (t.seconds > 0) t.auto = after(t.seconds, () => { if (S.term === t) closeTerminal(); });
+}
+function terminalTap(force) {
+  const t = S.term;
+  if (!t) return;
+  const now = performance.now();
+  if (!force && now - t.openedAt < 320) return;        // the press that opened it
+  if (!t.canClose) { if (!t.done) finishTerminal(); return; }
+  if (!t.done) {
+    finishTerminal();
+    if (!force) return;                                // first tap: show it all; the next one closes
+  } else if (!force && now - t.doneAt < 380) return;
+  closeTerminal();
+}
+/** Close the terminal (resolves showTerminal's promise). */
+function closeTerminal() {
+  const t = S.term;
+  if (!t) return;
+  dropTerminal();
+  sfx('ui_click', 0.5);
+  if (t.resolve) t.resolve();
+}
+function dropTerminal() {
+  const t = S.term;
+  if (!t) return;
+  S.term = null;
+  cancel(t.auto);
+  closeScreen(scr.terminal);
+  blockInput('terminal', false);
+  R.style.removeProperty('--term-h');
+}
+
+/* ----------------------------------------------------------- api: clipping */
+
+function buildClipping() {
+  const c = D.clipping = h('div', 'dg-clip');
+  const sheet = D.clipSheet = h('div', 'dg-clip__sheet');
+  D.clipKicker = h('div', 'dg-clip__kicker');
+  D.clipHead = h('h3', 'dg-clip__head');
+  D.clipBody = h('div', 'dg-clip__body');
+  add(sheet, D.clipKicker, D.clipHead, h('i', 'dg-clip__rule'), D.clipBody, h('i', 'dg-clip__next'));
+  D.clipHint = h('div', 'dg-clip__hint');
+  add(c, sheet, D.clipHint);
+  c.addEventListener('click', () => tryCloseClipping());
+  makeScreen('clipping', c, {
+    back: () => tryCloseClipping(),
+    onKey: (action) => {
+      if (action === 'ok' || action === 'use' || action === 'space') tryCloseClipping();
+      return action !== 'back';
+    },
+  });
+}
+/**
+ * A newspaper cutting on black: { headline, body } (body: string, blank lines separate paragraphs). Optional `kicker`
+ * is a small line above the headline. Tap / click / E to continue; resolves then. Input is held off while it is up.
+ */
+function showClipping({ headline = '', body = '', kicker = '' } = {}) {
+  if (!R) return Promise.resolve();
+  if (S.clip) closeClipping();
+  D.clipKicker.textContent = kicker || '';
+  D.clipKicker.hidden = !kicker;
+  D.clipHead.textContent = String(headline || '');
+  D.clipHead.hidden = !headline;
+  D.clipBody.textContent = '';
+  const text = Array.isArray(body) ? body.join('\n\n') : String(body == null ? '' : body);
+  for (const para of text.replace(/\r/g, '').split(/\n\s*\n|\n/)) {
+    if (para.trim()) D.clipBody.appendChild(h('p', null, para.trim()));
+  }
+  const clip = S.clip = { openedAt: performance.now(), resolve: null, ready: false, timer: null };
+  D.clipping.classList.remove('is-ready');
+  paintClippingHint();
+  blockInput('clipping', true);
+  openScreen(scr.clipping);
+  sfx('paper', 0.8);
+  // long enough to take in the headline before a stray tap can turn it over
+  clip.timer = afterReal(1.4, () => { clip.ready = true; D.clipping.classList.add('is-ready'); });
+  return new Promise((resolve) => { clip.resolve = resolve; });
+}
+function paintClippingHint() {
+  D.clipHint.textContent = '';
+  const mode = inputMode();
+  if (mode === 'touch') add(D.clipHint, h('span', null, 'Tap to continue'));
+  else add(D.clipHint, keycap(mode === 'gamepad' ? 'A' : 'E'), h('span', null, 'continue'));
+}
+function tryCloseClipping() {
+  if (!S.clip || !S.clip.ready) return;
+  closeClipping();
+}
+/** Put the cutting away (resolves showClipping's promise). */
+function closeClipping() {
+  const clip = S.clip;
+  if (!clip) return;
+  dropClipping();
+  sfx('paper', 0.5);
+  if (clip.resolve) clip.resolve();
+}
+function dropClipping() {
+  const clip = S.clip;
+  if (!clip) return;
+  S.clip = null;
+  cancel(clip.timer);
+  closeScreen(scr.clipping);
+  blockInput('clipping', false);
+}
+
+/* ---------------------------------------------------------- api: call bell */
+
+/**
+ * The last scene: one big CALL BELL button and nothing else. showCallBell(fn) shows it — fn runs on every press
+ * (tap, click, E / Enter / Space, the interact button of whatever device is in use). showCallBell(null) removes it.
+ * While it is up the touch controls shrink to "drag to look" (input.setTouchLayout('look')).
+ */
+function showCallBell(onPress) {
+  if (!R) return;
+  const on = typeof onPress === 'function' || onPress === true;
+  S.bell = on ? (typeof onPress === 'function' ? onPress : () => {}) : null;
+  D.bell.classList.toggle('is-on', on);
+  R.classList.toggle('has-bell', on);
+  if (!on) D.bell.classList.remove('is-lit');
+  try { mods.input?.setTouchLayout?.(on ? 'look' : 'full'); } catch { /* input is optional */ }
+}
+function pressBell() {
+  if (!S.bell || G.state === 'paused' || G.state === 'menu') return;
+  const now = performance.now();
+  if (now - S.bellAt < 90) return;
+  S.bellAt = now;
+  D.bell.classList.remove('is-lit');
+  void D.bell.offsetWidth;
+  D.bell.classList.add('is-lit');
+  cancel(S.bellLit);
+  S.bellLit = afterReal(1.1, () => { S.bellLit = null; D.bell.classList.remove('is-lit'); });
+  sfx('switch', 0.5);
+  try { mods.input?.vibrate?.(14); } catch { /* ignore */ }
+  const fn = S.bell;
+  try { fn(); } catch (err) { console.error('[hud] call bell', err); }
+  events.emit('callbell', {});
+}
+// The interact edge of the live input (E, captured mouse click, pad A). When input is off, keys come through onKeyDown.
+function pollBell() {
+  const inp = mods.input;
+  if (!inp || typeof inp.pressed !== 'function' || !inp.input || !inp.input.enabled) return;
+  if (inp.pressed('interact')) pressBell();
+}
+function bellKey(e) {
+  if (!S.bell || e.repeat) return false;
+  const code = e.code;
+  if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space') { pressBell(); return true; }
+  const live = !!(mods.input && mods.input.input && mods.input.input.enabled);
+  if (code === 'KeyE' && !live) { pressBell(); return true; }
+  return false;
+}
+
+/* ------------------------------------------------- api: threat, slats, tips */
+
+/**
+ * Chase: a soft dark pulse at the screen edge the danger is on. dir: 'left' | 'right' | 'behind' | null,
+ * strength 0..1 (how dark, and how fast it beats). Cheap to call every frame.
+ */
+function setThreat(dir, strength = 1) {
+  if (!R) return;
+  const d = dir === 'left' || dir === 'right' || dir === 'behind' ? dir : '';
+  let k = Number(strength);
+  if (!(k > 0) || !d) k = 0;
+  k = Math.round(Math.min(1, k) * 20) / 20;
+  const dd = k > 0 ? d : '';
+  if (dd === S.threatDir && k === S.threatK) return;
+  if (dd !== S.threatDir) { S.threatDir = dd; D.threat.dataset.dir = dd; }
+  if (k !== S.threatK) {
+    S.threatK = k;
+    D.threat.style.setProperty('--k', k.toFixed(2));
+    // four tempos only: changing the duration restarts the beat, so do it rarely
+    D.threat.style.setProperty('--beat', (k > 0.8 ? 0.5 : k > 0.55 ? 0.66 : k > 0.3 ? 0.85 : 1.1) + 's');
+  }
+}
+
+/** Hiding in a locker: the view through the door's louvres. */
+function setSlats(on) {
+  if (!R) return;
+  on = !!on;
+  if (on === S.slats) return;
+  S.slats = on;
+  D.slats.classList.toggle('is-on', on);
+}
+
+// The spec's first-time cards are written for a phone. With a keyboard or a pad in the hand they name its controls.
+const TUTORIAL_KEYS = {
+  'left thumb: move. right thumb: look.': {
+    mouse: [['W', 'A', 'S', 'D'], 'move.', ['Mouse'], 'look.'],
+    gamepad: [['Left stick'], 'move.', ['Right stick'], 'look.'],
+  },
+  'torch: light.': { mouse: [['F'], 'Torch.'], gamepad: [['Y'], 'Torch.'] },
+  'run: hold to run. running drains stamina.': {
+    mouse: [['Shift'], 'Hold to run. Running drains stamina.'],
+    gamepad: [['LT'], 'Hold to run. Running drains stamina.'],
+  },
+};
+function renderTutorial(text) {
+  const el = D.tutText;
+  el.textContent = '';
+  const mode = inputMode();
+  const variant = TUTORIAL_KEYS[text.trim().toLowerCase()];
+  const parts = variant && variant[mode];
+  if (parts) {
+    for (const part of parts) {
+      if (Array.isArray(part)) { const k = h('span', 'dg-tut__keys'); for (const key of part) k.appendChild(keycap(key)); el.appendChild(k); }
+      else el.appendChild(h('span', null, part));
+    }
+    return;
+  }
+  // "TORCH: light." → the button's name as a tag, then what it does
+  const m = /^([A-Z][A-Z ]{1,14}):\s+(\S.*)$/.exec(text);
+  if (m) {
+    let rest = m[2];
+    if (m[1] === 'RUN' && mode === 'touch' && mods.input?.input?.runToggle) rest = rest.replace(/^hold to run/i, 'tap to run');
+    add(el, h('span', 'dg-tut__tag', m[1]), h('span', null, rest));
+  } else el.appendChild(h('span', null, text));
+}
+/**
+ * Small first-time card, top centre. Cards queue and show one at a time for `seconds` each (frozen while paused).
+ * Returns a promise that resolves when this card has gone. The same text is never queued twice at once.
+ */
+function tutorial(text, seconds = 5) {
+  if (!R || text == null || text === '') return Promise.resolve();
+  text = String(text);
+  if ((S.tut && S.tut.text === text) || S.tutQueue.some((q) => q.text === text)) return Promise.resolve();
+  return new Promise((resolve) => {
+    S.tutQueue.push({ text, seconds: Math.max(1.5, Number(seconds) || 5), resolve, timer: null });
+    if (!S.tut) nextTutorial();
+  });
+}
+function nextTutorial() {
+  const item = S.tutQueue.shift();
+  if (!item) { S.tut = null; return; }
+  S.tut = item;
+  renderTutorial(item.text);
+  void D.tut.offsetWidth;
+  D.tut.classList.add('is-on');
+  item.timer = after(item.seconds, () => {
+    D.tut.classList.remove('is-on');
+    item.timer = after(0.6, () => { item.resolve(); nextTutorial(); });
+  });
+}
+function clearTutorials() {
+  if (S.tut) cancel(S.tut.timer);
+  S.tut = null;
+  S.tutQueue.length = 0;
+  if (D.tut) D.tut.classList.remove('is-on');
+}
+
+/** Hold ring around the reticle (and on the touch interact button): 0..1, or null / 0 to hide. */
+function setHold(v) {
+  if (!R) return;
+  v = v == null ? 0 : clamp01(Number(v) || 0);
+  if (Math.abs(v - S.hold) < 0.008 && (v > 0) === (S.hold > 0)) return;
+  S.hold = v;
+  D.reticle.style.setProperty('--hold', v.toFixed(3));
+  D.reticle.classList.toggle('is-holding', v > 0);
+  try { mods.input?.setInteractHold?.(v); } catch { /* input is optional */ }
+}
+
 /* ------------------------------------------------------------- api: extras */
 
 /** Clear everything transient (called by showMenu). Objective, checklist, clock and items are left to the story. */
@@ -2017,6 +2778,13 @@ function reset() {
   setPrompt(null);
   setWaypoint(null);
   setStamina(1);
+  setHold(null);
+  dropTerminal();                          // like the lines above: whoever awaited these is gone
+  dropClipping();
+  showCallBell(null);
+  setThreat(null);
+  setSlats(false);
+  clearTutorials();
 }
 
 export const hud = {
@@ -2036,6 +2804,12 @@ export const hud = {
   showNote, toast, showEnding, showCredits, flashText,
   setVisible, debug, update,
 
+  // --- contract addendum (wave 2) ---
+  setHold,
+  /** Alias of setHold (the wave-1 name). */
+  setHoldProgress: setHold,
+  showTerminal, showClipping, showCallBell, setThreat, setSlats, tutorial, setSpeakers,
+
   // --- extras ---
   /** Close the open document (resolves showNote's promise). */
   closeNote,
@@ -2045,7 +2819,7 @@ export const hud = {
   showHowTo: () => { if (R) openHowTo(); },
   /** Give a speaker id a display name and a colour: { name, color, italic, system }. Ids are case-insensitive. */
   registerSpeaker(id, { name, color, italic, system } = {}) {
-    const key = String(id).trim().toLowerCase();
+    const key = speakerKey(id);
     const cur = SPEAKERS[key] || {};
     SPEAKERS[key] = {
       name: name || cur.name || String(id),
@@ -2054,15 +2828,8 @@ export const hud = {
       system: system ?? cur.system ?? false,
     };
   },
-  /** Fill ring around the reticle for hold interactions: 0..1, or null/0 to hide. */
-  setHoldProgress(v) {
-    if (!R) return;
-    v = v == null ? 0 : clamp01(Number(v) || 0);
-    if (Math.abs(v - S.hold) < 0.008 && (v > 0) === (S.hold > 0)) return;
-    S.hold = v;
-    D.reticle.style.setProperty('--hold', v.toFixed(3));
-    D.reticle.classList.toggle('is-holding', v > 0);
-  },
+  /** Close the terminal / the clipping from a script (each resolves its show… promise). */
+  closeTerminal, closeClipping,
   /** Override the world→screen projection: fn(vec3, out) → {x, y, behind, dist}. */
   setProjector(fn) { S.projector = typeof fn === 'function' ? fn : null; },
   /** Hand over neighbour modules explicitly (otherwise they are imported lazily): { render, input, audio }. */
@@ -2071,7 +2838,10 @@ export const hud = {
   reset,
   /** True while a menu, note, ending or any other screen that needs the pointer is open. */
   isModalOpen: () => stack.length > 0,
-  /** Name of the top screen ('menu' | 'pause' | 'settings' | 'how' | 'confirm' | 'note' | 'ending' | 'credits') or null. */
+  /** Name of the top screen ('menu' | 'pause' | 'settings' | 'how' | 'confirm' | 'note' | 'terminal' | 'clipping' | 'ending' | 'credits') or null. */
   topScreen: () => (stack.length ? stack[stack.length - 1].name : null),
   get noteOpen() { return !!S.note; },
+  get terminalOpen() { return !!S.term; },
+  get clippingOpen() { return !!S.clip; },
+  get callBellShown() { return !!S.bell; },
 };

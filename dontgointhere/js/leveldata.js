@@ -138,7 +138,7 @@ export const LIGHTS = [
   L('BB1', 'bay_b', 30, 8.6, { intensity: 0.55 }), L('BB2', 'bay_b', 34, 8.6, { intensity: 0.55 }),
   L('BC1', 'bay_c', 38, 8.6, { intensity: 0.55 }), L('BC2', 'bay_c', 42, 8.6, { intensity: 0.55 }),
   L('R8', 'side_room_8', 47.5, 9, { intensity: 0.7 }),
-  L('R9_lamp', 'side_room_9', 58.4, 12.0, { kind: 'lamp', color: 0xffb870, intensity: 1.1, distance: 9 }),
+  L('R9_lamp', 'side_room_9', 58.4, 12.0, { kind: 'lamp', color: 0xffb870, intensity: 1.8, distance: 11 }),   // the one warm room: the lamp has to carry 8 x 9 m
   L('R9_in_use', 'corr_main', 47.75, 13.5, { kind: 'red', color: 0xff2a1a, intensity: 0.5, distance: 5, on: false }),
   L('R9_exit', 'side_room_9', 51.3, 16.5, { kind: 'exit', color: 0x3dff8a, intensity: 0.35, distance: 4 }),
   L('K1', 'kitchen', 13, 18),

@@ -48,6 +48,7 @@ const DEFAULT_SETTINGS = {
   reduceFlashes: false, // softens lightning, flicker and the blackout
   vibration: true,
   waypoints: true,     // objective diamonds on / off
+  jumpscares: 'normal', // 'off' | 'normal' | 'more' — the random Scare Director
 };
 
 export const G = {

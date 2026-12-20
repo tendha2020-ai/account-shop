@@ -1,5 +1,5 @@
 // audio.js — every sound in "Dont Go In There" is synthesized here with WebAudio:
-// one-shots, loops, mood ambience with crossfades, weather, heartbeat, murmured voices.
+// one-shots, loops, mood ambience with crossfades, weather, heartbeat, dread, murmured voices.
 // Nothing is created until unlockAudio() runs inside a user gesture; without an
 // AudioContext the whole module is a silent no-op with the same API.
 //
@@ -10,30 +10,63 @@
 //   setMasterVolume(v 0..1)          also follows the 'settings' event
 //   setListener(pos, yaw)            every frame: camera position + yaw
 //   play(name, opts) → handle        { stop(fade = 0.05), setVolume(v, ramp), setPos(vec3) }
-//        opts: pos (Vector3 → spatial), volume = 1, rate = 1, delay = 0, maxDist = 30, muffled = false,
-//              occlude = true (auto-muffle behind walls via G.world), wet (reverb send), ambient = false (ducks)
+//        opts: pos (Vector3 → spatial), volume = 1, rate = 1, delay = 0, maxDist (per sound, default 30),
+//              muffled = false (behind a wall/door), occlude = true (auto-muffle behind walls via G.world),
+//              wet (reverb send), carry 0..1 (how well it travels down the hall; per sound), ambient = false (ducks)
 //   loop(name, opts) → handle        { setVolume(v, ramp = 0.3), setPos(vec3), setRate(r), stop(fade = 0.5) }
-//        same opts, plus bubble = false (true: survives duck()). Safe before unlock: it starts when audio does.
+//        same opts, plus bubble (true: survives duck()). Safe before unlock: it starts when audio does.
+//        rate = pitch, or event speed for rhythmic loops (wheel_*: speed / nominal speed; monitor_beep: bpm / 60 or bpm).
 //   setAmbience(mood, seconds = 3)   'silence' | 'calm' | 'uneasy' | 'dread' | 'chase' | 'room' | 'ending'
+//        calm → uneasy → dread: the same tired building getting worse (far doors, pipes, feet on another floor;
+//        never a wheel, keys, a whisper or a scream: those belong to the story). chase has no beat of its own and
+//        keeps out of the hum's register. room is Side Room 9: warm, close, quiet.
 //   setWeather(kind, opts)           'dry' | 'drizzle' | 'rain' | 'storm'  { seconds = 4, volume = 1, thunder = true }
 //   thunder(opts)                    emits 'thunder' { delay, intensity } now, plays the roll after `delay`
 //   setHeartbeat(bpm, volume = 1)    0 = off; emits 'heartbeat' { bpm, volume } on every beat (also without audio)
-//   voice(speaker, text, opts) → Promise     opts { mode: 'near'|'distant'|'phone'|'pa'|'muffled', pos, volume }
+//   setDread(v 0..1, opts)           spec I in one call: drone (48 + 51 Hz) by level, heartbeat 60..130 bpm from 0.25,
+//                                    breath above 0.6. opts { drone, heartbeat, breath } = false to leave one alone
+//   voice(speaker, text, opts) → Promise     opts { mode: 'near'|'distant'|'phone'|'pa'|'muffled'|'whisper', pos, volume }
 //   registerVoice(id, cfg)           { freq, rate, wave, breath } or { pitch, rate, formant, thin, fx, volume }
-//   duck(amount 0..1, seconds = 1)   the silence bubble: closes moods, weather, far events and loops
+//   duck(amount 0..1, seconds = 1)   the silence bubble: closes moods, weather, far events and background loops
 //   muteAll(seconds = 3) → Promise   every bus to zero, then back
 //   setMuffle(amount 0..1, seconds)  global low-pass over the world (sedation, hiding)
-//   stopAll(fade = 0.5)              one-shots, loops, voice, heartbeat, weather off; duck open; ambience → silence
+//   stopAll(fade = 0.5)              one-shots, loops, voice, heartbeat, dread, weather off; duck open; ambience → silence
 //   suspend() / resume()             pause / tab hidden (UI sounds still play while suspended)
 //   SOUND_NAMES, LOOP_NAMES, AMBIENCE_MOODS, audioDebug(), renderOffline(name, opts), createEngine(ctx)
+//
+// SOUND NAMES ((L) = loop; unknown names warn once and are silent; common synonyms are accepted, see ALIAS)
+//   feet      step_tile step_run step_npc step_wet step_limp (Gideon: step + drag) step_drag step_shuffle (Edie)
+//   doors     door_open door_close door_locked door_unlock door_creak door_slam door_heavy lock_click push_bar
+//             knock bang locker_open drawer curtain
+//   signature wheel_loaded(L) wheel_empty(L) wheel_squeak  hum_waltz(L) radio_waltz(L) hum_dani  keys_gideon keys_dani keys
+//   ward      monitor_beep(L) monitor_alarm(L) flatline(L) beep  ventilator(L) oxygen_hiss(L) call_buzz(L)
+//             light_buzz(L) light_tick light_pop switch  clock_tick(L) clock_tick_loud  vent(L) fridge_hum(L)
+//             tv_static(L) static_burst  drip(L) tap_run(L) water_wash(L) bath_run(L)  wind_gap(L)
+//   station   kiosk_beep reader_ok reader_deny printer clock_in  phone_ring(L) phone_pickup ringback(L) dial_tone(L)
+//             ringtone_mobile(L)  pa_chime pa_voice pa_announce pa_open  kettle pour_tea cup_down
+//   lift      elevator_ding elevator_door elevator_hum(L) lift_motor(L) lift_jolt
+//   weather   rain_drizzle(L) rain(L) rain_storm(L) thunder        (normally through setWeather / thunder())
+//   body      breath(L) breath_scared(L) breath_dread(L) slat_breath gasp heartbeat heart_stop tinnitus cough moan
+//             whisper(L) whisper_one scream_far
+//   hands     pickup paper page_turn cloth pills mop wrapper (mint) click grab hiss_inject chain_rattle metal_clatter
+//             gurney_roll(L) drag(L) stab thud saw(L) pipe_knock scrape
+//   score     stinger_soft stinger_hard stinger_reveal riser drone_low(L) hum_room(L) chime ui_click ui_hover
+//
+// THE SILENCE BUBBLE: duck() closes the background — moods, weather, far events and loops such as light_buzz,
+// vent, monitor_beep, ventilator, oxygen_hiss, clock_tick, drip. One-shots, voices, the heartbeat and the loops
+// that are an event or a person (wheel_*, hum_waltz, radio_waltz, ringtone_mobile, call_buzz, phone tones, taps,
+// breath, flatline, monitor_alarm) stay. Override either way with { bubble: true | false }: Room 9's own
+// monitor needs loop('monitor_beep', { pos, bubble: true }).
+// DISTANCE: the signature sounds carry the length of the hall (wheel 70 m, hum 60 m, ringtone 70 m, far doors
+// 60 m, keys 45–50 m) and fall off gently; everything else is gone by 30 m or less.
 //
 // Layout of this file:
 //   1. engine      createEngine(ctx): buses, compressor, soft clip, corridor reverb, noise buffers
 //   2. Patch       a tiny node-graph builder every synth writes into (works on any BaseAudioContext)
 //   3. synth kit   thumps, bursts, pings, creaks, a small formant "speech" model
-//   4. sounds      the library: def(name, { make(p, opts) }) and the mix table (TRIM)
+//   4. sounds      the library: def(name, { make(p, opts) }), the mix table (TRIM), reach and aliases
 //   5. ambience    mood layers + far-off random events, heartbeat
-//   6. public API  play / loop / setAmbience / setHeartbeat / voice / ...
+//   6. public API  play / loop / setAmbience / setHeartbeat / setDread / voice / ...
 
 import { G, events, clamp, clamp01 } from './core.js';
 
@@ -85,6 +118,24 @@ function noiseBuffer(ctx, kind, seconds) {
   }
   const k = 0.25 / Math.sqrt(sum / n || 1);       // every noise colour has RMS 0.25
   for (let i = 0; i < n; i++) out[i] = clamp(out[i] * k, -1, 1);
+  return buf;
+}
+
+/** Dust and a tired valve: sparse clicks of every size, a few of them doubled (looped under the radio). */
+function crackleBuffer(ctx, seconds) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
+  const buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  const pop = (i, a) => {
+    const w = 1 + ((Math.random() * 4) | 0), s = Math.random() < 0.5 ? -1 : 1;
+    for (let k = 0; k < w && i + k < n; k++) d[i + k] += s * a * (1 - k / w);
+    if (i + w < n) d[i + w] -= s * a * 0.35;                       // each click swings back once
+  };
+  for (let t = 0.01; t < seconds - 0.02;) {
+    const big = Math.random() < 0.08;
+    pop(Math.floor(t * sr), big ? rnd(0.4, 0.7) : rnd(0.04, 0.4) * rnd(0.3, 1));
+    if (Math.random() < 0.2) pop(Math.floor((t + rnd(0.004, 0.02)) * sr), rnd(0.05, 0.3));
+    t += -Math.log(1 - Math.random()) / 16;                        // about sixteen a second, bunched like real dust
+  }
   return buf;
 }
 
@@ -152,6 +203,8 @@ export function createEngine(ctx, { live = true, lite = false } = {}) {
   E.white = noiseBuffer(ctx, 'white', 2);
   E.pink = noiseBuffer(ctx, 'pink', 4);
   E.brown = noiseBuffer(ctx, 'brown', 6);
+  E.crackle = crackleBuffer(ctx, 4);
+  E.waves = new Map();
 
   E.master = g(1);
   E.clip = ctx.createWaveShaper();
@@ -234,6 +287,19 @@ class Patch {
     if (dur > 0) { o.stop(this.t0 + at + dur); o._st = true; }
     this.srcs.push(o);
     this.rated.push(o.frequency, f);
+    return o;
+  }
+  /** Oscillator with a fixed harmonic recipe (harm[k] = level of partial k; cached per engine under `key`). */
+  oscW(key, harm, f, at = 0, dur = 0) {
+    let w = this.E.waves.get(key);
+    if (!w) {
+      const im = new Float32Array(harm.length);
+      for (let k = 1; k < harm.length; k++) im[k] = harm[k];
+      w = this.ctx.createPeriodicWave(new Float32Array(harm.length), im, { disableNormalization: true });
+      this.E.waves.set(key, w);
+    }
+    const o = this.osc('sine', f, at, dur);
+    o.setPeriodicWave(w);
     return o;
   }
   noise(kind = 'white', at = 0, dur = 0, rate = 1) {
@@ -654,7 +720,7 @@ function footstep(p, at, { low = 105, body = 900, click = 0.5, weight = 1, toe =
 }
 def('step_tile', { wet: 0.22, make(p) {
   footstep(p, 0);
-  if (chance(0.06)) squeak(p, 0.03, rnd(1700, 2300), 0.05, 0.04);
+  if (chance(0.12)) squeak(p, 0.03, rnd(1700, 2300), 0.05, 0.035);      // rubber soles on lino
   return 0.26;
 } });
 def('step_run', { wet: 0.26, make(p) {
@@ -734,8 +800,9 @@ def('door_slam', { wet: 0.75, make(p) {
   return 1.1;
 } });
 def('door_heavy', { wet: 0.6, make(p) {
-  // the weight of it: a slow steel groan, then the bolt
-  const d = rnd(1.7, 2.1);
+  // the weight of it: a slow steel groan, then the bolt. (About as long as level.js takes to swing a heavy leaf,
+  // so the thud lands as the door does.)
+  const d = rnd(1.05, 1.3);
   creak(p, 0, d, { lo: 8, hi: 46, peak: 0.55, res: [190, 430, 760, 1320], q: 12 });
   const n = p.noise('brown', 0, d), f = p.bq('lowpass', 160, 3), g = p.gain(0);
   p.env(g.gain, 0, [[0, 0], [d * 0.4, 0.8], [d, 0]]);
@@ -805,9 +872,9 @@ def('static_burst', { wet: 0.05, make(p, o) {
   return d + 0.05;
 } });
 def('beep', { wet: 0.25, make(p) { ecgBeep(p, 0, 0.35); return 0.25; } });
-function ecgBeep(p, at, peak) {
+function ecgBeep(p, at, peak, hz = 880) {
   const g = p.gain(0), f = p.bq('lowpass', 3200, 0);
-  const o = p.osc('square', 880, at, 0.16), o2 = p.osc('sine', 880, at, 0.16);
+  const o = p.osc('square', hz, at, 0.16), o2 = p.osc('sine', hz, at, 0.16);
   chain(o, p.gain(0.22), f); chain(o2, p.gain(0.8), f);
   p.env(g.gain, at, [[0, 0], [0.004, peak], [0.085, peak], [0.1, 0]]);
   chain(f, g, p.out);
@@ -1348,7 +1415,9 @@ function droneLow(p, level) {
     p.lfo(rnd(0.03, 0.08), a * 0.3, og.gain);
     chain(p.osc('sine', f), og, g);
   }
-  const mid = p.bq('bandpass', 420, 1.2), mg = p.gain(0.06);       // the same beat an octave or two up, for small speakers
+  // the same three-hertz throb carried up where a phone speaker can reach it
+  for (const [f, a] of [[144, 0.05], [147, 0.05], [288, 0.024], [291, 0.024], [432, 0.009], [435, 0.009]]) chain(p.osc('sine', f), p.gain(a), g);
+  const mid = p.bq('bandpass', 420, 1.2), mg = p.gain(0.06);
   p.lfo(0.031, 0.035, mg.gain); p.lfo(0.06, 120, mid.frequency);
   chain(p.osc('sawtooth', 96.1), mid); chain(p.osc('sawtooth', 152.9), mid);
   chain(mid, mg, g);
@@ -1374,18 +1443,18 @@ def('whisper', { loop: true, tempo: true, wet: 0.5, once: 3, make(p) {
   } };
 } });
 
-function breathIn(p, at, dur, peak, f = 1900) {
+function breathIn(p, at, dur, peak, f = 1900, dest = null) {
   const n = p.noise('white', at, dur + 0.1), b = p.bq('bandpass', f, 1.4), b2 = p.bq('bandpass', f * 2.3, 2), g = p.gain(0);
   p.env(g.gain, at, [[0, 0], [dur * 0.55, peak], [dur, 0]]);
   p.fenv(b.frequency, at, [[0, f * 0.8], [dur, f * 1.25]]);
-  chain(n, b, g, p.out); chain(n, b2, p.gain(0.3), g);
+  chain(n, b, g, dest || p.out); chain(n, b2, p.gain(0.3), g);
   return g;
 }
-function breathOut(p, at, dur, peak, f = 1000) {
+function breathOut(p, at, dur, peak, f = 1000, dest = null) {
   const n = p.noise('pink', at, dur + 0.1), b = p.bq('bandpass', f, 1.1), b2 = p.bq('bandpass', f * 2.6, 2), g = p.gain(0);
   p.env(g.gain, at, [[0, 0], [dur * 0.2, peak], [dur, 0]]);
   p.fenv(b.frequency, at, [[0, f * 1.15], [dur, f * 0.7]]);
-  chain(n, b, g, p.out); chain(n, b2, p.gain(0.2), g);
+  chain(n, b, g, dest || p.out); chain(n, b2, p.gain(0.2), g);
   return g;
 }
 def('breath', { loop: true, tempo: true, wet: 0.05, once: 4.5, make(p) {
@@ -1587,61 +1656,109 @@ def('hum_room', { loop: true, wet: 0.1, once: 4, make(p) { humRoom(p, 1); return
 
 /* ---- the design's three signatures: the wheel, the waltz, the keys ---- */
 
-/** One squeak per wheel revolution: a short FM chirp around 2.2 kHz. */
-function wheelChirp(p, at, f, peak, dest = null) {
-  const d = 0.15;
-  const car = p.osc('sine', f, at, d + 0.03), mod = p.osc('sine', f * 0.31, at, d + 0.03), mg = p.gain(0), g = p.gain(0);
-  chain(mod, mg, car.frequency);
+/**
+ * One squeak per wheel revolution: a short FM chirp around 2.2 kHz.
+ * bend > 0 flicks upward (a light wheel skipping), bend < 0 sags (rubber dragging under a weight);
+ * growl adds the octave below, which is what a loaded bearing does.
+ */
+function wheelChirp(p, at, f, peak, { d = 0.15, bend = 0, growl = 0, dest = null } = {}) {
+  const out = dest || p.out;
+  const mod = p.osc('sine', f * 0.31, at, d + 0.03), mg = p.gain(0), g = p.gain(0);
   p.env(mg.gain, at, [[0, f * 0.5 * p.rate], [d, f * 0.08 * p.rate]]);
-  p.fenv(car.frequency, at, [[0, f * 0.86], [0.04, f * 1.07], [d, f * 0.93]]);
-  p.env(g.gain, at, [[0, 0], [0.012, peak], [0.07, peak * 0.55], [d, 0]]);
-  chain(car, p.bq('bandpass', f, 2.2), g, dest || p.out);
+  mod.connect(mg);
+  const shape = bend < 0
+    ? [[0, 1.05], [d * 0.22, 1], [d, 1 + bend]]
+    : [[0, 0.86], [Math.min(0.04, d * 0.4), 1.07], [d, 0.93 + bend]];
+  const voice = (ff, a) => {
+    const car = p.osc('sine', ff, at, d + 0.03);
+    mg.connect(car.frequency);
+    p.fenv(car.frequency, at, shape.map(([t, k]) => [t, ff * k]));
+    chain(car, p.bq('bandpass', ff, 2.2), p.gain(a), g);
+  };
+  voice(f, 1);
+  if (growl) voice(f * 0.5, growl);
+  p.env(g.gain, at, bend < 0
+    ? [[0, 0], [0.02, peak], [d * 0.5, peak * 0.7], [d, 0]]
+    : [[0, 0], [0.008, peak], [d * 0.45, peak * 0.55], [d, 0]]);
+  g.connect(out);
 }
-// Loaded (someone in the chair, or the cage): low, slow, 0.95 s a turn, a rumble under it.
-def('wheel_loaded', { loop: true, wet: 0.45, once: 2, make(p) {
+/** setRate(0) parks the wheel: the bed fades and no more squeaks are scheduled until it moves again. */
+function wheelRolling(p, g, r, was) {
+  const rolling = r > 0.06;
+  if (rolling !== was) {
+    const now = p.ctx.currentTime;
+    g.gain.cancelScheduledValues(now); g.gain.setTargetAtTime(rolling ? 1 : 0, now, rolling ? 0.08 : 0.12);
+  }
+  return rolling;
+}
+// Loaded (someone in the chair, or the cage): low, slow, 0.95 s a turn, and the floor rumbles under it.
+// You know which wheel it is before the first squeak: this one has weight in it.
+def('wheel_loaded', { loop: true, tempo: true, wet: 0.45, once: 2.4, maxDist: 70, carry: 1, bubble: true, make(p) {
   const g = p.gain(0);
   p.env(g.gain, 0, [[0, 0], [0.3, 1]]);
-  chain(p.noise('brown'), p.bq('lowpass', 170, 2), p.gain(0.55), g);
-  const rt = p.gain(0.16);
-  chain(p.osc('triangle', 6.3), p.gain(0.1), rt.gain);
-  chain(p.noise('pink'), p.bq('bandpass', 420, 1.2), rt, g);
+  chain(p.noise('brown'), p.bq('lowpass', 170, 2), p.gain(0.42), g);           // the load, through the lino
+  const rt = p.gain(0.2);
+  chain(p.osc('triangle', 6.3), p.gain(0.12), rt.gain);
+  chain(p.noise('pink'), p.bq('bandpass', 400, 1.2), rt, g);                   // the part of the rumble a phone can play
   g.connect(p.out);
-  let next = p.t0 + 0.25, speed = 1;
+  let next = p.t0 + 0.25, speed = 1, rolling = true;
   return {
-    setRate(r) { speed = clamp(r, 0.2, 3); },
+    setRate(r) { rolling = wheelRolling(p, g, r, rolling); speed = clamp(r, 0.2, 3); },
     tick(to, now) {
+      if (!rolling) { next = to + 0.15; return; }
       if (next < now - 0.1) next = now;
       while (next < to) {
         const c = p.at(next);
-        wheelChirp(c, 0, 2200 * 0.794 * rnd(0.985, 1.015), 0.34);          // down a third under the weight
-        thump(c, 0.02, 95, 60, 0.12, 0.06);
-        c.finish(0.3);
+        // down a third under the weight, long, and it sags
+        wheelChirp(c, 0, 2200 * 0.794 * rnd(0.985, 1.015), 0.3, { d: rnd(0.2, 0.25), bend: -0.13, growl: 0.5 });
+        thump(c, 0.03, 84, 50, 0.16, 0.1);                                      // the axle taking it
+        thump(c, 0.03, 212, 140, 0.05, 0.05, null, 'triangle');
+        nburst(c, 0.03, 'brown', 'lowpass', 260, 0, 0.7, 0.006, 0.12);
+        c.finish(0.45);
         next += (0.95 / speed) * rnd(0.97, 1.03);
       }
     },
   };
 } });
-// Empty: higher, faster, 0.7 s a turn, and it rattles.
-def('wheel_empty', { loop: true, wet: 0.45, once: 2, make(p) {
+// Empty: higher, faster, 0.7 s a turn, and everything on it rattles.
+def('wheel_empty', { loop: true, tempo: true, wet: 0.45, once: 2.4, maxDist: 70, carry: 1, bubble: true, make(p) {
   const g = p.gain(0);
   p.env(g.gain, 0, [[0, 0], [0.2, 1]]);
-  chain(p.noise('brown'), p.bq('lowpass', 240, 0), p.gain(0.14), g);
+  const jg = p.gain(0.05), jit = p.osc('square', 23);                           // a loose footplate chattering all the time
+  chain(jit, p.gain(0.05), jg.gain);
+  chain(p.noise('white'), p.bq('bandpass', 2700, 1.6), jg, g);
+  chain(p.noise('pink'), p.bq('bandpass', 900, 0.8), p.gain(0.035), g);         // small hard tyres, nothing pressing them down
   g.connect(p.out);
-  let next = p.t0 + 0.2, speed = 1;
+  let next = p.t0 + 0.2, speed = 1, rolling = true;
   return {
-    setRate(r) { speed = clamp(r, 0.2, 3); },
+    setRate(r) {
+      rolling = wheelRolling(p, g, r, rolling); speed = clamp(r, 0.2, 3);
+      jit.frequency.setTargetAtTime(23 * (0.6 + 0.4 * speed), p.ctx.currentTime, 0.2);
+    },
     tick(to, now) {
+      if (!rolling) { next = to + 0.15; return; }
       if (next < now - 0.1) next = now;
       while (next < to) {
         const c = p.at(next);
-        wheelChirp(c, 0, 2200 * rnd(0.985, 1.015), 0.2);
-        const n = 3 + ((Math.random() * 3) | 0);                           // the loose frame
+        wheelChirp(c, 0, 2200 * rnd(0.985, 1.015), 0.22, { d: rnd(0.085, 0.11), bend: 0.1 });
+        // the rattle burst: one noise source gated into four to six knocks, ringing the loose metal
+        const n = 4 + ((Math.random() * 3) | 0), rg = c.gain(0), src = c.noise('white', 0.08, 0.36);
+        chain(src, c.bq('bandpass', rnd(1700, 2400), 7), c.gain(3.2), rg);
+        chain(src, c.bq('bandpass', rnd(3300, 4100), 9), c.gain(1.6), rg);
+        chain(src, c.bq('bandpass', rnd(580, 700), 4), c.gain(1.5), rg);
+        chain(src, c.bq('highpass', 5000, 0), c.gain(0.25), rg);
+        let t = c.T(0.09);
+        rg.gain.setValueAtTime(0, t);
         for (let i = 0; i < n; i++) {
-          const t = 0.1 + i * rnd(0.03, 0.05);
-          tik(c, t, rnd(1300, 2300), 0.035 * (1 - i / 7), 0.012);
-          nburst(c, t, 'white', 'bandpass', 620, 4, 0.5, 0.001, 0.02);
+          const a = (1 - i / (n + 2)) * rnd(0.4, 0.6);
+          rg.gain.setValueAtTime(0.0001, t); rg.gain.linearRampToValueAtTime(a, t + 0.0012);
+          rg.gain.exponentialRampToValueAtTime(0.0008, t + rnd(0.018, 0.026));
+          t += rnd(0.028, 0.05);
         }
-        c.finish(0.5);
+        rg.gain.setValueAtTime(0, t);
+        rg.connect(c.out);
+        ping(c, 0.09, rnd(1900, 2500), 0.03, 0.08); ping(c, 0.12, rnd(2800, 3600), 0.02, 0.06);
+        c.finish(0.55);
         next += (0.7 / speed) * rnd(0.97, 1.03);
       }
     },
@@ -1650,97 +1767,139 @@ def('wheel_empty', { loop: true, wet: 0.45, once: 2, make(p) {
 
 // The waltz: E4 G4 B4 | A4 G4 E4, in three.
 const WALTZ = [329.63, 392.0, 493.88, 440.0, 392.0, 329.63];
+const cents = (c) => Math.pow(2, c / 1200);
+// A closed mouth lets almost nothing out above the second partial.
+const HUM_MAN = [0, 1, 0.74, 0.24, 0.1, 0.05, 0.03, 0.015];
+const HUM_WOMAN = [0, 1, 0.32, 0.1, 0.04, 0.02];
 
-/** One hummed note: closed mouth, a little breath, vibrato that arrives late. `chest` adds the octave below (a man). */
-function humNote(p, at, f, dur, { peak = 0.2, chest = false, breath = 0.5, dest = null } = {}) {
-  const out = dest || p.out;
-  const det = rnd(0.994, 1.004);
-  const g = p.gain(0), body = p.bq('lowpass', 950, 1), nose = p.bq('peaking', 260, 2, 7);
-  const oscs = [[p.osc('sine', f * det, at, dur + 0.25), 0.8], [p.osc('triangle', f * det, at, dur + 0.25), 0.25]];
-  if (chest) oscs.push([p.osc('triangle', f * det * 0.5, at, dur + 0.25), 0.9], [p.osc('sawtooth', f * det * 0.5, at, dur + 0.25), 0.12]);
-  const vib = p.osc('sine', rnd(4.6, 5.4), at, dur + 0.25), vg = p.gain(0);
-  p.env(vg.gain, at, [[0, 0], [dur * 0.4, 0], [dur, 1]]);
-  vib.connect(vg);
-  for (const [o, a] of oscs) {
-    const base = o.frequency.value;
-    o.frequency.setValueAtTime(base * 0.965, p.T(at));                   // scooped from just under
-    o.frequency.exponentialRampToValueAtTime(base, p.T(at + 0.09));
-    const dg = p.gain(base * 0.009);
-    chain(vg, dg, o.frequency);
-    chain(o, p.gain(a), body);
+/**
+ * A hummed phrase as ONE continuous voice, the way a person hums: the pitch slides from note to note
+ * and never sits quite still, each note is a soft push of air rather than a new attack, vibrato only
+ * arrives on a note that is held, and the last note sags as the breath runs out.
+ *   notes  [{ t, d, f, flat?, acc? }]  start, length (seconds), pitch (Hz), extra cents, loudness
+ *   flat   cents under pitch for the whole phrase,  sag  extra cents lost over the final note
+ * Returns the phrase length in seconds.
+ */
+function humLine(p, at, notes, { peak = 0.2, breath = 0.4, flat = 0, sag = 0, harm = HUM_MAN, key = 'hum_m', dest = null } = {}) {
+  const out = dest || p.out, R = p.rate;
+  const last = notes[notes.length - 1], total = last.t + last.d + 0.35;
+  const o = p.oscW(key, harm, notes[0].f, at, total + 0.1);
+  const F = o.frequency, g = p.gain(0), bg = p.gain(0);
+  const vib = p.osc('sine', rnd(4.5, 5.1), at, total + 0.1), vg = p.gain(0);     // slow, and late
+  chain(vib, vg, F);
+  F.setValueAtTime(notes[0].f * cents(flat - rnd(55, 85)) * R, p.T(at));         // found from underneath
+  g.gain.setValueAtTime(0, p.T(at)); bg.gain.setValueAtTime(0, p.T(at)); vg.gain.setValueAtTime(0, p.T(at));
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i], ts = at + n.t, fin = i === notes.length - 1;
+    const f = n.f * cents(flat + (n.flat || 0) + rnd(-5, 5)) * R;
+    const a = peak * (n.acc || 1) * rnd(0.92, 1.04);
+    F.setTargetAtTime(f, p.T(ts - (i ? 0.03 : 0)), i ? rnd(0.026, 0.04) : 0.05);   // the slide into the note
+    F.setTargetAtTime(f * cents(rnd(-7, 4)), p.T(ts + n.d * 0.5), 0.12);           // and it does not stay put
+    if (i) {                                                                      // "mm-mm": the air dips between notes
+      g.gain.setTargetAtTime(a * 0.5, p.T(ts - 0.055), 0.018);
+      bg.gain.setTargetAtTime(breath * peak * 1.6, p.T(ts - 0.055), 0.02);
+    }
+    g.gain.setTargetAtTime(a, p.T(ts + (i ? 0.012 : 0)), i ? 0.04 : 0.07);
+    bg.gain.setTargetAtTime(breath * peak, p.T(ts + 0.03), 0.05);
+    vg.gain.setTargetAtTime(f * (n.d > 0.75 ? 0.011 : 0.003), p.T(ts + Math.min(0.35, n.d * 0.4)), 0.15);
+    if (fin) {
+      F.setTargetAtTime(f * cents(-sag), p.T(ts + n.d * 0.5), n.d * 0.3);
+      g.gain.setTargetAtTime(a * 0.55, p.T(ts + n.d * 0.45), n.d * 0.22);
+      g.gain.setTargetAtTime(0, p.T(ts + n.d - 0.12), 0.085);
+      bg.gain.setTargetAtTime(0, p.T(ts + n.d - 0.1), 0.1);
+      vg.gain.setTargetAtTime(0, p.T(ts + n.d - 0.1), 0.1);
+    } else {
+      vg.gain.setTargetAtTime(f * 0.002, p.T(ts + n.d - 0.08), 0.04);
+    }
   }
-  p.env(g.gain, at, [[0, 0], [0.07, peak], [dur * 0.7, peak * 0.85], [dur + 0.16, 0]]);
-  chain(body, nose, g, out);
-  const bg = p.gain(0);                                                    // air through the nose
-  p.env(bg.gain, at, [[0, 0], [0.06, breath * peak], [dur, breath * peak * 0.6], [dur + 0.14, 0]]);
-  chain(p.noise('pink', at, dur + 0.25), p.bq('bandpass', 1700, 1.2), bg, out);
+  // nobody holds a pitch or a level dead still
+  const wob = chain(p.noise('brown', at, total + 0.1, 0.5), p.bq('lowpass', 9, 0));
+  chain(wob, p.gain(notes[0].f * 0.03 * R), F);
+  chain(wob, p.gain(peak * 0.5), g.gain);
+  // the head: a soft low-pass, the nose, and the air that leaks with the sound
+  chain(o, p.bq('lowpass', 1150, 0.4), p.bq('peaking', 275, 1.6, 5), g, out);
+  chain(p.noise('pink', at, total + 0.1), p.bq('bandpass', 1900, 1.1), bg, out);
+  return total;
 }
-/** One phrase of the tune hummed; returns seconds. */
-function humPhrase(p, at, beat, o = {}) {
+
+/** The six notes laid out in three-time with a human's idea of the beat. */
+function waltzNotes(beat, { octave = 1, topFlat = 0, hold = 2.2 } = {}) {
+  const notes = [];
+  let t = 0;
   for (let i = 0; i < 6; i++) {
-    const last = i === 5;
-    const flat = o.chest && i === 2 ? 0.992 : 1;                           // he never quite reaches the top note
-    humNote(p, at + i * beat * rnd(0.98, 1.02), WALTZ[i] * flat, beat * (last ? 2.3 : 0.92), { ...o, peak: (o.peak || 0.2) * (i % 3 === 0 ? 1 : 0.82) });
+    const b = beat * rnd(0.965, 1.04) * (i % 3 === 0 ? 1.05 : 1);                  // leaning on the one
+    const d = i === 5 ? beat * hold : b;
+    notes.push({ t, d, f: WALTZ[i] * octave, flat: i === 2 ? topFlat : 0, acc: i % 3 === 0 ? 1 : i === 2 ? 0.94 : 0.84 });
+    t += b;
   }
-  return beat * 7.6;
+  return notes;
 }
-def('hum_waltz', { loop: true, tempo: true, wet: 0.5, once: 5, make(p) {
-  let next = p.t0 + 0.15;
+
+// Gideon. An old man humming to himself an octave under the tune, in no hurry, a shade under the
+// note and never quite reaching the top one. It is the gentlest sound on the ward.
+def('hum_waltz', { loop: true, tempo: true, wet: 0.55, once: 6.5, maxDist: 60, carry: 1, bubble: true, make(p) {
+  let next = p.t0 + 0.12, n = 0;
   return { tick(to, now) {
     if (next < now - 0.1) next = now;
     while (next < to) {
-      const beat = 0.62 / p.tempo;
-      const c = p.at(next);
-      const d = humPhrase(c, 0.5 * beat, beat, { chest: true, peak: 0.2, breath: 0.45 });
-      breathIn(c, d + 0.15 * beat, beat * 0.75, 0.12, 1500);               // the breath before he starts again
-      c.finish(d + beat * 1.2);
-      next += beat * 9;
+      const beat = 0.68 / p.tempo, c = p.at(next);
+      const notes = waltzNotes(beat, { octave: 0.5, topFlat: -17, hold: 2.3 });
+      const start = n ? beat * 0.95 : 0.1;                                        // room for the breath
+      if (n) breathIn(c, start - beat * 0.8, beat * 0.62, 0.1, 1250, c.out);      // in through the nose
+      const d = humLine(c, start, notes, { peak: 0.2 * rnd(0.82, 1), breath: 0.34, flat: -17, sag: 30 });
+      c.finish(start + d + 0.1);
+      next += start + notes[5].t + notes[5].d + beat * rnd(0.1, 0.3);
+      n++;
     }
   } };
 } });
+// Dani, once, making the tea: the same tune at pitch, quick and light and nearly in tune. Her father's daughter.
 def('hum_dani', { wet: 0.3, make(p) {
-  const beat = 0.52;
-  return humPhrase(p, 0, beat, { chest: false, peak: 0.16, breath: 0.3 }) + 0.3;
+  const notes = waltzNotes(0.5, { topFlat: -8, hold: 1.7 });
+  return humLine(p, 0, notes, { peak: 0.17, breath: 0.26, flat: -4, sag: 12, harm: HUM_WOMAN, key: 'hum_w' }) + 0.1;
 } });
-// The valve radio on the windowsill: a small band playing the same six notes, heard through a 3-inch speaker.
-def('radio_waltz', { loop: true, tempo: true, wet: 0.2, once: 6, make(p) {
-  const spk = p.gain(1), sat = p.shape(1.6);
-  chain(spk, p.bq('highpass', 420, 1), p.bq('lowpass', 2700, 1), sat, p.out);
-  chain(p.osc('sine', 100), p.gain(0.012), p.out);                         // the set itself
-  chain(p.noise('pink'), p.bq('bandpass', 3000, 0.6), p.gain(0.05), p.out);
+
+/** One note of the band's lead (a violin, more or less). */
+function radioNote(c, at, f, d, peak, dest = null) {
+  const o = c.osc('sawtooth', f, at, d + 0.1), o2 = c.osc('sine', f * 1.0015, at, d + 0.1), g = c.gain(0), lp = c.bq('lowpass', 2400, 0);
+  chain(c.osc('sine', 5.6, at, d + 0.1), c.gain(f * 0.007 * c.rate), o.frequency);
+  c.env(g.gain, at, [[0, 0], [0.06, peak], [d * 0.8, peak * 0.85], [d, 0]]);
+  chain(o, c.gain(0.45), lp); chain(o2, lp); chain(lp, g, dest || c.out);
+}
+// Rosa's valve radio: a small dance band playing the same six notes on a worn record, heard through
+// a three-inch speaker — no bottom, no top, the pitch swimming a little, dust all the way through.
+def('radio_waltz', { loop: true, tempo: true, wet: 0.2, once: 6.8, bubble: true, make(p) {
+  const band = p.gain(1), wow = p.delay(0.012, 0.05), sat = p.shape(1.8), fade = p.gain(1);
+  p.lfo(0.63, 0.0016, wow.delayTime);                                              // the turntable is not quite round
+  p.lfo(0.17, 0.22, fade.gain);                                                    // and the station drifts
+  chain(band, wow, p.bq('highpass', 480, 0), p.bq('highpass', 560, 1.2), p.bq('peaking', 1350, 1.2, 6), p.bq('lowpass', 2500, 1.2), sat, fade, p.out);
+  // dust and a tired valve: clicks all the time, a fry of hiss under them
+  const cr = p.noise('crackle', 0, 0, rnd(0.9, 1.1)), cg = p.gain(1.5);
+  p.lfo(0.23, 0.45, cg.gain);
+  chain(cr, p.bq('highpass', 900, 0), p.bq('lowpass', 5200, 0), cg, p.out);
+  const hg = p.gain(0.055);
+  p.lfo(0.11, 0.02, hg.gain);
+  chain(p.noise('pink'), p.bq('bandpass', 2800, 0.7), hg, p.out);
   const bars = [[82.41, [196, 246.94, 329.63]], [110, [220, 261.63, 329.63]], [82.41, [196, 246.94, 329.63]], [123.47, [220, 246.94, 311.13]]];
   let next = p.t0 + 0.1, bar = 0;
   return { tick(to, now) {
     if (next < now - 0.1) next = now;
     while (next < to) {
-      const beat = 0.56 / p.tempo, c = p.at(next, spk), b = bars[bar % 4];
+      const beat = 0.56 / p.tempo, c = p.at(next, band), b = bars[bar % 4];
       // oom
       const bo = c.osc('triangle', b[0] * 2, 0, beat * 1.1), bg = c.gain(0);
-      c.env(bg.gain, 0, [[0, 0], [0.02, 0.22], [beat * 0.9, 0.0005, 'e']]);
+      c.env(bg.gain, 0, [[0, 0], [0.02, 0.2], [beat * 0.9, 0.0005, 'e']]);
       chain(bo, bg, c.out);
       // pah pah
       for (const k of [1, 2]) for (const f of b[1]) {
-        const o = c.osc('triangle', f, k * beat, beat * 0.5), g = c.gain(0);
-        c.env(g.gain, k * beat, [[0, 0], [0.015, 0.05], [beat * 0.4, 0.0005, 'e']]);
+        const o = c.osc('triangle', f * 2, k * beat, beat * 0.5), g = c.gain(0);
+        c.env(g.gain, k * beat, [[0, 0], [0.015, 0.035], [beat * 0.4, 0.0005, 'e']]);
         chain(o, g, c.out);
       }
-      // the tune on bars 1 and 2, a held note on 3, nothing on 4
+      // the tune on bars 1 and 2 (a violin, more or less), a held note on 3, nothing on 4
       const mel = bar % 4 === 0 ? WALTZ.slice(0, 3) : bar % 4 === 1 ? WALTZ.slice(3) : bar % 4 === 2 ? [WALTZ[5]] : [];
-      mel.forEach((f, i) => {
-        const d = (bar % 4 === 2 ? 2.6 : 0.95) * beat, at = i * beat;
-        const o = c.osc('sawtooth', f * 2, at, d + 0.1), o2 = c.osc('sine', f * 2.003, at, d + 0.1), g = c.gain(0), lp = c.bq('lowpass', 2400, 0);
-        const vib = c.osc('sine', 5.6, at, d + 0.1);
-        chain(vib, c.gain(f * 0.012), o.frequency);
-        c.env(g.gain, at, [[0, 0], [0.06, 0.11], [d * 0.8, 0.09], [d, 0]]);
-        chain(o, c.gain(0.45), lp); chain(o2, lp); chain(lp, g, c.out);
-      });
+      mel.forEach((f, i) => radioNote(c, i * beat, f * 2, (bar % 4 === 2 ? 2.6 : 0.95) * beat, 0.12));
       c.finish(beat * 3.4);
-      // dust on the record, a bad valve
-      if (chance(0.7)) {
-        const k = p.at(next + rnd(0, beat * 3));
-        nburst(k, 0, 'white', 'highpass', 2500, 0, rnd(0.3, 1.2), 0.0005, 0.003);
-        k.finish(0.05);
-      }
       next += beat * 3; bar++;
     }
   } };
@@ -2038,7 +2197,7 @@ function rainBed(p, { level = 1, drops = [0.05, 0.3], dropLevel = 1, roof = 0.5,
 }
 def('rain', { loop: true, wet: 0.1, once: 5, make(p) { return rainBed(p); } });
 def('rain_drizzle', { loop: true, wet: 0.1, once: 5, make(p) { return rainBed(p, { level: 0.3, drops: [0.12, 0.7], dropLevel: 0.7, roof: 0.12 }); } });
-def('rain_storm', { loop: true, wet: 0.12, once: 5, make(p) { return rainBed(p, { level: 1.9, drops: [0.02, 0.12], dropLevel: 1.4, roof: 1.5, gust: 1 }); } });
+def('rain_storm', { loop: true, wet: 0.12, once: 5, make(p) { return rainBed(p, { level: 1.9, drops: [0.05, 0.2], dropLevel: 1.7, roof: 1.5, gust: 1 }); } });
 def('wind_gap', { loop: true, wet: 0.3, maxDist: 18, once: 4, make(p) {
   // a window that does not quite shut
   const n = p.noise('pink');
@@ -2104,10 +2263,188 @@ def('slat_breath', { wet: 0.05, make(p) {
   return 2.3;
 } });
 
+/* ---- more of the ward: story beats that need a sound of their own ---- */
+
+function footDrag(p, at, dur, peak) {
+  const g = p.gain(0), b = p.bq('bandpass', 520, 0.9);
+  p.fenv(b.frequency, at, [[0, 380], [dur * 0.5, 700], [dur, 420]]);
+  p.env(g.gain, at, [[0, 0], [dur * 0.25, peak], [dur * 0.8, peak * 0.6], [dur, 0]]);
+  chain(p.noise('pink', at, dur + 0.05), b, g, p.out);
+  const hg = p.gain(0);
+  p.env(hg.gain, at, [[0, 0], [dur * 0.3, peak * 0.12], [dur, 0]]);
+  chain(p.noise('white', at, dur + 0.05), p.bq('bandpass', 3200, 0.8), hg, p.out);   // grit under the sole
+  chain(p.osc('sawtooth', rnd(21, 29), at, dur), p.gain(peak * 0.35), g.gain);       // stick-slip
+}
+// Gideon's walk: the good foot lands, the other is brought up along the floor after it.
+def('step_limp', { wet: 0.45, make(p) {
+  footstep(p, 0, { low: 80, body: 520, click: 1.1, weight: 1.5, bright: 0.75 });
+  footDrag(p, 0.2, rnd(0.3, 0.38), 1.5);
+  thump(p, 0.56, 92, 60, 0.12, 0.05);
+  return 0.78;
+} });
+def('step_drag', { wet: 0.45, make(p) { const d = rnd(0.3, 0.4); footDrag(p, 0, d, 2.2); return d + 0.1; } });
+// Edie: slippers on lino.
+def('step_shuffle', { wet: 0.3, make(p) {
+  const d = rnd(0.16, 0.24), g = p.gain(0), b = p.bq('bandpass', 1100, 0.8);
+  p.env(g.gain, 0, [[0, 0], [d * 0.3, 1.5], [d, 0]]);
+  p.fenv(b.frequency, 0, [[0, 800], [d, 1500]]);
+  chain(p.noise('pink', 0, d + 0.05), b, g, p.out);
+  thump(p, d * 0.8, 120, 80, 0.07, 0.04);
+  return d + 0.1;
+} });
+// A bedside monitor that wants somebody: three quick beeps, higher than the pulse tone, over and over.
+def('monitor_alarm', { loop: true, tempo: true, wet: 0.3, once: 2.6, make(p) {
+  let next = p.t0 + 0.05;
+  return { tick(to, now) {
+    if (next < now - 0.1) next = now;
+    while (next < to) {
+      const c = p.at(next);
+      for (let i = 0; i < 3; i++) ecgBeep(c, i * 0.19, 0.32, 1046.5);
+      c.finish(0.8);
+      next += 1.25 / p.tempo;
+    }
+  } };
+} });
+/**
+ * The PA with nobody talking (PA-4, and the refusal branch): chime, the key going down, `duration` seconds of
+ * a room heard through a horn speaker, the key coming up. opts: { duration = 4, chime = true, squeak = true
+ * (one wheel squeak in the room), waltz = false (the radio is playing there), tone = false (a monitor's long
+ * tone from half way) }.
+ */
+def('pa_open', { wet: 0.8, make(p, o) {
+  const D = o.duration || 4, t0 = o.chime === false ? 0 : 1.9;
+  if (t0) paChime(p, 0);
+  const spk = paSpeaker(p), g = p.gain(0);
+  thump(p, t0, 180, 90, 0.5, 0.06, spk); nburst(p, t0, 'white', 'bandpass', 1500, 2, 2.5, 0.001, 0.03, spk);
+  p.env(g.gain, t0, [[0, 0], [0.03, 1], [D, 1], [D + 0.012, 0]]);
+  chain(p.noise('pink', t0, D + 0.1), p.bq('bandpass', 1100, 0.5), p.gain(0.14), g);       // room tone
+  chain(p.osc('sawtooth', 100, t0, D + 0.1), p.bq('lowpass', 900, 0), p.gain(0.03), g);     // mains in the amplifier
+  g.connect(spk);
+  if (o.waltz) {
+    const beat = 0.56, room = p.gain(0.7);
+    chain(room, p.bq('lowpass', 1800, 0), g);
+    for (let k = 0; t0 + 0.3 + k * beat < t0 + D - 0.2; k++) {
+      const i = k % 9;
+      if (i < 6) radioNote(p, t0 + 0.3 + k * beat, WALTZ[i] * 2, beat * (i === 5 ? 2.6 : 0.95), 0.12, room);
+    }
+  } else if (o.squeak !== false) {
+    wheelChirp(p, t0 + D * rnd(0.45, 0.7), 2200 * rnd(0.99, 1.01), 0.3, { d: 0.1, bend: 0.1, dest: g });
+  }
+  if (o.tone) {
+    const a = t0 + D * 0.5, tg = p.gain(0);
+    p.env(tg.gain, a, [[0, 0], [0.01, 0.16], [D * 0.5, 0.16]]);
+    chain(p.osc('sine', 880, a, D * 0.5 + 0.05), tg, g);
+  }
+  tik(p, t0 + D, 1700, 0.3, 0.02, spk); thump(p, t0 + D, 160, 90, 0.4, 0.05, spk);          // key up
+  return t0 + D + 0.9;
+} });
+def('lock_click', { wet: 0.3, make(p) {
+  tik(p, 0, 1500, 0.3); thump(p, 0, 170, 110, 0.3, 0.06); metal(p, 0.002, 880, R_PIPE, 0.05, 0.12);
+  return 0.35;
+} });
+def('click', { wet: 0.1, make(p) { tik(p, 0, 2900, 0.25, 0.01); thump(p, 0, 300, 200, 0.06, 0.02); return 0.1; } });
+def('wrapper', { wet: 0.08, make(p) {
+  // a mint coming out of its cellophane: bright grains in two or three twists
+  const d = rnd(0.55, 0.8), g = p.gain(0), c = new Float32Array(64), tw = rnd(2, 3);
+  for (let i = 1; i < 63; i++) c[i] = (chance(0.4) ? rnd(0.5, 1.3) : rnd(0, 0.12)) * Math.pow(Math.abs(Math.sin((i / 63) * Math.PI * tw)), 0.6);
+  p.curve(g.gain, 0, d, c);
+  chain(p.noise('white', 0, d + 0.05), p.bq('highpass', 5200, 0), p.bq('peaking', 7500, 1.5, 8), g, p.out);
+  return d + 0.08;
+} });
+def('push_bar', { wet: 0.5, make(p) {
+  // a fire door's crash bar: the bar goes in, the rods drop
+  thump(p, 0, 150, 80, 0.6, 0.09); nburst(p, 0, 'white', 'bandpass', 900, 1.5, 3, 0.001, 0.04);
+  metal(p, 0.004, 310, R_PIPE, 0.14, 0.35);
+  tik(p, 0.07, 1700, 0.2); tik(p, 0.1, 2300, 0.12);
+  return 0.6;
+} });
+def('drawer', { wet: 0.15, make(p) {
+  const d = rnd(0.3, 0.4), g = p.gain(0), b = p.bq('bandpass', 420, 1.2);
+  p.fenv(b.frequency, 0, [[0, 330], [d, 620]]);
+  p.env(g.gain, 0, [[0, 0], [0.04, 1.6], [d * 0.9, 1.2], [d, 0]]);
+  chain(p.noise('pink', 0, d + 0.05), b, g, p.out);
+  chain(p.osc('sawtooth', rnd(30, 38), 0, d), p.gain(0.6), g.gain);                        // runners
+  thump(p, d, 130, 80, 0.35, 0.06); nburst(p, d, 'white', 'bandpass', 800, 2, 1.6, 0.001, 0.03);
+  for (let i = 0; i < 4; i++) tik(p, d + rnd(0.01, 0.12), rnd(1800, 3600), 0.05, 0.01);   // what is in it
+  return d + 0.3;
+} });
+def('locker_open', { wet: 0.4, make(p) {
+  tik(p, 0, 1900, 0.25); thump(p, 0.01, 190, 120, 0.25, 0.05);
+  metal(p, 0.012, rnd(300, 360), R_PLATE, 0.12, 0.5);                                      // sheet steel
+  creak(p, 0.06, rnd(0.3, 0.42), { lo: 30, hi: 120, peak: 0.16, res: [1300, 2500, 3900], q: 14 });
+  return 0.8;
+} });
+def('curtain', { wet: 0.2, make(p) {
+  // a bed curtain pulled along its rail
+  const d = rnd(0.6, 0.8), n = 9 + ((Math.random() * 5) | 0), g = p.gain(0);
+  p.env(g.gain, 0, [[0, 0], [d * 0.3, 1.0], [d * 0.8, 0.6], [d, 0]]);
+  chain(p.noise('pink', 0, d + 0.05), p.bq('bandpass', 2600, 0.7), g, p.out);
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * d * rnd(0.85, 1);
+    tik(p, t, rnd(3600, 5200), 0.06, 0.008); ping(p, t, rnd(2400, 3100), 0.02, 0.05);
+  }
+  return d + 0.15;
+} });
+def('grab', { wet: 0.15, make(p) {
+  thump(p, 0, 120, 60, 0.6, 0.1); nburst(p, 0, 'pink', 'bandpass', 900, 0.8, 2.2, 0.004, 0.09);
+  nburst(p, 0.03, 'pink', 'bandpass', 3000, 0.7, 1.0, 0.02, 0.2);                          // a fistful of sleeve
+  return 0.4;
+} });
+def('cup_down', { wet: 0.15, make(p) {
+  const f = rnd(1700, 2100);
+  ping(p, 0, f, 0.12, 0.09); ping(p, 0, f * 2.32, 0.05, 0.05); ping(p, 0, f * 3.9, 0.02, 0.03);
+  thump(p, 0, 210, 140, 0.18, 0.04); nburst(p, 0, 'white', 'bandpass', 1200, 2, 1.0, 0.001, 0.015);
+  return 0.25;
+} });
+def('bath_run', { loop: true, wet: 0.3, maxDist: 20, once: 3, make(p) {
+  // both taps into a bath that is already full, and the water finding the floor
+  const g = p.gain(0);
+  p.env(g.gain, 0, [[0, 0], [0.2, 1]]);
+  const body = p.gain(1.2);
+  p.lfo(0.27, 0.2, body.gain);
+  chain(p.noise('pink'), p.bq('bandpass', 420, 0.9), body, g);
+  chain(p.noise('white'), p.bq('highpass', 1800, 0), p.bq('lowpass', 7000, 0), p.gain(0.5), g);
+  const gl = p.gain(0.5);
+  chain(p.osc('sine', 9), p.gain(0.3), gl.gain); chain(p.osc('sine', 14.3), p.gain(0.2), gl.gain);
+  chain(p.noise('pink'), p.bq('bandpass', 210, 3), gl, g);                                  // air dragged under
+  g.connect(p.out);
+  let next = p.t0 + 0.2;
+  return { tick(to, now) {
+    if (next < now - 0.1) next = now;
+    while (next < to) {                                                                     // over the rim, onto the tiles
+      const c = p.at(next);
+      nburst(c, 0, 'white', 'bandpass', rnd(1500, 3200), 2, rnd(0.8, 2), 0.003, rnd(0.03, 0.08));
+      if (chance(0.4)) ping(c, 0.01, rnd(700, 1300), 0.04, 0.03);
+      c.finish(0.15);
+      next += rnd(0.05, 0.3);
+    }
+  } };
+} });
+// Your own breathing as the dread climbs (setDread drives it): rate 1 = uneasy, audible; rate 2 = fast,
+// shaking on the way in, out through the teeth.
+def('breath_dread', { loop: true, tempo: true, wet: 0.05, once: 5, make(p) {
+  let next = p.t0 + 0.1;
+  return { tick(to, now) {
+    if (next < now - 0.1) next = now;
+    while (next < to) {
+      const k = clamp01(p.tempo - 1);
+      const per = (2.9 - 1.75 * k) * rnd(0.93, 1.07), c = p.at(next);
+      const gi = breathIn(c, 0, per * 0.4, 0.55 + 0.45 * k, 1900 + 400 * k);
+      if (k > 0.15) chain(c.osc('sine', rnd(8.5, 12), 0, per * 0.42), c.gain(0.5 * k), gi.gain);
+      breathOut(c, per * 0.46, per * 0.46, 1.0 + 0.6 * k, 1000 + 400 * k);
+      c.finish(per + 0.1);
+      next += per;
+    }
+  } };
+} });
+
 /* ================================================================ ambience */
 
 // A mood is a continuous bed (make) plus a table of far-off events that happen somewhere else in
 // the building: [weight, sound, volume lo, volume hi, low-pass Hz, extra].
+// The final design shapes these tables: the killer is a man, so nothing here whispers, moans or screams;
+// the wheel and the keys belong to Gideon alone, so no mood ever plays one; the PA and the lift are scripted.
+// What is left is a big tired building: doors on other floors, pipes, a tube trying to strike, someone's feet.
 
 function airBed(p, f, q, level, hiss = 0) {
   const g = p.gain(level);
@@ -2144,11 +2481,10 @@ const MOODS = {
 
   // Early in the shift. Air handling, mains, a building doing ordinary things far away.
   calm: {
-    level: 0.9, gap: [8, 20],
+    level: 0.9, gap: [9, 22],
     events: [
-      [3, 'door_close', 0.5, 0.9, 900], [2, 'cough', 0.22, 0.4, 1200], [1.6, 'wheel_squeak', 0.15, 0.3, 2500],
-      [0.5, 'pa_chime', 0.1, 0.18, 1800], [0.8, 'elevator_ding', 0.08, 0.16, 2200], [0.6, 'keys', 0.15, 0.25, 3000],
-      [1.5, 'steps', 0.25, 0.42, 1100], [0.8, 'pipe_knock', 0.12, 0.25, 1000], [0.5, 'door_open', 0.2, 0.35, 1200],
+      [3, 'door_close', 0.5, 0.9, 900], [1.6, 'cough', 0.2, 0.36, 1100], [1.5, 'steps', 0.25, 0.42, 1000],
+      [1, 'pipe_knock', 0.12, 0.25, 1000], [0.6, 'door_open', 0.2, 0.35, 1200], [0.8, 'light_tick', 0.4, 0.7, 5000],
     ],
     make(p) {
       airBed(p, 280, 0.7, 0.3, 0.01);
@@ -2162,12 +2498,11 @@ const MOODS = {
 
   // Something is off. A second pitch that should not be there; the pipes have started to sing.
   uneasy: {
-    level: 0.5, gap: [6, 15],
+    level: 0.5, gap: [7, 16],
     events: [
-      [2, 'pipe_knock', 0.2, 0.4, 1200], [1.2, 'metal_clatter', 0.12, 0.25, 1500], [1.6, 'door_creak', 0.2, 0.4, 1600],
-      [1, 'whisper_one', 0.1, 0.2, 2600], [1.6, 'steps', 0.3, 0.46, 1000], [1, 'cough', 0.18, 0.32, 1000],
-      [1.4, 'door_close', 0.5, 0.85, 800], [0.5, 'moan', 0.08, 0.16, 900], [1, 'light_tick', 0.5, 0.8, 5000],
-      [0.7, 'wheel_squeak', 0.12, 0.25, 2200], [0.6, 'knock', 0.15, 0.3, 900],
+      [2, 'pipe_knock', 0.2, 0.4, 1200], [0.7, 'metal_clatter', 0.1, 0.2, 1300], [1.6, 'door_creak', 0.2, 0.4, 1600],
+      [1.6, 'steps', 0.3, 0.46, 900], [0.6, 'cough', 0.16, 0.28, 900], [1.4, 'door_close', 0.5, 0.85, 800],
+      [1.2, 'light_tick', 0.5, 0.8, 5000], [0.6, 'scrape', 0.15, 0.28, 1200], [0.4, 'knock', 0.15, 0.3, 800],
     ],
     make(p) {
       airBed(p, 230, 0.7, 0.24, 0.02);
@@ -2184,12 +2519,11 @@ const MOODS = {
 
   // It knows you are here.
   dread: {
-    level: 0.5, gap: [5, 12],
+    level: 0.5, gap: [6, 13],
     events: [
-      [1.5, 'moan', 0.12, 0.25, 900], [1.4, 'bang', 0.12, 0.3, 700], [1.6, 'whisper_one', 0.14, 0.3, 3000],
-      [1.4, 'door_creak', 0.25, 0.45, 1500], [0.8, 'door_slam', 0.1, 0.22, 700], [0.25, 'scream_far', 0.1, 0.2, 1600],
-      [1, 'knock', 0.2, 0.35, 800], [1, 'metal_clatter', 0.12, 0.22, 1300], [1.2, 'pipe_knock', 0.2, 0.4, 1000],
-      [1.2, 'steps', 0.36, 0.52, 900], [0.8, 'scrape', 0.2, 0.35, 1400], [0.6, 'light_tick', 0.5, 0.8, 5000],
+      [1.5, 'door_creak', 0.25, 0.45, 1500], [1.4, 'pipe_knock', 0.2, 0.4, 1000], [1.2, 'steps', 0.36, 0.52, 800],
+      [1.1, 'door_close', 0.5, 0.85, 700], [1, 'scrape', 0.2, 0.35, 1400], [1, 'light_tick', 0.5, 0.8, 5000],
+      [0.7, 'metal_clatter', 0.12, 0.22, 1300], [0.6, 'knock', 0.2, 0.35, 800], [0.4, 'bang', 0.1, 0.22, 600],
     ],
     make(p) {
       const f = p.bq('lowpass', 150, 3);
@@ -2211,7 +2545,8 @@ const MOODS = {
     },
   },
 
-  // Run.
+  // Run. No beat of its own: the pulse in the chase is your heart (setDread) and the only tune is his.
+  // It stays under 450 Hz and above 900, so the hum, which is the whole mechanic, has the middle to itself.
   chase: {
     level: 0.7,
     make(p) {
@@ -2220,9 +2555,9 @@ const MOODS = {
       p.lfo(0.19, 130, f.frequency);
       cluster(p, [[55, 0.3, 0.3], [55.9, 0.3, 0.2], [110.5, 0.16, 0.25], [164.2, 0.08, 0.2]], 'sawtooth', drive);
       chain(drive, f, trem, p.gain(0.2), p.out);
-      // strings held at the top of the neck
-      const sb = p.bq('bandpass', 1500, 0.9), sg = p.gain(0.03);
-      p.lfo(0.23, 0.018, sg.gain);
+      // strings held at the top of the neck, a long way off
+      const sb = p.bq('bandpass', 1500, 0.9), sg = p.gain(0.018);
+      p.lfo(0.23, 0.011, sg.gain);
       for (const fr of [932.3, 987.8, 1046.5, 1480]) {
         const o = p.osc('sawtooth', fr);
         chain(p.osc('sine', rnd(5.8, 7.2)), p.gain(fr * 0.007), o.frequency);
@@ -2230,65 +2565,33 @@ const MOODS = {
       }
       chain(sb, sg, p.out); chain(sg, p.wet);
       subRumble(p, 70, 0.9, 0.4);
-      const step = 60 / 152 / 4;
-      let next = p.t0 + 0.1, i = 0;
+      let next = p.t0 + rnd(3, 6);
       return { tick(to, now) {
         if (next < now - 0.1) next = now;
-        while (next < to) {
-          const s = i % 16;
-          if (s === 0 || s === 3 || s === 6 || s === 8 || s === 11 || s === 14) {
-            const c = p.at(next), a = s === 0 || s === 8 ? 1 : 0.7;
-            thump(c, 0, 66, 36, 0.55 * a, 0.17);
-            nburst(c, 0, 'brown', 'lowpass', 220, 0, 2.2 * a, 0.003, 0.09);
-            nburst(c, 0, 'white', 'bandpass', 900, 1.5, 0.25 * a, 0.001, 0.02);
-            c.finish(0.3);
-          }
-          if (s % 2 === 1) {
-            const c = p.at(next);
-            nburst(c, 0, 'white', 'highpass', 6500, 0, s % 4 === 3 ? 0.16 : 0.08, 0.0008, 0.016);
-            c.finish(0.06);
-          }
-          if (i % 32 === 20) {                                       // a breath of noise pulling into the next bar
-            const c = p.at(next), d = step * 12;
-            const b = c.bq('bandpass', 400, 2), g = c.gain(0);
-            c.fenv(b.frequency, 0, [[0, 300], [d, 3800, 'e']]);
-            c.env(g.gain, 0, [[0, 0], [d * 0.95, 0.6], [d, 0]]);
-            chain(c.noise('white', 0, d + 0.05), b, g, c.out); g.connect(p.wet);
-            c.finish(d + 0.1);
-          }
-          next += step; i++;
+        while (next < to) {                                          // the corridor drawing breath
+          const c = p.at(next), d = rnd(1.6, 2.6);
+          const b = c.bq('bandpass', 300, 2), g = c.gain(0);
+          c.fenv(b.frequency, 0, [[0, 240], [d, 2600, 'e']]);
+          c.env(g.gain, 0, [[0, 0], [d * 0.92, 0.45], [d, 0]]);
+          chain(c.noise('pink', 0, d + 0.05), b, g, c.out); g.connect(p.wet);
+          c.finish(d + 0.1);
+          next += d + rnd(6, 13);
         }
       } };
     },
   },
 
-  // THE ROOM. Almost nothing, and all of it wrong.
+  // Side Room 9. The one pleasant room in the building, and that is what is wrong with it: a close,
+  // carpeted quiet behind two shut doors, a lamp, a radiator, and under it a pressure you could not
+  // point to. Nothing whispers. (The radio, the monitor and the man are the story's to place.)
   room: {
-    level: 0.22, gap: [6, 14],
-    events: [
-      [3, 'whisper_one', 0.25, 0.5, 6000, { dry: true }], [1, 'drip1', 0.3, 0.5, 4000], [0.8, 'beep', 0.06, 0.12, 1800],
-      [0.8, 'knock', 0.12, 0.22, 700], [0.6, 'light_tick', 0.4, 0.65, 5000], [0.5, 'moan', 0.06, 0.12, 700],
-    ],
+    level: 0.3, gap: [14, 30],
+    events: [[1, 'pipe_knock', 0.06, 0.12, 900, { dry: true }]],
     make(p) {
-      humRoom(p, 0.55);
-      // the room breathing, slower than you
-      const b = p.bq('bandpass', 420, 3), bg = p.gain(0.12);
-      p.lfo(0.11, 150, b.frequency); p.lfo(0.11, 0.11, bg.gain);
-      chain(p.noise('pink'), b, bg, p.out);
-      const hi = p.gain(0.007);
-      p.lfo(0.05, 0.005, hi.gain);
-      chain(p.osc('sine', 7040), hi, p.out); chain(p.osc('sine', 7049), hi);
-      let next = p.t0 + rnd(2, 5);
-      return { tick(to, now) {
-        if (next < now - 0.1) next = now;
-        while (next < to) {                                          // voices under the hum, too quiet to place
-          const pn = p.pan(rnd(-0.9, 0.9)), g = p.gain(0.25), c = p.at(next, g);
-          chain(g, pn, p.out); chain(g, p.wet);
-          const d = whisperPhrase(c, 0, { peak: 1 });
-          c.finish(d + 0.1, [g, pn]);
-          next += rnd(9, 20);
-        }
-      } };
+      airBed(p, 190, 0.7, 0.5);                                      // a soft, dead room: no hiss, no corridor
+      for (const [f, a] of [[100, 0.03], [200, 0.008], [50, 0.02]]) chain(p.osc('sine', f), p.gain(a), p.out);   // the lamp, the valves warming
+      humRoom(p, 0.2);
+      return null;
     },
   },
 
@@ -2347,15 +2650,73 @@ const TRIM = {
   metal_clatter: 1.01, pipe_knock: 0.63, wheel_squeak: 1.3, cloth: 0.33, paper: 0.23, pickup: 0.67, chime: 1.5,
   ui_click: 1.87, ui_hover: 2.2, keys: 1.7, mop: 0.59, pills: 1.51, thunder: 0.18, light_buzz: 0.22,
   monitor_beep: 0.67, flatline: 0.33, phone_ring: 1.1, elevator_hum: 0.21, drone_low: 0.18, whisper: 0.45,
-  breath: 0.45, breath_scared: 0.48, tv_static: 0.65, rain: 0.3, gurney_roll: 0.12, drip: 0.85, drag: 0.55,
+  breath: 0.45, breath_scared: 0.48, tv_static: 0.65, rain: 0.2, gurney_roll: 0.12, drip: 0.85, drag: 0.55,
   vent: 0.28, fridge_hum: 0.28, saw: 1.0, hum_room: 0.2, scrape: 0.86, drip1: 0.67,
-  wheel_loaded: 0.55, wheel_empty: 0.9, hum_waltz: 0.36, hum_dani: 0.65, radio_waltz: 0.35, keys_gideon: 1.5,
+  wheel_loaded: 0.55, wheel_empty: 1.4, hum_waltz: 0.32, hum_dani: 0.5, radio_waltz: 0.24, keys_gideon: 1.5,
   keys_dani: 1.3, reader_ok: 0.9, reader_deny: 0.9, printer: 0.55, kettle: 0.28, pour_tea: 0.45, clock_tick: 1.7,
   clock_tick_loud: 0.9, tap_run: 0.35, water_wash: 0.55, oxygen_hiss: 0.5, ventilator: 0.58, ringback: 0.45,
-  dial_tone: 0.5, call_buzz: 0.3, rain_drizzle: 0.3, rain_storm: 0.2, wind_gap: 0.45, lift_motor: 0.21,
+  dial_tone: 0.5, call_buzz: 0.3, rain_drizzle: 0.3, rain_storm: 0.14, wind_gap: 0.45, lift_motor: 0.21,
   lift_jolt: 0.8, hiss_inject: 0.45, chain_rattle: 1.5, page_turn: 0.55, slat_breath: 0.45,
+  step_limp: 0.38, step_drag: 0.3, step_shuffle: 0.5, monitor_alarm: 0.6, pa_open: 0.42, lock_click: 0.8, click: 0.8,
+  wrapper: 0.25, push_bar: 0.7, drawer: 0.6, locker_open: 0.85, curtain: 0.8, grab: 0.65, cup_down: 0.7,
+  bath_run: 0.4, breath_dread: 0.5,
 };
 for (const k in TRIM) if (S[k]) S[k].gain = TRIM[k];
+
+// Reach: [audible radius in metres, carry 0..1]. The hall is 46 m long and the design wants Gideon heard
+// before he is seen, a far door heard from the staff room and a phone heard through a wall 38 m away.
+const REACH = {
+  wheel_squeak: [60, 0.8], keys_gideon: [50, 0.7], keys_dani: [45, 0.6], keys: [45, 0.6], hum_dani: [40, 0.5],
+  step_npc: [45, 0.5], step_limp: [45, 0.5], step_drag: [45, 0.5], step_shuffle: [30, 0.3],
+  door_open: [50, 0.5], door_close: [60, 0.7], door_slam: [70, 0.8], door_heavy: [70, 0.8], door_creak: [45, 0.5],
+  door_locked: [40, 0.4], door_unlock: [40, 0.4], lock_click: [40, 0.4], push_bar: [50, 0.6], bang: [60, 0.7],
+  knock: [45, 0.5], metal_clatter: [50, 0.6], chain_rattle: [40, 0.4], reader_ok: [60, 0.7], reader_deny: [60, 0.7],
+  kiosk_beep: [70, 0.8], phone_ring: [60, 0.8], ringtone_mobile: [70, 1], call_buzz: [70, 0.9], monitor_alarm: [50, 0.7],
+  elevator_ding: [60, 0.7], elevator_door: [45, 0.5], lift_jolt: [45, 0.5], scream_far: [70, 0.8],
+};
+for (const k in REACH) if (S[k]) { S[k].maxDist = REACH[k][0]; S[k].carry = REACH[k][1]; }
+// Loops that are an event or a person, not part of the ward's background: duck() leaves these audible
+// unless the caller says { bubble: false }. (Everything else that loops closes with the silence bubble.)
+for (const k of ['wheel_loaded', 'wheel_empty', 'hum_waltz', 'radio_waltz', 'ringtone_mobile', 'call_buzz', 'ringback', 'dial_tone',
+  'phone_ring', 'tap_run', 'water_wash', 'breath', 'breath_scared', 'breath_dread', 'flatline', 'monitor_alarm', 'saw', 'drag', 'whisper']) {
+  if (S[k]) S[k].bubble = true;
+}
+// Other names people reach for.
+const ALIAS = {
+  step: 'step_tile', footstep: 'step_tile', step_player: 'step_tile', step_walk: 'step_tile', step_gideon: 'step_limp',
+  step_dani: 'step_npc', step_edie: 'step_shuffle', step_slipper: 'step_shuffle', limp: 'step_limp',
+  wheel: 'wheel_empty', squeak: 'wheel_squeak', hum: 'hum_waltz', waltz: 'radio_waltz', radio: 'radio_waltz',
+  hum_gideon: 'hum_waltz', waltz_radio: 'radio_waltz', waltz_hum: 'hum_waltz', keys_jingle: 'keys',
+  reader_beep: 'reader_ok', reader_accept: 'reader_ok', reader_denied: 'reader_deny', badge_ok: 'reader_ok', badge_deny: 'reader_deny',
+  kiosk: 'kiosk_beep', terminal_beep: 'kiosk_beep', beep_kiosk: 'kiosk_beep', printer_band: 'printer', wristband_printer: 'printer',
+  kettle_boil: 'kettle', pour: 'pour_tea', tea: 'pour_tea', tick: 'clock_tick', tick_loud: 'clock_tick_loud', clock_loud: 'clock_tick_loud',
+  tap: 'tap_run', water: 'tap_run', wash: 'water_wash', hand_wash: 'water_wash', bath: 'bath_run', oxygen: 'oxygen_hiss',
+  vent_machine: 'ventilator', ringtone: 'ringtone_mobile', mobile: 'ringtone_mobile', phone_mobile: 'ringtone_mobile',
+  dialtone: 'dial_tone', ring_back: 'ringback', buzz: 'call_buzz', call_bell: 'call_buzz', nurse_call: 'call_buzz', buzzer: 'call_buzz',
+  drizzle: 'rain_drizzle', storm: 'rain_storm', rain_heavy: 'rain_storm', rain_light: 'rain_drizzle',
+  lift: 'lift_motor', lift_hum: 'lift_motor', lift_ding: 'elevator_ding', lift_door: 'elevator_door', lift_doors: 'elevator_door',
+  ding: 'elevator_ding', jolt: 'lift_jolt', inject: 'hiss_inject', hiss: 'hiss_inject', syringe: 'hiss_inject',
+  chain: 'chain_rattle', wind: 'wind_gap', page: 'page_turn', static: 'tv_static', tv: 'tv_static',
+  monitor: 'monitor_beep', ecg: 'monitor_beep', flat: 'flatline', alarm: 'monitor_alarm', monitor_off: 'click',
+  lock: 'lock_click', latch: 'lock_click', bolt: 'lock_click', mint: 'wrapper', mint_wrapper: 'wrapper', unwrap: 'wrapper',
+  fire_door: 'push_bar', crash_bar: 'push_bar', drawer_open: 'drawer', drawer_close: 'drawer', locker: 'locker_open',
+  locker_close: 'locker_open', cupboard: 'locker_open', curtain_open: 'curtain', curtain_close: 'curtain', curtain_pull: 'curtain',
+  cup: 'cup_down', mug: 'cup_down', tray: 'pickup', sign: 'paper', sign_chart: 'paper', pen: 'paper', clipboard: 'paper',
+  heart: 'heartbeat', drone: 'drone_low', dread_drone: 'drone_low', stinger: 'stinger_soft', objective: 'chime',
+  torch: 'switch', torch_on: 'switch', torch_off: 'switch', flashlight: 'switch', light_switch: 'switch', lights: 'switch',
+  fridge: 'fridge_hum', fridge_open: 'door_unlock', phone_hangup: 'phone_pickup', phone_down: 'phone_pickup', hangup: 'phone_pickup',
+  pa: 'pa_announce', pa_mic: 'pa_open', open_mic: 'pa_open', body_fall: 'thud', fall: 'thud', sheet: 'cloth', blanket: 'cloth',
+  strip_bed: 'cloth', coat: 'cloth', slam: 'door_slam', door_far: 'door_close', door_shut: 'door_close', wristband: 'click',
+};
+/** Audible radius: the caller's maxDist, except that a sound the design needs heard down the hall never gets less than its own. */
+function reachOf(d, o) {
+  const m = +(o.maxDist ?? d.maxDist ?? 30) || 30;
+  return d.carry ? Math.max(m, d.maxDist || 0) : m;
+}
+/** Look a sound up by name (or by one of its other names). */
+function soundDef(name) {
+  return S[name] || (ALIAS[name] && S[ALIAS[name]]) || null;
+}
 const HEART_TRIM = 0.55;
 const FAR_GAIN = 2.2;         // far-off events are low-passed almost to nothing: bring them back up
 
@@ -2489,6 +2850,7 @@ const LOOKAHEAD = 0.3;        // seconds of events scheduled ahead of the audio 
 const REF_DIST = 1.6;         // metres at which a spatial sound plays at its nominal level
 const noop = () => {};
 const NULL_HANDLE = Object.freeze({ stop: noop, setVolume: noop, setPos: noop, setRate: noop });
+const NO_OPTS = Object.freeze({});
 
 let A = null;                 // the live engine, created by unlockAudio()
 let dead = false;             // no AudioContext on this device: everything is a no-op
@@ -2505,7 +2867,7 @@ let line = null;              // the voice line being murmured
 let duckAmt = 0;
 const weather = { kind: 'dry', h: null, auto: true, nextThunder: 0 };
 const loops = new Set();      // loop records, started or waiting (deferred until unlock / in range)
-const want = { mood: 'silence', bpm: 0, hbVol: 1, beatAt: 0 };
+const want = { mood: 'silence', bpm: 0, hbVol: 1, beatAt: 0, muffle: 0 };
 const listener = { x: 0, y: 1.62, z: 0, yaw: 0 };
 
 const realNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
@@ -2542,6 +2904,7 @@ export function unlockAudio() {
     A.L.sin = Math.sin(listener.yaw); A.L.cos = Math.cos(listener.yaw);
     if (softSuspended) { A.pause.gain.value = 0; suspendTimer = setTimeout(hardSuspend, 60); }
     if (duckAmt) { A.duck.gain.value = A.duckSend.gain.value = (1 - duckAmt) * (1 - duckAmt); }
+    if (want.muffle) A.muffle.frequency.value = 20000 * Math.pow(0.02, want.muffle);
     A.moods.set(want.mood, 2);
     A.heart.set(want.bpm, want.hbVol);
     refreshLoops(A.ctx.currentTime);
@@ -2589,8 +2952,12 @@ export function setListener(pos, yaw = 0) {
 
 const SP = { d: 0, g: 1, l: 0.84, r: 0.84, cut: 20000, send: 1 };
 
-/** Fill SP for a source: equal-power pan from the listener yaw, inverse-distance gain, distance low-pass. */
-function spatialise(E, pos, maxDist, muffled, occl) {
+/**
+ * Fill SP for a source: equal-power pan from the listener yaw, inverse-distance gain, distance low-pass.
+ * carry 0..1 flattens the fall-off (1: about -15 dB at 35 m instead of -27) and keeps more of the top end,
+ * for the sounds the design needs heard from one end of the 46 m hall to the other.
+ */
+function spatialise(E, pos, maxDist, muffled, occl, carry = 0) {
   const L = E.L;
   const dx = pos.x - L.x, dz = pos.z - L.z;
   const dy = (typeof pos.y === 'number' ? pos.y : L.y) - L.y;
@@ -2600,13 +2967,14 @@ function spatialise(E, pos, maxDist, muffled, occl) {
   const front = h > 1e-4 ? (-dx * L.sin - dz * L.cos) / h : 1;
   const back = clamp01(-front) * near;
   let g = REF_DIST / (REF_DIST + Math.max(0, d - REF_DIST));
+  if (carry) g = Math.pow(g, 1 - 0.42 * carry);                    // a sound that carries down a hard corridor
   const e = clamp01((maxDist - d) / (maxDist * 0.25));
   g *= e * e * (3 - 2 * e);
-  let cut = 20000 / (1 + Math.pow(d / 9, 1.5));
+  let cut = 20000 / (1 + Math.pow(d / (9 + 13 * carry), 1.5));
   cut *= 1 - 0.45 * back;                                          // the head shadows what is behind it
   g *= 1 - 0.12 * back;
   let send = (0.4 + 0.6 * clamp01(d / 12)) * Math.sqrt(g);
-  if (muffled) { cut = Math.min(cut * 0.2, 800); g *= 0.55; send *= 0.6; }
+  if (muffled) { cut = Math.min(cut * 0.2, 800 + 700 * carry); g *= 0.55 + 0.25 * carry; send *= 0.6; }
   else if (occl) { cut = Math.min(cut * 0.3, 2400); g *= 0.7; send *= 0.8; }
   const a = (right * near * 0.88 + 1) * Math.PI * 0.25;
   SP.d = d; SP.g = g; SP.cut = Math.max(180, cut); SP.send = send;
@@ -2627,12 +2995,12 @@ function occluded(E, pos) {
 function routeVoice(E, p, d, o, isLoop = false) {
   const ctx = E.ctx;
   // loops are part of the ambient world and close with duck(); one-shots are not, unless flagged { ambient: true }
-  const ducked = d.bus !== 'ui' && (o.ambient ?? (isLoop && !o.bubble));
+  const ducked = d.bus !== 'ui' && (o.ambient ?? (isLoop && !(o.bubble ?? d.bubble)));
   const bus = d.bus === 'ui' ? E.ui : ducked ? E.loopBus : E.world;
   const revBus = ducked ? E.duckSend : E.revIn;
   const vol = clamp(o.volume ?? 1, 0, 4);
   const v = {
-    p, def: d, vol, spatial: !!o.pos, pos: null, maxDist: o.maxDist ?? d.maxDist ?? 30,
+    p, def: d, vol, spatial: !!o.pos, pos: null, maxDist: reachOf(d, o), carry: clamp01(o.carry ?? d.carry ?? 0),
     muffled: !!o.muffled, occlude: o.occlude !== false, occl: false, occlT: -1,
     vg: p.gain(vol * d.gain), lp: null, gl: null, gr: null, send: null, nodes: [],
     cg: -1, cl: -1, cr: -1, cc: -1, cs: -1,
@@ -2676,7 +3044,7 @@ function setP(param, value, now, instant) {
 }
 function updateVoice(E, v, now, instant) {
   if (v.occlude && !v.muffled && (instant || now - v.occlT > 0.3)) { v.occl = occluded(E, v.pos); v.occlT = now; }
-  spatialise(E, v.pos, v.maxDist, v.muffled, v.occl);
+  spatialise(E, v.pos, v.maxDist, v.muffled, v.occl, v.carry);
   const l = SP.g * SP.l, r = SP.g * SP.r;
   if (instant || Math.abs(l - v.cl) > 0.003 + v.cl * 0.02) { setP(v.gl.gain, l, now, instant); v.cl = l; }
   if (instant || Math.abs(r - v.cr) > 0.003 + v.cr * 0.02) { setP(v.gr.gain, r, now, instant); v.cr = r; }
@@ -2711,20 +3079,20 @@ function canPlay(d) {
  * Returns a handle { stop(fade = 0.05), setVolume(v, ramp), setPos(vec3), setRate() }.
  */
 export function play(name, opts = {}) {
-  const d = S[name];
+  const d = soundDef(name);
   if (!d) { warnOnce(`unknown sound "${name}"`); return NULL_HANDLE; }
   const o = opts || {};
   if (!canPlay(d)) return NULL_HANDLE;
   if (softSuspended) wakeForUi();
   const E = A;
   if (d.loop) {                                                    // a loop used as a one-shot: a short burst of it
-    const api = loop(name, o);
+    const api = loop(d.name, o);
     for (const h of loops) if (h.api === api) h.dieAt = E.ctx.currentTime + (+o.delay || 0) + (o.duration ?? d.once ?? 2);
     return api;
   }
-  const maxDist = o.maxDist ?? d.maxDist ?? 30;
+  const maxDist = reachOf(d, o);
   if (o.pos) {
-    spatialise(E, o.pos, maxDist, false, false);
+    spatialise(E, o.pos, maxDist, false, false, 0);
     if (SP.d >= maxDist) return NULL_HANDLE;
   }
   if (E.voices.size >= MAX_VOICES) {
@@ -2754,20 +3122,26 @@ export function play(name, opts = {}) {
  * Returns { setVolume(v, ramp = 0.3), setPos(vec3), setRate(r), stop(fade = 0.5) }. Safe before unlockAudio().
  */
 export function loop(name, opts = {}) {
-  const d = S[name];
+  const d = soundDef(name);
   if (!d) { warnOnce(`unknown sound "${name}"`); return NULL_HANDLE; }
   if (dead) return NULL_HANDLE;
   const o = opts || {};
-  if (!d.loop) { warnOnce(`"${name}" is not a loop; playing it once`); return play(name, o); }
+  if (!d.loop) { warnOnce(`"${name}" is not a loop; playing it once`); return play(d.name, o); }
   const h = {
-    name, def: d, o, vol: clamp(o.volume ?? 1, 0, 4), rate: +o.rate || 1,
+    name: d.name, def: d, o, vol: clamp(o.volume ?? 1, 0, 4), rate: clamp(+o.rate || 1, 0.05, 400), raw: o.rate === 0 ? 0 : undefined,
     pos: o.pos ? { x: o.pos.x, y: typeof o.pos.y === 'number' ? o.pos.y : undefined, z: o.pos.z } : null,
-    maxDist: o.maxDist ?? d.maxDist ?? 30, v: null, ctl: null, stopped: false, dieAt: Infinity, score: 0, startAt: 0, api: null,
+    maxDist: reachOf(d, o), carry: clamp01(o.carry ?? d.carry ?? 0),
+    v: null, ctl: null, stopped: false, dieAt: Infinity, score: 0, startAt: 0, api: null,
   };
   h.api = {
     setVolume(vol, ramp = 0.3) {
       h.vol = clamp(+vol || 0, 0, 4);
-      if (h.v && A) { h.v.vol = h.vol; h.v.vg.gain.setTargetAtTime(h.vol * d.gain, A.ctx.currentTime, Math.max(0.005, ramp / 3)); }
+      if (h.v && A) {
+        const now = A.ctx.currentTime, g = h.v.vg.gain;
+        h.v.vol = h.vol;
+        g.cancelScheduledValues(now);                              // (the loop's own fade-in may still be ahead of us)
+        g.setTargetAtTime(h.vol * d.gain, now, Math.max(0.005, ramp / 3));
+      }
     },
     setPos(pos) {
       if (!pos) return;
@@ -2781,10 +3155,11 @@ export function loop(name, opts = {}) {
       if (h.v && h.v.pos) { h.v.pos.x = h.pos.x; h.v.pos.z = h.pos.z; if (typeof h.pos.y === 'number') h.v.pos.y = h.pos.y; }
     },
     setRate(r) {
+      h.raw = Number.isFinite(+r) ? Math.max(0, +r) : 1;           // 0 reaches the synth as "stopped" (a parked wheel)
       h.rate = clamp(+r || 1, 0.05, 400);
       if (!h.v) return;
       if (d.tempo) h.v.p.tempo = h.rate; else h.v.p.setRate(h.rate);
-      if (h.ctl && h.ctl.setRate) h.ctl.setRate(h.rate);
+      if (h.ctl && h.ctl.setRate) h.ctl.setRate(h.raw);
     },
     stop(fade = 0.5) {
       if (h.stopped) return;
@@ -2812,13 +3187,13 @@ function startLoop(E, h, first) {
     p.dispose(); h.stopped = true; loops.delete(h);
     return;
   }
-  const v = routeVoice(E, p, d, { ...h.o, pos: h.pos, volume: h.vol, maxDist: h.maxDist }, true);
+  const v = routeVoice(E, p, d, { ...h.o, pos: h.pos, volume: h.vol, maxDist: h.maxDist, carry: h.carry }, true);
   p.extra.push(...v.nodes);
   v.vg.gain.value = 0;                                             // fade in (slower when re-entering earshot)
   v.vg.gain.setTargetAtTime(h.vol * d.gain, now + 0.01, first ? 0.012 : 0.09);
   p.drift(now + LOOKAHEAD);
   h.v = v; h.ctl = ctl;
-  if (ctl && ctl.setRate && h.rate !== 1) ctl.setRate(h.rate);
+  if (ctl && ctl.setRate && (h.raw ?? h.rate) !== 1) ctl.setRate(h.raw ?? h.rate);
 }
 
 const loopSort = [];
@@ -2830,8 +3205,8 @@ function refreshLoops(now) {
   for (const h of loops) {
     if (now < h.startAt) continue;
     if (!h.pos) { if (!h.v) startLoop(A, h, true); continue; }
-    spatialise(A, h.pos, h.maxDist * (h.v ? 1.08 : 1), false, false);
-    h.score = SP.g * (0.05 + h.vol) * (h.v ? 1.2 : 1);
+    spatialise(A, h.pos, h.maxDist * (h.v ? 1.08 : 1), false, false, h.carry);
+    h.score = SP.g * (0.05 + h.vol) * (h.v ? 1.2 : 1) * (h.def.bubble ? 6 : 1);    // people and events before furniture
     if (SP.g > 0 && h.vol > 0.0005) loopSort.push(h);
     else if (h.v) { fadeKill(A, h.v, 0.2); h.v = null; h.ctl = null; }
   }
@@ -2915,23 +3290,25 @@ function tick() {
 // The cast comes from the design: nobody raises their voice in the whole game.
 const VOICES = {
   default: { pitch: 120, rate: 1, formant: 1 },
-  casey: { pitch: 165, rate: 1, formant: 1.05, wave: 'triangle', volume: 0.6 },           // very quiet, neutral
+  casey: { pitch: 165, rate: 1, formant: 1.05, wave: 'triangle', volume: 0.5 },           // very quiet, neutral
   dani: { pitch: 300, rate: 1.4, formant: 1.18, wave: 'triangle', breath: 0.1, volume: 0.65 },         // bright, quick
   gideon: { pitch: 105, rate: 0.7, formant: 0.93, breath: 0.16 },                          // slow, low, kind
   pym: { pitch: 132, rate: 0.82, formant: 1.06, breath: 0.5, thin: true, volume: 0.8 },
   edie: { pitch: 250, rate: 0.78, formant: 1.2, breath: 0.6, thin: true, volume: 0.75 },
   okoro: { pitch: 112, rate: 0.6, formant: 0.98, breath: 0.7, thin: true, volume: 0.6 },
   aggie: { pitch: 212, rate: 0.9, formant: 1.14, breath: 0.6, thin: true, volume: 0.8 },   // COPD: more air than voice
-  pa: { pitch: 190, rate: 0.95, formant: 1.13, fx: 'pa' },
-  phone: { pitch: 150, rate: 1, formant: 1.06, fx: 'phone' },
-  margaret: { pitch: 228, rate: 0.95, formant: 1.16, fx: 'phone' },
-  switchboard: { pitch: 205, rate: 1.1, formant: 1.14, fx: 'phone' },
+  pa: { pitch: 190, rate: 0.95, formant: 1.13, fx: 'pa', volume: 0.6 },
+  phone: { pitch: 150, rate: 1, formant: 1.06, fx: 'phone', volume: 0.8 },
+  margaret: { pitch: 228, rate: 0.95, formant: 1.16, fx: 'phone', volume: 0.75 },
+  switchboard: { pitch: 205, rate: 1.1, formant: 1.14, fx: 'phone', volume: 0.75 },
   security: { pitch: 112, rate: 0.95, formant: 0.95, fx: 'phone' },
   terminal: { pitch: 120, rate: 1.4, formant: 1, volume: 0 },                              // text only: timed, silent
   '???': { pitch: 92, rate: 0.75, formant: 0.9, breath: 0.3 },
   unknown: { pitch: 92, rate: 0.75, formant: 0.9, breath: 0.3 },
   whisper: { pitch: 120, rate: 0.85, formant: 1.1, fx: 'whisper' },
+  'new starter': { pitch: 245, rate: 1.1, formant: 1.16, wave: 'triangle', volume: 0.65 },   // "higher blip"
 };
+VOICES.new_starter = VOICES.newstarter = VOICES.starter = VOICES.stranger = VOICES['new starter'];
 VOICES.you = VOICES.player = VOICES.me = VOICES.casey;
 VOICES.intercom = VOICES.pa; VOICES.radio = VOICES.security;
 const voiceKey = (id) => String(id ?? 'default').trim().toLowerCase();
@@ -2941,12 +3318,15 @@ const voiceKey = (id) => String(id ?? 'default').trim().toLowerCase();
  * second: 10 is normal pace) as well as { pitch, rate (multiplier), formant, thin, fx: 'pa'|'phone'|'whisper', volume }.
  */
 export function registerVoice(id, cfg = {}) {
-  const pitch = clamp(+(cfg.freq ?? cfg.pitch) || 120, 50, 600);
-  let rate = +cfg.rate || 1;
+  const key = voiceKey(id), old = Object.prototype.hasOwnProperty.call(VOICES, key) ? VOICES[key] : null;
+  const c = cfg || {};
+  const pitch = clamp(+(c.freq ?? c.pitch ?? (old && old.pitch)) || 120, 50, 600);
+  let rate = +(c.rate ?? (old && old.rate)) || 1;
   if (rate > 3) rate /= 10;                                        // given as blips per second
-  VOICES[voiceKey(id)] = {
-    ...cfg, pitch, rate: clamp(rate, 0.4, 2.5),
-    formant: cfg.formant ?? clamp(0.9 + ((pitch - 90) / 210) * 0.3, 0.85, 1.25),
+  // a speaker the design already describes keeps what the new entry does not mention (thin, volume, fx…)
+  VOICES[key] = {
+    ...old, ...c, pitch, rate: clamp(rate, 0.4, 2.5),
+    formant: c.formant ?? (old && Math.abs(old.pitch - pitch) < 25 ? old.formant : clamp(0.9 + ((pitch - 90) / 210) * 0.3, 0.85, 1.25)),
   };
 }
 function voiceFor(speaker) {
@@ -2967,12 +3347,12 @@ function lineSeconds(toks, speed) {
   return est;
 }
 
-/** Build one murmured line into patch p. mode: 'near' | 'distant' | 'phone' | 'pa' | 'muffled'. Returns { dur, wet, vol }. */
-function voiceLine(p, cfg, toks, text, mode) {
+/** Build one murmured line into patch p. mode: 'near' | 'distant' | 'phone' | 'pa' | 'muffled' | 'whisper'. Returns { dur, wet, vol }. */
+function voiceLine(p, cfg, toks, text, mode, spatial = false) {
   const s = String(text || '').trim();
   const ask = s.endsWith('?'), shout = s.endsWith('!');
   const ph = Math.random() * TAU;
-  const fx = mode === 'phone' || mode === 'pa' ? mode : cfg.fx;
+  const fx = mode === 'phone' || mode === 'pa' || mode === 'whisper' ? mode : cfg.fx;
   const fm = clamp(cfg.formant || 1, 0.8, 1.3);
   let dest, wet, vol = cfg.volume ?? 1;
   if (fx === 'pa') { dest = paSpeaker(p); wet = 0.7; vol *= 0.7; }
@@ -2982,7 +3362,8 @@ function voiceLine(p, cfg, toks, text, mode) {
     else if (fx === 'whisper') { chain(dest, p.bq('highpass', 500, 0), p.out); vol *= 0.4; }
     else chain(dest, p.bq('highpass', cfg.thin ? 320 : 110, 0), p.bq('lowpass', 1500 * fm, 0), p.out);    // behind a mask, down a corridor
   }
-  if (mode === 'distant') { p.tail = chain(p.out, p.bq('lowpass', 1000, 0)); wet = 0.6; vol *= 0.5; }
+  // 'distant' with a position: the distance itself does the work, so only soften it; without one, fake the distance
+  if (mode === 'distant') { p.tail = chain(p.out, p.bq('lowpass', spatial ? 1700 : 1000, 0)); wet = 0.6; vol *= spatial ? 1 : 0.5; }
   else if (mode === 'muffled') { p.tail = chain(p.out, p.bq('lowpass', 380, 0)); wet = 0.08; vol *= 0.55; }   // through a wall
   const dur = speak(p, 0, toks, {
     voiced: fx !== 'whisper', pitch: cfg.pitch * (shout ? 1.06 : 1), speed: 0.8 / clamp(cfg.rate || 1, 0.4, 2.5), shift: fm,
@@ -3024,8 +3405,8 @@ export function voice(speaker, text, opts = {}) {
   const E = A;
   try {
     const p = new Patch(E, E.ctx.currentTime + 0.02);
-    const r = voiceLine(p, cfg, toks, text, o.mode);
-    const v = routeVoice(E, p, d, { pos: o.pos, volume: (o.volume ?? 1) * r.vol, wet: r.wet, tail: p.tail });
+    const r = voiceLine(p, cfg, toks, text, o.mode, !!o.pos);
+    const v = routeVoice(E, p, d, { pos: o.pos, volume: (o.volume ?? 1) * r.vol, wet: r.wet, tail: p.tail, carry: o.mode === 'distant' ? 1 : undefined });
     p.finish(r.dur + 0.1, v.nodes);
     if (v.spatial) { E.voices.add(v); p.onDone = () => E.voices.delete(v); }
     l.v = v; l.end = p.t0 + r.dur - 0.1;
@@ -3036,7 +3417,7 @@ export function voice(speaker, text, opts = {}) {
   }
   return promise;
 }
-def('__voice', { wet: 0.16, gain: 0.6, make: () => 0 });
+def('__voice', { wet: 0.16, gain: 0.6, maxDist: 80, carry: 0.8, make: () => 0 });
 
 /* ---- global control ---- */
 
@@ -3046,6 +3427,7 @@ export function stopAll(fade = 0.5) {
   if (line) endLine(line);
   want.mood = 'silence'; want.bpm = 0;
   weather.kind = 'dry'; weather.h = null;
+  dread.v = 0; dread.applied = -1; dread.drone = null; dread.breath = null; dread.heart = false;
   duck(0, fade);
   if (!A) return;
   for (const v of [...A.voices]) { A.voices.delete(v); fadeKill(A, v, fade); }
@@ -3113,9 +3495,53 @@ export function thunder(opts = {}) {
  * For hiding in a locker, being sedated, ears ringing after a bang.
  */
 export function setMuffle(amount, seconds = 0.4) {
-  if (!A) return;
   const a = clamp01(+amount || 0);
-  A.muffle.frequency.setTargetAtTime(20000 * Math.pow(0.02, a), A.ctx.currentTime, Math.max(0.01, seconds / 3));
+  want.muffle = a;
+  if (!A) return;
+  const now = A.ctx.currentTime;
+  A.muffle.frequency.cancelScheduledValues(now);
+  A.muffle.frequency.setTargetAtTime(20000 * Math.pow(0.02, a), now, Math.max(0.01, seconds / 3));
+}
+
+/* ---- dread ---- */
+
+const dread = { v: 0, applied: -1, drone: null, breath: null, heart: false };
+
+/**
+ * The design's dread value (0..1) as sound, all three outputs at once:
+ *   the drone      two sines three hertz apart (48 and 51 Hz); silent at 0, swelling with the value
+ *   the heartbeat  off below 0.25, then 60 bpm rising to 130 at 1.0, and louder ('heartbeat' events as usual)
+ *   your breath    above 0.6, quickening and starting to shake toward 1.0
+ * Cheap to call every frame. opts { drone, heartbeat, breath }: pass false to leave that part alone
+ * (e.g. the ending drives setHeartbeat itself). The drone is part of the ambient world and closes inside
+ * the silence bubble; the heartbeat and the breath are yours and do not.
+ */
+export function setDread(v, opts = null) {
+  v = clamp01(+v || 0);
+  dread.v = v;
+  if (Math.abs(v - dread.applied) < 0.008 && (v > 0) === (dread.applied > 0)) return;
+  dread.applied = v;
+  const o = opts || NO_OPTS;
+  if (o.drone !== false) {
+    const lv = 0.85 * Math.pow(v, 1.15);
+    if (lv > 0.004) {
+      if (!dread.drone) dread.drone = loop('drone_low', { volume: 0 });
+      dread.drone.setVolume(lv, 1.2);
+    } else if (dread.drone) { dread.drone.stop(2.5); dread.drone = null; }
+  }
+  if (o.heartbeat !== false) {
+    const k = clamp01((v - 0.25) / 0.75);
+    if (v >= 0.25) dread.heart = true; else if (v < 0.22) dread.heart = false;   // (a little hysteresis: no stutter at the threshold)
+    if (dread.heart) setHeartbeat(60 + 70 * k, 0.3 + 0.7 * k); else setHeartbeat(0, 0);
+  }
+  if (o.breath !== false) {
+    const k = clamp01((v - 0.6) / 0.4);
+    if (v > 0.6 && !dread.breath) dread.breath = loop('breath_dread', { volume: 0, rate: 1 + k });
+    if (dread.breath) {
+      if (v < 0.56) { dread.breath.stop(1.5); dread.breath = null; }
+      else { dread.breath.setVolume(0.3 + 0.7 * k, 0.8); dread.breath.setRate(1 + k); }
+    }
+  }
 }
 
 function wakeForUi() {
@@ -3182,7 +3608,7 @@ export function audioDebug() {
     load: A && A.cap ? A.cap.load : 0, loadPeak: A && A.cap ? A.cap.peak : 0, underruns: A && A.cap ? A.cap.underruns : 0,
     available: !dead, unlocked: !!A, state: A ? A.ctx.state : 'none', suspended: softSuspended,
     voices: A ? A.voices.size : 0, loops: loops.size, loopsLive: real, patches: A ? A.patches.size : 0,
-    mood: want.mood, bpm: want.bpm, weather: weather.kind, duck: duckAmt, sampleRate: A ? A.sr : 0,
+    mood: want.mood, bpm: want.bpm, weather: weather.kind, duck: duckAmt, dread: dread.v, muffle: want.muffle, sampleRate: A ? A.sr : 0,
   };
 }
 
@@ -3195,7 +3621,7 @@ export function audioDebug() {
 export async function renderOffline(name, { kind = 'sound', seconds = 0, sampleRate = 44100, opts = {}, master = true, listener: lis = null, layers = null, lead = 0.3 } = {}) {
   const OAC = typeof window !== 'undefined' ? (window.OfflineAudioContext || window.webkitOfflineAudioContext) : null;
   if (!OAC) throw new Error('OfflineAudioContext unavailable');
-  const d = kind === 'sound' ? S[name] : null;
+  const d = kind === 'sound' ? soundDef(name) : null;
   if (kind === 'sound' && !d) throw new Error(`unknown sound "${name}"`);
   let len = seconds;
   if (!len) {
@@ -3220,9 +3646,9 @@ export async function renderOffline(name, { kind = 'sound', seconds = 0, sampleR
     heart.tick(len);
   } else if (kind === 'voice') {
     const cfg = voiceFor(name), p = new Patch(E, lead);
-    const r = voiceLine(p, cfg, textTokens(opts.text || ''), opts.text, opts.mode);
+    const r = voiceLine(p, cfg, textTokens(opts.text || ''), opts.text, opts.mode, !!opts.pos);
     dur = r.dur;
-    const v = routeVoice(E, p, S.__voice, { ...opts, volume: (opts.volume ?? 1) * r.vol, wet: r.wet, tail: p.tail });
+    const v = routeVoice(E, p, S.__voice, { ...opts, volume: (opts.volume ?? 1) * r.vol, wet: r.wet, tail: p.tail, carry: opts.mode === 'distant' ? 1 : undefined });
     p.finish(dur + 0.1, v.nodes);
   } else {
     const p = new Patch(E, d.loop ? 0.01 : lead, d.tempo ? 1 : opts.rate || 1);

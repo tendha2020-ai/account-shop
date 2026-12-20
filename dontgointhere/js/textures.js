@@ -7,7 +7,8 @@
 //   * Floor, wall and ceiling textures expect UVs IN WORLD METRES (u along the surface, v up the wall).
 //     Each texture carries its own `repeat` so that one image covers its real size (see TEX_INFO / texInfo):
 //       floors   lino, lino_dark, tile_floor      image = 2.0 m x 2.0 m
-//       walls    wall_ward, wall_plain, wall_tile, wall_dark   image = 3.0 m wide x 3.0 m tall, v = height
+//       walls    wall_ward, wall_plain, wall_tile, wall_dark, wall_room9, wall_steel
+//                image = 3.0 m wide x 3.0 m tall, v = height
 //                above the floor in metres (v = 0 floor, v = 3 ceiling). The dado rail of wall_ward is at
 //                1.06..1.14 m, a coved skirting is painted into the lowest 0.10 m.
 //       ceiling  image = 2.4 m x 2.4 m = 4 x 4 acoustic tiles of 0.6 m; the T-bar grid falls on multiples
@@ -2292,6 +2293,313 @@ export function updateTextTexture(texture, lines, opts) {
   return texture;
 }
 
+/* ============================================ WAVE 2: ROOM 9, LIFT CAR, BASEMENT */
+
+/** A cabbage rose seen from the front: ragged outer petals, a tighter heart, a dark swirl. */
+function paperRose(ctx, rng, x, y, r, pal) {
+  const n = 6, a0 = rng() * 6.283;
+  for (let i = 0; i < n; i++) {
+    const a = a0 + i / n * 6.283 + (rng() - 0.5) * 0.3, d = r * 0.46;
+    ctx.fillStyle = css(mix3(pal.light, pal.mid, 0.15 + rng() * 0.5), 0.96);
+    ctx.beginPath(); ctx.ellipse(x + Math.cos(a) * d, y + Math.sin(a) * d, r * 0.6, r * 0.5, a, 0, 6.283); ctx.fill();
+  }
+  ctx.lineCap = 'round';
+  for (let i = 0; i < n; i++) {                                   // shadow between the outer petals
+    const a = a0 + (i + 0.5) / n * 6.283;
+    ctx.strokeStyle = css(pal.dark, 0.3); ctx.lineWidth = Math.max(0.8, r * 0.07);
+    ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * r * 0.42, y + Math.sin(a) * r * 0.42); ctx.lineTo(x + Math.cos(a) * r * 0.92, y + Math.sin(a) * r * 0.92); ctx.stroke();
+  }
+  for (let i = 0; i < 5; i++) {
+    const a = a0 + 0.5 + i / 5 * 6.283, d = r * 0.24;
+    ctx.fillStyle = css(mix3(pal.mid, pal.dark, rng() * 0.4), 0.95);
+    ctx.beginPath(); ctx.ellipse(x + Math.cos(a) * d, y + Math.sin(a) * d, r * 0.36, r * 0.3, a, 0, 6.283); ctx.fill();
+  }
+  ctx.fillStyle = css(pal.dark, 0.95);
+  ctx.beginPath(); ctx.arc(x, y, r * 0.22, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = css(pal.light, 0.75); ctx.lineWidth = Math.max(0.7, r * 0.07);
+  ctx.beginPath(); ctx.arc(x + r * 0.03, y - r * 0.02, r * 0.3, a0, a0 + 3.6); ctx.stroke();
+  ctx.beginPath(); ctx.arc(x - r * 0.02, y + r * 0.02, r * 0.14, a0 + 2.5, a0 + 6.6); ctx.stroke();
+}
+
+function paperLeaf(ctx, x, y, len, wd, ang, col, vein) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+  ctx.fillStyle = col;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(len * 0.45, -wd, len, 0); ctx.quadraticCurveTo(len * 0.45, wd, 0, 0); ctx.fill();
+  ctx.strokeStyle = vein; ctx.lineWidth = Math.max(0.6, wd * 0.14);
+  ctx.beginPath(); ctx.moveTo(len * 0.06, 0); ctx.lineTo(len * 0.9, 0); ctx.stroke();
+  ctx.restore();
+}
+
+/** One sprig of the Room 9 wallpaper: kind 0 = a full rose with buds and leaves, kind 1 = a small spray of blossom. */
+function paperSprig(ctx, rng, x, y, u, kind, pal) {
+  const leaf = (dx, dy, len, wd, ang, t) => paperLeaf(ctx, x + dx * u, y + dy * u, len * u, wd * u, ang, css(mix3(pal.leaf, pal.leafDk, t), 0.95), css(pal.leafDk, 0.7));
+  ctx.lineCap = 'round';
+  if (kind === 0) {
+    ctx.strokeStyle = css(pal.leafDk, 0.85); ctx.lineWidth = Math.max(0.8, u * 0.012);
+    ctx.beginPath(); ctx.moveTo(x - u * 0.02, y + u * 0.05); ctx.quadraticCurveTo(x - u * 0.1, y + u * 0.16, x - u * 0.04, y + u * 0.27); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + u * 0.03, y); ctx.quadraticCurveTo(x + u * 0.13, y - u * 0.07, x + u * 0.15, y - u * 0.16); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - u * 0.03, y); ctx.quadraticCurveTo(x - u * 0.14, y - u * 0.02, x - u * 0.17, y - u * 0.1); ctx.stroke();
+    leaf(-0.05, 0.17, 0.11, 0.032, 2.5, 0.2); leaf(-0.06, 0.2, 0.1, 0.03, 0.6, 0.6); leaf(-0.04, 0.25, 0.07, 0.022, 1.9, 0.4);
+    leaf(0.04, 0.03, 0.12, 0.035, 0.35, 0.5); leaf(-0.04, 0.04, 0.115, 0.034, 2.75, 0.1); leaf(0.02, -0.04, 0.1, 0.03, -1.15, 0.7); leaf(-0.03, 0.05, 0.1, 0.03, 1.75, 0.8);
+    paperRose(ctx, rng, x, y, u * 0.082, pal);
+    for (const [bx, by, br] of [[0.155, -0.175, 0.03], [-0.18, -0.115, 0.026]]) {       // buds
+      leaf(bx - 0.005, by + 0.02, 0.05, 0.018, -1.2, 0.5); leaf(bx + 0.005, by + 0.02, 0.05, 0.018, -1.9, 0.3);
+      ctx.fillStyle = css(pal.mid, 0.95); ctx.beginPath(); ctx.ellipse(x + bx * u, y + by * u, br * u * 0.75, br * u, 0.2, 0, 6.283); ctx.fill();
+      ctx.fillStyle = css(pal.dark, 0.7); ctx.beginPath(); ctx.ellipse(x + (bx + 0.006) * u, y + (by + 0.004) * u, br * u * 0.3, br * u * 0.75, 0.2, 0, 6.283); ctx.fill();
+    }
+  } else {
+    ctx.strokeStyle = css(pal.leafDk, 0.8); ctx.lineWidth = Math.max(0.7, u * 0.009);
+    ctx.beginPath(); ctx.moveTo(x - u * 0.07, y + u * 0.09); ctx.quadraticCurveTo(x, y + u * 0.02, x + u * 0.07, y - u * 0.08); ctx.stroke();
+    leaf(-0.06, 0.08, 0.075, 0.022, -0.3, 0.3); leaf(-0.02, 0.04, 0.07, 0.02, 2.6, 0.7); leaf(0.03, -0.02, 0.065, 0.02, 0.5, 0.4);
+    for (const [fx, fy, fr, c] of [[0.07, -0.09, 0.026, 0], [0, 0.0, 0.022, 1], [-0.085, 0.1, 0.02, 0], [0.045, 0.03, 0.016, 1]]) {
+      const cx = x + fx * u, cy = y + fy * u, r = fr * u, a0 = rng() * 6.283;
+      for (let i = 0; i < 5; i++) {
+        const a = a0 + i / 5 * 6.283;
+        ctx.fillStyle = css(c ? pal.blue : mix3(pal.light, pal.mid, 0.3), 0.95);
+        ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r * 0.55, cy + Math.sin(a) * r * 0.55, r * 0.5, 0, 6.283); ctx.fill();
+      }
+      ctx.fillStyle = css(pal.gold, 0.95); ctx.beginPath(); ctx.arc(cx, cy, r * 0.28, 0, 6.283); ctx.fill();
+    }
+  }
+}
+
+function genWallRoom9(S, o) {
+  // The one pretty wall in the building. 3 m x 3 m, v = height: cream skirting 0..0.13, sage tongue-and-groove
+  // dado to 0.94, cream dado rail to 1.02, faded rose wallpaper to 2.42, a border strip to 2.56, cream above.
+  const rng = makeRng(o.seed);
+  const k = S / 512, ppm = S / 3;
+  const c = newCanvas(S, S), ctx = c.getContext('2d');
+  const img = ctx.createImageData(S, S), d = img.data;
+  const mott = field(S, S, 4, 4, 4, o.seed + 1);
+  const fibre = field(S, S, 96, 3, 2, o.seed + 2);
+  const age = field(S, S, 3, 3, 4, o.seed + 3, 0.55);
+  const paper = [226, 211, 178], cream = [214, 202, 170], sage = [132, 148, 116], frieze = [220, 209, 180];
+  const plank = S / 30;                                            // 0.1 m boards
+  for (let y = 0; y < S; y++) {
+    const h = (1 - (y + 0.5) / S) * 3;
+    for (let x = 0; x < S; x++) {
+      const i = y * S + x, p = i * 4;
+      let base, sh = 0.95 + mott[i] * 0.08 + (rng() - 0.5) * 0.035;
+      if (h < 0.13) {                                              // skirting board
+        base = cream;
+        sh *= h > 0.112 ? 1.16 : h > 0.095 ? 0.84 : 0.93 + h * 0.5;
+        if (h < 0.012) sh *= 0.6;
+      } else if (h < 0.94) {                                       // painted boards
+        base = sage;
+        const lx = x % plank, b = Math.floor(x / plank);
+        sh *= 0.96 + ((b * 7919) % 13) / 13 * 0.07;
+        if (lx < 1.2 * k) sh *= 0.6; else if (lx < 2.6 * k) sh *= 1.14; else if (lx > plank - 1.5 * k) sh *= 0.86;
+        sh *= 1 - 0.3 * Math.pow(smoothstep(0.86, 0.94, h), 2);    // shadow under the rail
+        sh *= 1 - 0.16 * smoothstep(0.5, 0.13, h) * (0.5 + age[i]); // a little scuffing low down
+        sh += (fibre[i] - 0.5) * 0.03;
+      } else if (h < 1.02) {                                       // dado rail
+        base = cream;
+        const t = (h - 0.94) / 0.08;
+        sh *= t > 0.8 ? 1.2 : t < 0.2 ? 0.66 : t < 0.5 ? 0.9 : 1.04;
+      } else if (h < 2.42) {                                       // wallpaper ground
+        base = paper;
+        sh += (fibre[i] - 0.5) * 0.035;
+        sh *= 1 - 0.1 * smoothstep(1.16, 1.02, h);                 // dust above the rail
+      } else if (h < 2.56) {
+        base = mix3(paper, [196, 160, 132], 0.55);                 // border strip: a deeper, pinker ground
+      } else {
+        base = frieze;
+        sh *= 1 - 0.1 * smoothstep(2.62, 3.0, h);
+      }
+      const a = age[i];
+      d[p] = b255(base[0] * sh * (1 - a * 0.03)); d[p + 1] = b255(base[1] * sh * (1 - a * 0.05)); d[p + 2] = b255(base[2] * sh * (1 - a * 0.12)); d[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const Y = (h) => (1 - h / 3) * S;
+  const pal = { light: [224, 168, 160], mid: [196, 118, 116], dark: [142, 70, 78], leaf: [128, 148, 100], leafDk: [84, 106, 74], blue: [136, 152, 176], gold: [206, 168, 96] };
+
+  // the printed pattern goes on its own layer so it can be faded as a whole
+  const lay = newCanvas(S, S), lx = lay.getContext('2d');
+  const colW = S / 6, u = ppm;                                     // six 0.5 m columns → seamless in u
+  lx.save();
+  lx.beginPath(); lx.rect(0, Y(2.42), S, Y(1.02) - Y(2.42)); lx.clip();
+  for (let col = 0; col < 6; col++) {                              // pinstripes between the columns
+    const x = col * colW;
+    lx.fillStyle = css(pal.gold, 0.4); lx.fillRect(x - 3.2 * k, 0, 1.4 * k, S); lx.fillRect(x + 1.8 * k, 0, 1.4 * k, S);
+    lx.fillStyle = css(pal.mid, 0.28); lx.fillRect(x - 0.6 * k, 0, 1.2 * k, S);
+  }
+  for (let col = 0; col < 6; col++) {
+    const xc = (col + 0.5) * colW;
+    for (let row = -1; row < 5; row++) {
+      const yc = Y(1.2 + row * 0.5 + (col & 1 ? 0.25 : 0));
+      wrapDraw(lx, S, S, xc, yc, colW, () => paperSprig(lx, rng, xc + (rng() - 0.5) * k, yc, u, 0, pal));
+      const y2 = Y(1.45 + row * 0.5 + (col & 1 ? 0.25 : 0));
+      wrapDraw(lx, S, S, xc, y2, colW, () => paperSprig(lx, rng, xc, y2, u, 1, pal));
+    }
+  }
+  lx.restore();
+  // border strip: small roses nose to tail between two ruled lines
+  lx.save();
+  lx.beginPath(); lx.rect(0, Y(2.56), S, Y(2.42) - Y(2.56)); lx.clip();
+  for (let n = 0; n < 12; n++) {
+    const x = (n + 0.5) * S / 12, y = Y(2.49);
+    paperLeaf(lx, x - 0.1 * u, y, 0.07 * u, 0.02 * u, 3.3, css(pal.leaf, 0.95), css(pal.leafDk, 0.7));
+    paperLeaf(lx, x + 0.1 * u, y, 0.07 * u, 0.02 * u, -0.16, css(pal.leafDk, 0.95), css(pal.leafDk, 0.7));
+    paperRose(lx, rng, x, y, 0.045 * u, pal);
+  }
+  lx.restore();
+  lx.fillStyle = css(pal.dark, 0.7); lx.fillRect(0, Y(2.56), S, 1.5 * k); lx.fillRect(0, Y(2.42) - 1.5 * k, S, 1.5 * k);
+  lx.fillStyle = css(pal.gold, 0.8); lx.fillRect(0, Y(2.56) + 2.5 * k, S, 1.2 * k); lx.fillRect(0, Y(2.42) - 4 * k, S, 1.2 * k);
+  ctx.globalAlpha = 0.86;
+  ctx.drawImage(lay, 0, 0);
+  ctx.globalAlpha = 1;
+
+  // thirty years of sun and one careful owner: bleached patches, butt joints between drops, a faint tide low down
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, Y(2.56), S, Y(1.02) - Y(2.56)); ctx.clip();
+  for (let n = 0; n < 5; n++) stain(ctx, S, S, rng, rng() * S, Y(1.2 + rng() * 1.2), (0.25 + rng() * 0.3) * ppm, [236, 224, 196], 0.12, true, 6);
+  ctx.globalCompositeOperation = 'multiply';
+  for (let col = 0; col < 6; col++) { ctx.fillStyle = 'rgba(150,132,100,0.16)'; ctx.fillRect(col * colW + colW * 0.5 - 0.5 * k, 0, Math.max(1, k), S); }
+  for (let n = 0; n < 3; n++) stain(ctx, S, S, rng, rng() * S, Y(1.05 + rng() * 0.3), (0.12 + rng() * 0.2) * ppm, [176, 150, 108], 0.1, true, 5);
+  ctx.restore();
+  ctx.globalCompositeOperation = 'multiply';
+  const tea = ctx.createLinearGradient(0, Y(3), 0, Y(2.2));          // nicotine-warm toward the ceiling
+  tea.addColorStop(0, 'rgba(196,170,120,0.22)'); tea.addColorStop(1, 'rgba(196,170,120,0)');
+  ctx.fillStyle = tea; ctx.fillRect(0, 0, S, Y(2.2));
+  ctx.globalCompositeOperation = 'source-over';
+  // knocks on the boards from a bed and a wheelchair
+  for (let n = 0; n < 7; n++) {
+    const y = Y(0.3 + rng() * 0.5), x = rng() * S, len = (0.05 + rng() * 0.25) * ppm;
+    ctx.strokeStyle = rng() < 0.5 ? 'rgba(40,48,36,0.2)' : 'rgba(214,214,190,0.22)'; ctx.lineWidth = (0.8 + rng() * 1.4) * k; ctx.lineCap = 'round';
+    wrapDraw(ctx, S, S, x + len / 2, y, len, () => { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y + (rng() - 0.5) * 3 * k); ctx.stroke(); });
+  }
+  return { color: c };
+}
+
+function genWallSteel(S, o) {
+  // Bed-lift car lining: four brushed stainless panels per 3 m, a scuffed bumper band low down, greasy at hand height.
+  const rng = makeRng(o.seed);
+  const k = S / 512, ppm = S / 3;
+  const c = newCanvas(S, S), ctx = c.getContext('2d');
+  const img = ctx.createImageData(S, S), d = img.data;
+  const grain = field(S, S, 128, 2, 3, o.seed + 1, 0.6), mott = field(S, S, 3, 3, 4, o.seed + 2), dirt = field(S, S, 5, 4, 5, o.seed + 3, 0.55);
+  const pw = S / 4, sw = Math.max(1, Math.round(1.6 * k));
+  for (let y = 0; y < S; y++) {
+    const h = (1 - (y + 0.5) / S) * 3;
+    for (let x = 0; x < S; x++) {
+      const i = y * S + x, p = i * 4, lx = x % pw, pn = Math.floor(x / pw);
+      let v = 138 + (grain[i] - 0.5) * 46 + (mott[i] - 0.5) * 22 + (rng() - 0.5) * 7 + ((pn * 37) % 5 - 2) * 2.5;
+      if (lx < sw) v *= 0.38; else if (lx < sw * 2.2) v *= 1.22; else if (lx > pw - sw * 1.5) v *= 0.8;      // panel joint
+      if (h > 0.2 && h < 0.42) {                                    // bumper band, raised: lit top lip, dark under-lip
+        v *= 0.9;
+        if (h > 0.4) v *= 1.4; else if (h < 0.215) v *= 0.5;
+        v -= smoothstep(0.45, 0.8, dirt[i]) * 30;
+      } else if (h < 0.2) v *= 0.72 + h * 0.9;
+      else if (h < 0.46) v *= 0.82;                                 // shadow above the band
+      if (h > 2.02 && h < 2.045) v *= 0.5;                          // upper trim joint
+      v *= 1 - 0.2 * smoothstep(0.5, 0.9, dirt[i]) * smoothstep(1.7, 0.9, h);
+      v *= 1 - 0.22 * smoothstep(2.5, 3.0, h);
+      d[p] = b255(v * 0.96); d[p + 1] = b255(v); d[p + 2] = b255(v * 0.97); d[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const Y = (h) => (1 - h / 3) * S;
+  for (let pn = 0; pn < 4; pn++) for (const hh of [0.5, 1.98, 2.1, 2.72]) for (const sx of [0.06, 0.94]) screw(ctx, (pn + sx) * pw, Y(hh), 2.2 * k);
+  // trolley rash on the band, long shallow scratches above it
+  ctx.lineCap = 'round';
+  for (let n = 0; n < 60; n++) {
+    const band = n < 34, x = rng() * S, y = band ? Y(0.22 + rng() * 0.18) : Y(0.5 + rng() * rng() * 1.3), l = (band ? 0.04 + rng() * 0.3 : 0.05 + rng() * 0.5) * ppm;
+    ctx.strokeStyle = rng() < 0.55 ? 'rgba(236,240,236,' + (0.1 + rng() * 0.2) + ')' : 'rgba(18,20,20,' + (0.12 + rng() * 0.22) + ')'; ctx.lineWidth = (0.6 + rng() * 1.1) * k;
+    const dy = (rng() - 0.5) * (band ? 3 : 14) * k;
+    wrapDraw(ctx, S, S, x + l / 2, y, l, () => { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + l, y + dy); ctx.stroke(); });
+  }
+  // dents: a dark crescent with a lit lip
+  for (let n = 0; n < 5; n++) {
+    const x = rng() * S, y = Y(0.55 + rng() * 0.7), r = (5 + rng() * 9) * k;
+    wrapDraw(ctx, S, S, x, y, r * 2, () => { softBlob(ctx, x, y, r, [20, 22, 22], 0.3); softBlob(ctx, x + r * 0.35, y + r * 0.4, r * 0.7, [235, 240, 236], 0.2); });
+  }
+  ctx.globalCompositeOperation = 'multiply';
+  for (let n = 0; n < 9; n++) stain(ctx, S, S, rng, rng() * S, Y(0.95 + rng() * 0.6), (0.06 + rng() * 0.14) * ppm, [150, 146, 128], 0.2, true, 5);   // palms, shoulders
+  for (let n = 0; n < 6; n++) {                                     // something ran down from the ceiling vent
+    const x = rng() * S, l = (0.3 + rng() * 1.2) * ppm, w = (1.5 + rng() * 5) * k;
+    const g = ctx.createLinearGradient(0, 0, 0, l);
+    g.addColorStop(0, 'rgba(96,84,60,0.34)'); g.addColorStop(1, 'rgba(96,84,60,0)');
+    ctx.fillStyle = g; wrapDraw(ctx, S, S, x, 0, w, () => ctx.fillRect(x, 0, w, l));
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  return { color: c };
+}
+
+function genCeilingBare(S, o) {
+  // Basement soffit, 2.4 m x 2.4 m: board-marked concrete, tie holes weeping rust, salts, and two surface
+  // conduits running along u (the corridor's length) with one branch crossing them.
+  const rng = makeRng(o.seed);
+  const k = S / 512, ppm = S / 2.4;
+  const c = newCanvas(S, S), ctx = c.getContext('2d');
+  const img = ctx.createImageData(S, S), d = img.data;
+  const mott = field(S, S, 5, 5, 5, o.seed + 1, 0.6), damp = field(S, S, 3, 3, 5, o.seed + 2, 0.55), pit = field(S, S, 128, 128, 1, o.seed + 3), grainF = field(S, S, 3, 96, 2, o.seed + 4);
+  const bw = S / 12;                                               // 0.2 m shutter boards, running along u
+  for (let y = 0; y < S; y++) {
+    const b = Math.floor(y / bw), ly = y - b * bw, tone = 0.94 + ((b * 5081) % 11) / 11 * 0.1;
+    for (let x = 0; x < S; x++) {
+      const i = y * S + x, p = i * 4;
+      let sh = tone * (0.84 + mott[i] * 0.26) + (grainF[i] - 0.5) * 0.07 + (rng() - 0.5) * 0.05;
+      if (ly < 1.3 * k) sh *= 0.66; else if (ly < 2.6 * k) sh *= 1.1;                      // fin between boards
+      if (pit[i] > 0.9) sh *= 0.62;                                                         // blowholes
+      const wet = smoothstep(0.52, 0.86, damp[i]);
+      sh *= 1 - wet * 0.34;
+      let r = 112 * sh, g = 113 * sh, bl = 104 * sh;
+      const salt = smoothstep(0.42, 0.52, damp[i]) * smoothstep(0.62, 0.52, damp[i]) * (0.25 + pit[i] * 0.5);   // tide line round each damp patch
+      r += salt * 70; g += salt * 72; bl += salt * 66;
+      g += wet * 5;
+      d[p] = b255(r); d[p + 1] = b255(g); d[p + 2] = b255(bl); d[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  // tie holes on a 0.6 m grid, some weeping
+  for (let gy = 0; gy < 4; gy++) for (let gx = 0; gx < 4; gx++) {
+    const x = (gx + 0.5) * S / 4, y = (gy + 0.25) * S / 4, r = 3 * k;
+    if (rng() < 0.45) { ctx.globalCompositeOperation = 'multiply'; stain(ctx, S, S, rng, x + (rng() - 0.5) * 6 * k, y, (10 + rng() * 16) * k, [150, 96, 52], 0.3, true, 5); ctx.globalCompositeOperation = 'source-over'; }
+    ctx.fillStyle = 'rgba(14,14,12,0.85)'; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
+    ctx.strokeStyle = 'rgba(190,190,176,0.3)'; ctx.lineWidth = k; ctx.beginPath(); ctx.arc(x, y, r + k, 0.6, 2.6); ctx.stroke();
+  }
+  for (let n = 0; n < 3; n++) {
+    const x = rng() * S, y = rng() * S, len = (0.4 + rng() * 0.7) * ppm, ang = rng() * 6.283, sd = (o.seed * 17 + n * 131) >>> 0;
+    wrapDraw(ctx, S, S, x, y, len, () => crack(ctx, makeRng(sd), x, y, ang, len, Math.max(0.7, 0.9 * k), [16, 16, 14], 0.5));
+  }
+  // conduits: drop shadow, galvanised tube with a lit edge, saddle clips every 0.6 m
+  const tube = (horizontal, at, w) => {
+    const L = S;
+    ctx.save();
+    if (!horizontal) { ctx.translate(S, 0); ctx.rotate(Math.PI / 2); }
+    ctx.fillStyle = 'rgba(0,0,0,0.42)'; ctx.fillRect(0, at + w * 0.45, L, w * 0.95);
+    const g = ctx.createLinearGradient(0, at - w / 2, 0, at + w / 2);
+    g.addColorStop(0, '#5c605c'); g.addColorStop(0.3, '#b2b6b0'); g.addColorStop(0.55, '#868a84'); g.addColorStop(1, '#3a3d3a');
+    ctx.fillStyle = g; ctx.fillRect(0, at - w / 2, L, w);
+    for (let n = 0; n < 4; n++) {
+      const x = (n + 0.5) * S / 4 + (horizontal ? 0 : S / 8);
+      ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(x - 3.5 * k, at - w * 1.2 + 1.5 * k, 8 * k, w * 2.7);
+      ctx.fillStyle = '#8f938d'; ctx.fillRect(x - 4 * k, at - w * 1.25, 8 * k, w * 2.5);
+      ctx.fillStyle = '#c4c8c2'; ctx.fillRect(x - 4 * k, at - w * 1.25, 8 * k, 1.2 * k);
+      screw(ctx, x, at - w * 0.95, 1.5 * k, false); screw(ctx, x, at + w * 0.95, 1.5 * k, false);
+    }
+    ctx.restore();
+  };
+  const c1 = S * 0.36, c2 = S * 0.36 + 13 * k;
+  tube(false, S * 0.7, 5 * k);
+  tube(true, c1, 6 * k); tube(true, c2, 4.5 * k);
+  // junction box where the branch leaves
+  const jx = S * 0.3, jy = c1 - 3 * k, js = 26 * k;
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(jx - js / 2 + 3 * k, jy - js / 2 + 4 * k, js, js);
+  const jg = ctx.createLinearGradient(0, jy - js / 2, 0, jy + js / 2);
+  jg.addColorStop(0, '#a4a8a2'); jg.addColorStop(1, '#666a66');
+  ctx.fillStyle = jg; ctx.fillRect(jx - js / 2, jy - js / 2, js, js);
+  ctx.strokeStyle = 'rgba(30,32,30,0.7)'; ctx.lineWidth = k; ctx.strokeRect(jx - js / 2 + 2.5 * k, jy - js / 2 + 2.5 * k, js - 5 * k, js - 5 * k);
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) screw(ctx, jx + sx * js * 0.36, jy + sy * js * 0.36, 1.6 * k);
+  // rust weeping from the clips, soot above where a lamp has hung
+  ctx.globalCompositeOperation = 'multiply';
+  for (let n = 0; n < 5; n++) stain(ctx, S, S, rng, rng() * S, c1 + (rng() - 0.3) * 30 * k, (8 + rng() * 14) * k, [140, 92, 54], 0.26, true, 5);
+  stain(ctx, S, S, rng, S * 0.75, S * 0.2, 40 * k, [70, 68, 60], 0.3, true, 7);
+  ctx.globalCompositeOperation = 'source-over';
+  return { color: c };
+}
+
 /* ================================================================= REGISTRY */
 
 // w/h: canvas size at full quality. low: size multiplier on the 'low' tier. metres: real size of one image
@@ -2338,6 +2646,10 @@ const TEX = {
   crack:         { w: 256, h: 256, clamp: true, decal: true, gen: (w) => genCrackDecal(w, { seed: 277 }) },
   scratches:     { w: 128, h: 256, clamp: true, decal: true, gen: (w, h) => genScratchDecal(w, h, { seed: 281 }) },
   ceiling_hole:  { w: 128, h: 128, clamp: true, decal: true, gen: (w) => genCeilingHole(w, { seed: 283 }) },
+  // wave 2 (Room 9, the bed-lift car, the basement)
+  wall_room9:    { w: 512, h: 512, metres: [3, 3], aniso: 4, gen: (w) => genWallRoom9(w, { seed: 907 }) },
+  wall_steel:    { w: 512, h: 512, low: 0.5, metres: [3, 3], aniso: 4, gen: (w) => genWallSteel(w, { seed: 911 }) },
+  ceiling_bare:  { w: 512, h: 512, low: 0.5, metres: [2.4, 2.4], aniso: 2, gen: (w) => genCeilingBare(w, { seed: 919 }) },
 };
 
 /** Every texture name tex() knows. */
@@ -2494,6 +2806,10 @@ const MATS = {
   green_led: () => make({ color: new THREE.Color(0x18ff50).multiplyScalar(1.1) }, { basic: true }),
   blood: flat(0x4a0507, 0.12),
   water: () => make({ color: 0x0d1512, transparent: true, opacity: 0.6, roughness: 0.04, metalness: 0, depthWrite: false, envMap: env(), envMapIntensity: 1 }),
+  // wave 2
+  wall_room9: surf('wall_room9', 0.9),
+  wall_steel: () => make({ map: tex('wall_steel'), metalness: 0.5, roughness: 0.46, envMap: env(), envMapIntensity: 0.55 }),
+  ceiling_bare: surf('ceiling_bare', 1),
 };
 
 function parseColor(s) {

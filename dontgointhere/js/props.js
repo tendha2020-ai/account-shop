@@ -433,14 +433,17 @@ function clothMat(name) {
     m.name = 'props:cloth:' + name;
     const FIND = 'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );';
     const REPL = 'float clothNL = dot( geometryNormal, directLight.direction );\n\tfloat dotNL = clothNL > 0.0 ? clothNL : clothNL * -0.55;';
+    // light coming through from behind is diffuse only: fed to the GGX lobe it sparkles white (N.L is 0 there)
+    const SPEC = 'reflectedLight.directSpecular += irradiance * BRDF_GGX(';
+    const SPEC2 = 'reflectedLight.directSpecular += ( clothNL > 0.0 ? irradiance : vec3( 0.0 ) ) * BRDF_GGX(';
     m.onBeforeCompile = (shader) => {
       const chunks = THREE.ShaderChunk || {};
       for (const chunk of ['lights_lambert_pars_fragment', 'lights_physical_pars_fragment']) {
         const src = chunks[chunk];
-        if (src && src.includes(FIND)) shader.fragmentShader = shader.fragmentShader.replace('#include <' + chunk + '>', src.replace(FIND, REPL));
+        if (src && src.includes(FIND)) shader.fragmentShader = shader.fragmentShader.replace('#include <' + chunk + '>', src.replace(FIND, REPL).replace(SPEC, SPEC2));
       }
     };
-    m.customProgramCacheKey = () => 'props-cloth';
+    m.customProgramCacheKey = () => 'props-cloth2';
     return m;
   });
 }

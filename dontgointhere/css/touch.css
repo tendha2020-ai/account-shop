@@ -4,9 +4,13 @@
 
    Layout (right-handed, mirrored by .tc--left):
      joystick  floats under the left thumb; a ghost marks its resting place bottom-left
-     interact  88 px, bottom-right corner, with the prompt label up-left of it
-     flashlight above interact, run to its left, crouch (optional) on the diagonal
-     pause     56 px hit area, top-right in BOTH layouts (the objective lives top-left)
+     interact  88 px, bottom-right corner, with the prompt label up-left of it; a ring fills while a
+               hold interaction is in progress (input.setInteractHold)
+     TORCH     64 px, above interact;  RUN  64 px, to its left (hold; a toggle in the chase);
+               crouch (optional) on the diagonal. Gaps between the three are at least 16 px.
+     pause     56 px hit area, top-right in BOTH layouts (the objective lives top-left; hud.css
+               moves the clock clear of it)
+   .tc--look (input.setTouchLayout('look')) removes everything: the whole screen drags the view.
    Every offset adds the matching env(safe-area-inset-*). */
 
 .tc {
@@ -56,7 +60,7 @@
 /* ---------------------------------------------------------------- buttons */
 
 .tc-btn {
-  --d: 60;
+  --d: 64;
   --x: 0;
   --y: 0;
   position: absolute;
@@ -104,6 +108,22 @@
   transition-duration: .03s, .3s, .03s, .03s, .03s;
 }
 
+/* captioned buttons (TORCH, RUN): the icon rides a little higher, the word sits under it */
+.tc-btn.has-cap { flex-direction: column; gap: calc(1 * var(--u)); padding-top: calc(3 * var(--u)); }
+.tc-btn.has-cap svg { width: 38%; height: 38%; flex: none; }
+.tc-cap {
+  flex: none;
+  font-size: calc(8.5 * var(--u));
+  line-height: 1;
+  letter-spacing: .16em;
+  margin-right: -.16em;
+  text-transform: uppercase;
+  color: inherit;
+  opacity: .82;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+  pointer-events: none;
+}
+
 /* interact — the big one. Dim until something is usable, then it wakes and pulses. */
 .tc-interact {
   --d: 88;
@@ -121,6 +141,22 @@
     0 0 0 1px rgba(0, 0, 0, .30),
     0 3px 16px rgba(0, 0, 0, .38);
 }
+/* hold interactions: a ring just outside the rim fills clockwise from the top */
+.tc-hold {
+  position: absolute;
+  inset: calc(-7 * var(--u));
+  border-radius: 50%;
+  background: conic-gradient(rgba(234, 246, 230, .96) calc(var(--hold, 0) * 360deg), rgba(var(--ink), .14) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 4.5 * var(--u)), #000 calc(100% - 3.9 * var(--u)), #000 calc(100% - .7 * var(--u)), transparent 100%);
+  mask: radial-gradient(closest-side, transparent calc(100% - 4.5 * var(--u)), #000 calc(100% - 3.9 * var(--u)), #000 calc(100% - .7 * var(--u)), transparent 100%);
+  filter: drop-shadow(0 0 4px rgba(170, 255, 205, .45));
+  opacity: 0;
+  transition: opacity .18s ease;
+  pointer-events: none;
+}
+.tc-interact.is-holding .tc-hold { opacity: 1; }
+.tc.has-prompt .tc-interact.is-holding .tc-pulse { animation: none; opacity: 0; }
+
 .tc-pulse {
   position: absolute;
   inset: 0;
@@ -136,9 +172,9 @@
   100% { transform: scale(1.3);  opacity: 0; }
 }
 
-/* flashlight — above interact. Rays and a warm rim when the torch is on. */
-.tc-flashlight { --x: 18; --y: 136; }
-.tc-flashlight svg { width: 52%; height: 52%; }
+/* torch — above interact. Rays and a warm rim when it is on. */
+.tc-flashlight { --x: 20; --y: 134; }
+.tc-flashlight.has-cap svg { width: 42%; height: 42%; }
 .tc-flashlight .tc-rays { opacity: 0; transition: opacity .15s ease; }
 .tc-flashlight.is-on {
   color: rgba(var(--warm), .95);
@@ -151,8 +187,8 @@
 }
 .tc-flashlight.is-on .tc-rays { opacity: 1; }
 
-/* run — left of interact. Latched: stays lit until the thumb leaves the stick. */
-.tc-run { --x: 136; --y: 20; }
+/* run — left of interact. Lit while held; in the chase (.tc--runtoggle) it latches until tapped again. */
+.tc-run { --x: 130; --y: 20; }
 .tc-run.is-on {
   color: rgba(var(--sick), 1);
   box-shadow:
@@ -166,7 +202,7 @@
 @keyframes tc-chev { from { opacity: 1; } to { opacity: .35; } }
 
 /* crouch — optional (input.setTouchButton('crouch', true)); sits on the diagonal. */
-.tc-crouch { --x: 126; --y: 126; }
+.tc-crouch { --d: 60; --x: 126; --y: 128; }
 
 /* pause — small face inside a 56 px hit area, top-right. */
 .tc-pause {
@@ -200,10 +236,10 @@
 .tc-prompt {
   --py: 104;
   position: absolute;
-  right: calc(var(--sr) + 122 * var(--u));
+  right: calc(var(--sr) + 127 * var(--u));
   bottom: calc(var(--sb) + var(--py) * var(--u));
   /* never wider than the gap between the button cluster and the resting joystick */
-  max-width: min(calc(168 * var(--u)), calc(100vw - var(--sl) - var(--sr) - 272 * var(--u)));
+  max-width: min(calc(168 * var(--u)), calc(100vw - var(--sl) - var(--sr) - 277 * var(--u)));
   display: flex;
   align-items: center;
   gap: calc(8 * var(--u));
@@ -335,6 +371,17 @@
   pointer-events: none;
 }
 
+/* -------------------------------------------------------------- look only */
+
+/* Bed 9: no stick, no buttons. The layer still takes touches — all of them turn the view. */
+.tc.tc--look .tc-btn,
+.tc.tc--look .tc-prompt,
+.tc.tc--look .tc-stick-rest,
+.tc.tc--look .tc-stick {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* ------------------------------------------------------------ left-handed */
 
 .tc--left .tc-btn:not(.tc-pause) {
@@ -343,7 +390,7 @@
 }
 .tc--left .tc-prompt {
   right: auto;
-  left: calc(var(--sl) + 122 * var(--u));
+  left: calc(var(--sl) + 127 * var(--u));
   flex-direction: row-reverse;
   text-align: left;
   transform: translate3d(-6px, 50%, 0);
@@ -365,9 +412,9 @@
 /* very short landscape phones: tuck the cluster in a little */
 @media (max-height: 340px) {
   .tc-flashlight { --y: 124; }
-  .tc-interact { --y: 20; }
-  .tc-run { --y: 14; }
-  .tc-crouch { --y: 116; }
+  .tc-interact { --y: 18; }
+  .tc-run { --y: 12; }
+  .tc-crouch { --y: 118; }
   .tc-prompt { --py: 95; }
   .tc-stick-rest { bottom: calc(var(--sb) + 16 * var(--u)); }
 }

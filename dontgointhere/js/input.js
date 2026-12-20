@@ -3,6 +3,16 @@
 // DOM events arrive between frames, so an edge set by an event is visible for the whole
 // next frame and cleared by endFrame(). Polled devices (gamepad) are sampled in endFrame()
 // for the same reason. Nothing here runs until initInput() is called.
+//
+// EXPORTS (contract): initInput, input, consumeLook, pressed, held, endFrame, requestLock, releaseLock,
+//   setEnabled, setInteractLabel, setTouchVisible, vibrate, setRunToggle.
+// Extras: setBlocked(key, on) / isBlocked()   modal overlays (HUD notes, terminal) hold input off without touching
+//                                             what the game asked for with setEnabled
+//         setInteractHold(v | null)           fills the ring on the touch interact button (hold interactions)
+//         setTouchLayout('full' | 'look')     'look': no stick, no buttons, the whole screen drags the view (Bed 9)
+//         setTouchButton, updateInput, disposeInput, TUNING
+// Events: 'inputmode' { mode }, 'pointerlock' { locked, denied, byUser } (byUser: the player pressed Esc / the
+//         browser took the lock away — not a releaseLock() call).
 
 import { G, events } from './core.js';
 
@@ -49,7 +59,9 @@ const KEY_FALLBACK = {
 
 /* ------------------------------------------------------------------ state */
 
-let enabledFlag = true;
+let enabledFlag = true;       // effective: wanted and not blocked
+let wantEnabled = true;       // what the game asked for with setEnabled()
+const blocks = new Set();     // reasons input is held off regardless (open HUD overlays)
 let enabledAt = -1e9;          // performance.now() of the last disabled → enabled switch
 let canvasEl = null;
 let rootEl = null;
@@ -84,7 +96,10 @@ let touchWanted = null;        // null = automatic (visible while playing), true
 let touchShown = false;
 let touchPassive = false;      // cutscenes: only the pause button stays
 let labelText = null;
-let runToggle = false;
+let runToggleMode = false;     // false: RUN is held; true (the chase): RUN is a tap-to-toggle latch
+let runLatch = false;
+let holdValue = 0;             // 0..1 ring on the interact button
+let touchLayout = 'full';      // 'full' | 'look'
 const touches = new Map();     // identifier → record
 const stick = { id: null, x: 0, y: 0, run: false, bx: 0, by: 0, R: 56 };
 let lookTouchId = null;
@@ -108,7 +123,9 @@ export const input = {
   locked: false,
   fallback: false,
   get enabled() { return enabledFlag; },
-  set enabled(v) { applyEnabled(!!v); },
+  set enabled(v) { setEnabled(v); },
+  /** Extra, read-only: true while the touch RUN button is a toggle (setRunToggle). */
+  get runToggle() { return runToggleMode; },
 };
 
 /* ---------------------------------------------------------------- helpers */
@@ -184,7 +201,7 @@ function recompute() {
   if (m > 1) { x /= m; y /= m; }
   input.moveX = x;
   input.moveY = y;
-  input.run = mask.run !== 0 || stick.run || runToggle || pad.runToggle;
+  input.run = mask.run !== 0 || stick.run || runLatch || pad.runToggle;
 }
 
 function clearEdges() {
@@ -201,6 +218,9 @@ function applyEnabled(on) {
   if (on) {
     enabledAt = now();
     lastLookT = enabledAt;
+    // A button still down from before (the E that closed a document) must be let go and pressed again before it
+    // counts as held: otherwise it would start filling the next hold interaction by itself. Movement and run resume.
+    mask.interact = 0; mask.flashlight = 0; mask.crouch = 0; mask.pause = 0;
   } else {
     resetTouches();
   }
@@ -355,6 +375,7 @@ function onLockChange() {
   const was = input.locked;
   input.locked = !!canvasEl && document.pointerLockElement === canvasEl;
   if (input.locked === was) return;
+  let byUser = false;
   if (input.locked) {
     lockDenied = false;
     input.fallback = false;
@@ -363,12 +384,14 @@ function onLockChange() {
   } else {
     lastUnlockAt = now();
     mask.interact &= ~SRC_MOUSE;
+    byUser = !expectUnlock;
     // Esc is eaten by the browser while locked: losing the lock mid-game IS the pause key.
-    if (!expectUnlock && enabledFlag && G.state === 'playing') pressPause();
+    // (While a HUD overlay blocks input the HUD takes the same event as "close".)
+    if (byUser && enabledFlag && G.state === 'playing') pressPause();
     expectUnlock = false;
   }
   updateCursor();
-  events.emit('pointerlock', { locked: input.locked, denied: lockDenied });
+  events.emit('pointerlock', { locked: input.locked, denied: lockDenied, byUser });
 }
 
 function lockFailed(conclusive) {
@@ -378,7 +401,7 @@ function lockFailed(conclusive) {
     lockDenied = true;
     input.fallback = true;
     updateCursor();
-    events.emit('pointerlock', { locked: false, denied: true });
+    events.emit('pointerlock', { locked: false, denied: true, byUser: false });
   }
 }
 
@@ -476,11 +499,18 @@ function el(cls, html) {
   return d;
 }
 
-function makeButton(name, label) {
+function makeButton(name, label, caption) {
   const b = el('tc-btn tc-' + name, ICONS[name]);
   b.dataset.tc = name;
   b.setAttribute('role', 'button');
   b.setAttribute('aria-label', label);
+  if (caption) {
+    const cap = document.createElement('span');
+    cap.className = 'tc-cap';
+    cap.textContent = caption;
+    b.appendChild(cap);
+    b.classList.add('has-cap');
+  }
   els.btn[name] = b;
   return b;
 }
@@ -504,12 +534,12 @@ function buildTouch() {
   rootEl.append(
     els.rest, els.stick, els.prompt,
     makeButton('interact', 'Interact'),
-    makeButton('flashlight', 'Flashlight'),
-    makeButton('run', 'Run'),
+    makeButton('flashlight', 'Torch', 'TORCH'),
+    makeButton('run', 'Run', 'RUN'),
     makeButton('crouch', 'Crouch'),
     makeButton('pause', 'Pause'),
   );
-  els.btn.interact.insertAdjacentHTML('beforeend', '<i class="tc-pulse"></i>');
+  els.btn.interact.insertAdjacentHTML('beforeend', '<i class="tc-hold"></i><i class="tc-pulse"></i>');
 
   const o = { passive: false };
   listen(rootEl, 'touchstart', onTouchStart, o);
@@ -523,6 +553,9 @@ function buildTouch() {
   applyHand();
   applyButtons();
   applyLabel();
+  applyHold();
+  rootEl.classList.toggle('tc--look', touchLayout === 'look');
+  rootEl.classList.toggle('tc--runtoggle', runToggleMode);
   measure();
   refreshTouch();
 }
@@ -566,10 +599,18 @@ function applyLabel() {
   rootEl.classList.toggle('has-prompt', has);
 }
 
+function applyHold() {
+  if (!touchBuilt || !els.btn.interact) return;
+  els.btn.interact.style.setProperty('--hold', holdValue.toFixed(3));
+  els.btn.interact.classList.toggle('is-holding', holdValue > 0);
+}
+
 function touchShouldShow() {
   if (!touchBuilt || input.mode !== 'touch' || !enabledFlag || touchWanted === false) return false;
   const s = G.state;
-  if (s === 'menu' || s === 'paused' || s === 'ending') return false;   // a full-screen menu owns the screen
+  if (s === 'menu' || s === 'paused') return false;                     // a full-screen menu owns the screen
+  if (touchLayout === 'look') return true;                              // Bed 9: the view is all that is left
+  if (s === 'ending') return false;
   if (touchWanted === true) return true;
   return s === 'playing' || s === 'cutscene';
 }
@@ -578,7 +619,7 @@ function refreshTouch() {
   if (!touchBuilt) return;
   const show = touchShouldShow();
   // In a cutscene there is nothing to steer: everything but the pause button fades and stops taking touches.
-  const passive = show && G.state === 'cutscene';
+  const passive = show && G.state === 'cutscene' && touchLayout !== 'look';
   if (passive !== touchPassive) {
     touchPassive = passive;
     rootEl.classList.toggle('tc--passive', passive);
@@ -591,7 +632,7 @@ function refreshTouch() {
 }
 
 function haptic() {
-  if (!TUNING.haptics) return;
+  if (!TUNING.haptics || (G.settings && G.settings.vibration === false)) return;
   try { if (navigator.vibrate) navigator.vibrate(8); } catch (err) { /* not allowed here */ }
 }
 
@@ -600,7 +641,7 @@ function resetTouches() {
   touches.clear();
   stick.id = null; stick.x = 0; stick.y = 0; stick.run = false;
   lookTouchId = null;
-  runToggle = false;
+  runLatch = false;
   for (const a of ACTIONS) mask[a] &= ~SRC_TOUCH;
   if (touchBuilt) {
     els.stick.classList.remove('is-live', 'is-run');
@@ -612,6 +653,7 @@ function resetTouches() {
 }
 
 function inStickZone(x) {
+  if (touchLayout === 'look') return false;
   const f = (x - rootRect.left) / rootRect.width;
   return rootEl.classList.contains('tc--left') ? f > 1 - TUNING.stickZone : f < TUNING.stickZone;
 }
@@ -659,9 +701,14 @@ function pressButton(name, e) {
     case 'crouch': setHeld('crouch', SRC_TOUCH, true, e); break;
     case 'pause': setHeld('pause', SRC_TOUCH, true, e); break;
     case 'run':
-      runToggle = !runToggle;
-      b.classList.toggle('is-on', runToggle);
-      if (runToggle && enabledFlag) edge.run = true;
+      if (runToggleMode) {
+        runLatch = !runLatch;
+        b.classList.toggle('is-on', runLatch);
+        if (runLatch && enabledFlag) edge.run = true;
+      } else {
+        setHeld('run', SRC_TOUCH, true, e);
+        b.classList.add('is-on');
+      }
       break;
     default: break;
   }
@@ -672,13 +719,12 @@ function releaseTouch(rec, silent) {
   if (rec.kind === 'btn') {
     const b = els.btn[rec.name];
     if (b) b.classList.remove('is-down');
-    if (rec.name !== 'run') mask[rec.name] &= ~SRC_TOUCH;
+    if (rec.name in mask) mask[rec.name] &= ~SRC_TOUCH;
+    if (rec.name === 'run' && !runToggleMode && b) b.classList.remove('is-on');
   } else if (rec.kind === 'stick') {
     stick.id = null; stick.x = 0; stick.y = 0; stick.run = false;
     els.stick.classList.remove('is-live', 'is-run');
     rootEl.classList.remove('is-steering');
-    // The run toggle is a "keep running" latch for this stretch of movement only.
-    if (runToggle) { runToggle = false; els.btn.run.classList.remove('is-on'); }
   } else if (rec.kind === 'look') {
     lookTouchId = null;
   }
@@ -907,8 +953,68 @@ export function updateInput() {
   if (pad.count > 0) samplePad();
 }
 
+/**
+ * Ask for input on or off. The effective state (`input.enabled`) is also off while anything holds a block
+ * (setBlocked): an open document or terminal keeps the player still even if the game re-enables input on resume.
+ */
 export function setEnabled(on) {
-  applyEnabled(!!on);
+  wantEnabled = !!on;
+  applyEnabled(wantEnabled && blocks.size === 0);
+}
+
+/**
+ * Extra: hold input off for a reason (`key`, any string) until the same key is released. Used by the HUD for
+ * overlays that are read while the game goes on (notes, the clock-in terminal, the clipping).
+ */
+export function setBlocked(key, on) {
+  const k = String(key || 'modal');
+  if (on) blocks.add(k); else blocks.delete(k);
+  applyEnabled(wantEnabled && blocks.size === 0);
+}
+
+/** Extra: true while any setBlocked() reason is active. */
+export function isBlocked() {
+  return blocks.size > 0;
+}
+
+/**
+ * Touch RUN button: false (default) = hold to run; true = tap to toggle (the chase), and it stays latched until
+ * tapped again. Pushing the stick to its rim runs in both modes; Shift is always a hold.
+ */
+export function setRunToggle(on) {
+  on = !!on;
+  if (on === runToggleMode) return;
+  runToggleMode = on;
+  runLatch = false;
+  mask.run &= ~SRC_TOUCH;
+  if (touchBuilt) {
+    rootEl.classList.toggle('tc--runtoggle', on);
+    els.btn.run.classList.remove('is-on');
+  }
+  recompute();
+}
+
+/** Extra: progress ring on the touch interact button for hold interactions (0..1; null / 0 hides it). */
+export function setInteractHold(v) {
+  v = v == null ? 0 : Math.min(1, Math.max(0, Number(v) || 0));
+  if (Math.abs(v - holdValue) < 0.008 && (v > 0) === (holdValue > 0)) return;
+  holdValue = v;
+  applyHold();
+}
+
+/**
+ * Extra: 'full' (default) or 'look' — no joystick and no buttons, every touch drags the view. In 'look' the layer
+ * also stays up in the cutscene and ending states (the last scene is look-only with a single HUD button).
+ */
+export function setTouchLayout(layout) {
+  const next = layout === 'look' ? 'look' : 'full';
+  if (next === touchLayout) return;
+  touchLayout = next;
+  if (touchBuilt) {
+    rootEl.classList.toggle('tc--look', next === 'look');
+    resetTouches();
+  }
+  refreshTouch();
 }
 
 /** Touch: the prompt shown beside the interact button ("Open door"); null dims the button. */
@@ -943,10 +1049,11 @@ export function setTouchButton(name, visible) {
   applyButtons();
 }
 
-/** Haptic buzz: phone vibration, plus controller rumble when a gamepad is the active device. */
+/** Haptic buzz: phone vibration, plus controller rumble when a gamepad is the active device. Off with settings.vibration. */
 export function vibrate(ms) {
   try {
     if (typeof navigator === 'undefined') return false;
+    if (G.settings && G.settings.vibration === false) return false;      // Settings → Vibration
     if (input.mode === 'gamepad' && pad.ref && pad.ref.vibrationActuator && pad.ref.vibrationActuator.playEffect) {
       const d = Array.isArray(ms) ? ms.reduce((a, b) => a + b, 0) : ms;
       pad.ref.vibrationActuator.playEffect('dual-rumble', { startDelay: 0, duration: Math.max(20, d | 0), weakMagnitude: 0.8, strongMagnitude: 0.55 })
@@ -993,6 +1100,8 @@ export function initInput(canvas, touchRoot) {
   canvasEl = canvas || null;
   rootEl = touchRoot || null;
   enabledFlag = true;
+  wantEnabled = true;
+  blocks.clear();
   input.mode = G.isTouch ? 'touch' : 'mouse';
   input.locked = false;
   input.fallback = false;
@@ -1042,12 +1151,13 @@ export function disposeInput() {
   while (disposers.length) { try { disposers.pop()(); } catch (err) { /* ignore */ } }
   if (touchBuilt && rootEl) {
     rootEl.textContent = '';
-    rootEl.classList.remove('tc', 'tc--left', 'tc--right', 'tc--passive', 'is-on', 'has-prompt', 'is-steering');
+    rootEl.classList.remove('tc', 'tc--left', 'tc--right', 'tc--passive', 'tc--look', 'tc--runtoggle', 'is-on', 'has-prompt', 'is-steering');
   }
   touchBuilt = false; touchShown = false; touchPassive = false; touchWanted = null;
   touches.clear(); keys.clear();
   for (const a of ACTIONS) { mask[a] = 0; edge[a] = false; }
-  stick.id = null; stick.x = stick.y = 0; stick.run = false; lookTouchId = null; runToggle = false;
+  stick.id = null; stick.x = stick.y = 0; stick.run = false; lookTouchId = null; runLatch = false;
+  runToggleMode = false; holdValue = 0; touchLayout = 'full'; blocks.clear(); wantEnabled = true;
   pad.count = 0; pad.mx = pad.my = pad.rx = pad.ry = 0; pad.prev = 0; pad.runToggle = false; pad.ref = null;
   lookX = lookY = 0; drag.active = false; lockPending = null; expectUnlock = false;
   els.btn = {};
