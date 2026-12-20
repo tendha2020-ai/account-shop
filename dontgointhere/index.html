@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Dont Go In There</title>
+  <meta name="claude:search" content="Dont Go In There is a first-person 3D horror game set on the night shift of a hospital ward. You clock in, do your rounds, and slowly notice a co-worker who visits one room every night; there is one rule, and it is the title. Dark, grainy, flashlight-lit corridors; plays with touch controls on a phone or keyboard and mouse. Also: hospital horror game, night shift horror, walking simulator.">
+  <meta name="theme-color" content="#000000">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; }
+    body { color: #c9cfc8; font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: none; }
+    #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #000; }
+    #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #000; z-index: 100; text-align: center; padding: 24px; padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); transition: opacity .8s ease; }
+    #boot.done { opacity: 0; pointer-events: none; }
+    #boot .t { letter-spacing: .5em; font-size: 12px; color: #6f7a70; text-transform: uppercase; }
+    #boot .bar { width: 160px; height: 2px; background: #1a1f1b; overflow: hidden; }
+    #boot .bar i { display: block; height: 100%; width: 0; background: #8fa08f; transition: width .25s ease; }
+    #boot .err { max-width: 34em; color: #b98a8a; font-size: 13px; line-height: 1.6; letter-spacing: 0; text-transform: none; white-space: pre-wrap; }
+  </style>
+  <link rel="stylesheet" href="css/hud.css">
+  <link rel="stylesheet" href="css/touch.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="hud"></div>
+  <div id="touch"></div>
+  <div id="boot">
+    <div class="t" id="bootText">Clocking in</div>
+    <div class="bar"><i id="bootBar"></i></div>
+    <noscript><div class="err">This game needs JavaScript.</div></noscript>
+  </div>
+  <script>
+    // Shown if the module graph never boots (very old browser, blocked WebGL).
+    window.__bootTimer = setTimeout(function () {
+      var t = document.getElementById('bootText');
+      if (t && !window.__booted) { t.className = 'err'; t.textContent = 'Still loading\u2026 if nothing happens, this browser may not support WebGL 2. Try a recent Safari, Chrome or Firefox.'; }
+    }, 12000);
+    window.addEventListener('error', function (e) {
+      if (window.__booted) return;
+      var t = document.getElementById('bootText');
+      if (t) { t.className = 'err'; t.textContent = 'The game could not start.\n' + (e && e.message ? e.message : ''); }
+    });
+  </script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

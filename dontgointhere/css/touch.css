@@ -1,0 +1,384 @@
+/* touch.css — on-screen controls for "Dont Go In There".
+   Built by js/input.js inside #touch (which gets the class .tc). Thin-ringed glass,
+   dim green-grey, nothing brighter than the scene behind it.
+
+   Layout (right-handed, mirrored by .tc--left):
+     joystick  floats under the left thumb; a ghost marks its resting place bottom-left
+     interact  88 px, bottom-right corner, with the prompt label up-left of it
+     flashlight above interact, run to its left, crouch (optional) on the diagonal
+     pause     56 px hit area, top-right in BOTH layouts (the objective lives top-left)
+   Every offset adds the matching env(safe-area-inset-*). */
+
+.tc {
+  --st: env(safe-area-inset-top, 0px);
+  --sr: env(safe-area-inset-right, 0px);
+  --sb: env(safe-area-inset-bottom, 0px);
+  --sl: env(safe-area-inset-left, 0px);
+  --u: 1px;                         /* layout unit; tablets scale it up */
+  --ink: 212, 224, 211;             /* rings, icons, label */
+  --warm: 244, 226, 178;            /* flashlight on */
+  --sick: 186, 232, 198;            /* running */
+
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .32s ease, visibility 0s linear .32s;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  contain: layout style;
+}
+.tc.is-on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity .32s ease, visibility 0s;
+}
+.tc * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.tc svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+.tc-btn {
+  --d: 60;
+  --x: 0;
+  --y: 0;
+  position: absolute;
+  right: calc(var(--sr) + var(--x) * var(--u));
+  bottom: calc(var(--sb) + var(--y) * var(--u));
+  width: calc(var(--d) * var(--u));
+  height: calc(var(--d) * var(--u));
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(var(--ink), .72);
+  background:
+    radial-gradient(circle at 50% 24%, rgba(200, 220, 206, .13) 0%, rgba(150, 172, 158, .05) 46%, rgba(4, 8, 6, .30) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--ink), .36),
+    0 0 0 1px rgba(0, 0, 0, .30),
+    0 3px 16px rgba(0, 0, 0, .38);
+  transition: transform .09s ease-out, opacity .3s ease, color .18s ease, box-shadow .18s ease, background-color .18s ease;
+  will-change: transform, opacity;
+}
+/* second, fainter ring just inside the rim */
+.tc-btn::before {
+  content: '';
+  position: absolute;
+  inset: calc(5 * var(--u));
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(var(--ink), .085);
+  pointer-events: none;
+}
+.tc-btn svg {
+  width: 46%;
+  height: 46%;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7));
+}
+.tc-btn.is-down {
+  transform: scale(.93);
+  color: rgba(var(--ink), 1);
+  background-color: rgba(190, 214, 198, .14);
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--ink), .85),
+    inset 0 0 18px rgba(var(--ink), .12),
+    0 0 0 1px rgba(0, 0, 0, .30),
+    0 2px 10px rgba(0, 0, 0, .4);
+  transition-duration: .03s, .3s, .03s, .03s, .03s;
+}
+
+/* interact — the big one. Dim until something is usable, then it wakes and pulses. */
+.tc-interact {
+  --d: 88;
+  --x: 24;
+  --y: 28;
+  opacity: .42;
+}
+.tc-interact svg { width: 40%; height: 40%; stroke-width: 1.25; }
+.tc.has-prompt .tc-interact {
+  opacity: 1;
+  color: rgba(var(--ink), .96);
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--ink), .7),
+    inset 0 0 22px rgba(var(--ink), .07),
+    0 0 0 1px rgba(0, 0, 0, .30),
+    0 3px 16px rgba(0, 0, 0, .38);
+}
+.tc-pulse {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(var(--ink), .6);
+  opacity: 0;
+  pointer-events: none;
+}
+.tc.has-prompt .tc-interact .tc-pulse { animation: tc-pulse 1.9s cubic-bezier(.2, .6, .3, 1) infinite; }
+@keyframes tc-pulse {
+  0%   { transform: scale(1);    opacity: .65; }
+  70%  { transform: scale(1.3);  opacity: 0; }
+  100% { transform: scale(1.3);  opacity: 0; }
+}
+
+/* flashlight — above interact. Rays and a warm rim when the torch is on. */
+.tc-flashlight { --x: 18; --y: 136; }
+.tc-flashlight svg { width: 52%; height: 52%; }
+.tc-flashlight .tc-rays { opacity: 0; transition: opacity .15s ease; }
+.tc-flashlight.is-on {
+  color: rgba(var(--warm), .95);
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--warm), .62),
+    inset 0 0 16px rgba(var(--warm), .10),
+    0 0 0 1px rgba(0, 0, 0, .30),
+    0 0 18px rgba(var(--warm), .10),
+    0 3px 16px rgba(0, 0, 0, .38);
+}
+.tc-flashlight.is-on .tc-rays { opacity: 1; }
+
+/* run — left of interact. Latched: stays lit until the thumb leaves the stick. */
+.tc-run { --x: 136; --y: 20; }
+.tc-run.is-on {
+  color: rgba(var(--sick), 1);
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--sick), .7),
+    inset 0 0 16px rgba(var(--sick), .12),
+    0 0 0 1px rgba(0, 0, 0, .30),
+    0 0 18px rgba(var(--sick), .09),
+    0 3px 16px rgba(0, 0, 0, .38);
+}
+.tc-run.is-on svg path:first-child { animation: tc-chev 0.7s ease-in-out infinite alternate; }
+@keyframes tc-chev { from { opacity: 1; } to { opacity: .35; } }
+
+/* crouch — optional (input.setTouchButton('crouch', true)); sits on the diagonal. */
+.tc-crouch { --x: 126; --y: 126; }
+
+/* pause — small face inside a 56 px hit area, top-right. */
+.tc-pause {
+  --d: 56;
+  top: calc(var(--st) + 6 * var(--u));
+  right: calc(var(--sr) + 8 * var(--u));
+  bottom: auto;
+  background: none;
+  box-shadow: none;
+  color: rgba(var(--ink), .55);
+}
+.tc-pause::before {
+  inset: calc(9 * var(--u));
+  background: rgba(4, 8, 6, .28);
+  box-shadow: inset 0 0 0 1px rgba(var(--ink), .26), 0 0 0 1px rgba(0, 0, 0, .25);
+}
+.tc-pause svg { width: 30%; height: 30%; stroke-width: 1.9; }
+.tc-pause.is-down { background: none; box-shadow: none; }
+.tc-pause.is-down::before { box-shadow: inset 0 0 0 1px rgba(var(--ink), .8), 0 0 0 1px rgba(0, 0, 0, .25); background: rgba(190, 214, 198, .16); }
+
+/* a button that is switched off (no flashlight yet, crouch unused) */
+.tc .tc-btn.is-gone,
+.tc.has-prompt .tc-btn.is-gone {
+  opacity: 0;
+  transform: scale(.7);
+  pointer-events: none;
+}
+
+/* ----------------------------------------------------------- prompt label */
+
+.tc-prompt {
+  --py: 104;
+  position: absolute;
+  right: calc(var(--sr) + 122 * var(--u));
+  bottom: calc(var(--sb) + var(--py) * var(--u));
+  /* never wider than the gap between the button cluster and the resting joystick */
+  max-width: min(calc(168 * var(--u)), calc(100vw - var(--sl) - var(--sr) - 272 * var(--u)));
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  transform: translate3d(6px, 50%, 0);
+  opacity: 0;
+  transition: opacity .22s ease, transform .22s ease;
+  pointer-events: none;
+  color: rgba(var(--ink), .95);
+  font-size: calc(12 * var(--u));
+  line-height: 1.4;
+  letter-spacing: .17em;
+  text-transform: uppercase;
+  text-align: right;
+  text-shadow: 0 0 6px #000, 0 0 2px #000, 0 1px 1px #000;
+}
+.tc-prompt span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;            /* two lines fit between the run and crouch buttons */
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+/* leader tick pointing at the button */
+.tc-prompt::after {
+  content: '';
+  flex: none;
+  width: calc(14 * var(--u));
+  height: 1px;
+  background: rgba(var(--ink), .55);
+  box-shadow: 0 0 3px #000;
+}
+.tc.has-prompt .tc-prompt { opacity: 1; transform: translate3d(0, 50%, 0); }
+
+/* ---------------------------------------------------------------- joystick */
+
+.tc-stick-rest,
+.tc-stick {
+  position: absolute;
+  width: calc(112 * var(--u));
+  height: calc(112 * var(--u));
+  pointer-events: none;
+  color: rgba(var(--ink), .5);
+}
+.tc-stick-rest {
+  left: calc(var(--sl) + 30 * var(--u));
+  bottom: calc(var(--sb) + 26 * var(--u));
+  opacity: .5;
+  transition: opacity .25s ease;
+}
+.tc.is-steering .tc-stick-rest { opacity: 0; transition-duration: .08s; }
+.tc-stick {
+  left: 0;
+  top: 0;
+  margin: calc(-56 * var(--u)) 0 0 calc(-56 * var(--u));
+  opacity: 0;
+  transition: opacity .2s ease;
+  will-change: transform, opacity;
+}
+.tc-stick.is-live { opacity: 1; transition-duration: .06s; }
+.tc-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, rgba(4, 8, 6, .05) 0%, rgba(4, 8, 6, .22) 62%, rgba(170, 196, 180, .07) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--ink), .30),
+    0 0 0 1px rgba(0, 0, 0, .28),
+    0 3px 18px rgba(0, 0, 0, .30);
+  transition: box-shadow .15s ease;
+}
+.tc-ticks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke-width: 1.2;
+  opacity: .55;
+}
+.tc-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(46 * var(--u));
+  height: calc(46 * var(--u));
+  margin: calc(-23 * var(--u)) 0 0 calc(-23 * var(--u));
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 28%, rgba(206, 224, 211, .22) 0%, rgba(150, 172, 158, .09) 55%, rgba(4, 8, 6, .30) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--ink), .46),
+    0 0 0 1px rgba(0, 0, 0, .30),
+    0 2px 10px rgba(0, 0, 0, .45);
+  will-change: transform;
+}
+.tc-stick.is-live .tc-knob {
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--ink), .8),
+    inset 0 0 12px rgba(var(--ink), .12),
+    0 0 0 1px rgba(0, 0, 0, .30),
+    0 2px 10px rgba(0, 0, 0, .45);
+}
+/* pushed to the rim: running */
+.tc-stick.is-run { color: rgba(var(--sick), .85); }
+.tc-stick.is-run .tc-ring {
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--sick), .72),
+    inset 0 0 20px rgba(var(--sick), .08),
+    0 0 0 1px rgba(0, 0, 0, .28),
+    0 0 20px rgba(var(--sick), .08);
+}
+.tc-stick.is-run .tc-knob {
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--sick), .95),
+    inset 0 0 12px rgba(var(--sick), .16),
+    0 0 0 1px rgba(0, 0, 0, .30),
+    0 2px 10px rgba(0, 0, 0, .45);
+}
+
+/* ----------------------------------------------------------------- passive */
+
+/* cutscenes: nothing to steer — only the pause button stays, and only it takes touches */
+.tc.tc--passive { pointer-events: none; }
+.tc--passive .tc-pause { pointer-events: auto; }
+.tc.tc--passive .tc-btn:not(.tc-pause),
+.tc.tc--passive .tc-prompt,
+.tc.tc--passive .tc-stick-rest,
+.tc.tc--passive .tc-stick {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------ left-handed */
+
+.tc--left .tc-btn:not(.tc-pause) {
+  right: auto;
+  left: calc(var(--sl) + var(--x) * var(--u));
+}
+.tc--left .tc-prompt {
+  right: auto;
+  left: calc(var(--sl) + 122 * var(--u));
+  flex-direction: row-reverse;
+  text-align: left;
+  transform: translate3d(-6px, 50%, 0);
+}
+.tc--left.has-prompt .tc-prompt { transform: translate3d(0, 50%, 0); }
+/* the hand icon keeps its thumb toward the middle of the screen */
+.tc--left .tc-interact svg { transform: scaleX(-1); }
+.tc--left .tc-stick-rest {
+  left: auto;
+  right: calc(var(--sr) + 30 * var(--u));
+}
+
+/* ------------------------------------------------------------ adaptations */
+
+/* tablets: bigger targets, same proportions */
+@media (min-width: 900px) and (min-height: 600px) {
+  .tc { --u: 1.22px; }
+}
+/* very short landscape phones: tuck the cluster in a little */
+@media (max-height: 340px) {
+  .tc-flashlight { --y: 124; }
+  .tc-interact { --y: 20; }
+  .tc-run { --y: 14; }
+  .tc-crouch { --y: 116; }
+  .tc-prompt { --py: 95; }
+  .tc-stick-rest { bottom: calc(var(--sb) + 16 * var(--u)); }
+}
+/* portrait / narrow: the label wraps tighter so it clears the joystick */
+@media (max-width: 480px) {
+  .tc-prompt { letter-spacing: .1em; gap: calc(6 * var(--u)); }
+  .tc-prompt span { -webkit-line-clamp: 3; }
+  .tc-prompt::after { width: calc(8 * var(--u)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tc.has-prompt .tc-interact .tc-pulse,
+  .tc-run.is-on svg path:first-child { animation: none; }
+  .tc-btn, .tc-prompt { transition-duration: .01s; }
+}
