@@ -1181,12 +1181,13 @@ export function initPlayer() {
     }
   }
 
-  function showHold(v) {
-    if (v === lastHold) return;
-    lastHold = v;
+  function showHold(v, idle = false) {
+    const key = idle && v ? -v : v;             // kept progress (looking, not holding) is drawn idle by the HUD
+    if (key === lastHold) return;
+    lastHold = key;
     const h = hud();
     if (!h) return;
-    if (h.setHold) h.setHold(v);
+    if (h.setHold) h.setHold(v, idle ? { idle: true } : undefined);
     else if (h.setHoldProgress) h.setHoldProgress(v);
   }
 
@@ -1208,12 +1209,17 @@ export function initPlayer() {
       if (press) { holdLatch = true; leaveSpot(true); }
       return;
     }
-    if (!best) { showHold(null); return; }
+    if (!best) {
+      showHold(null);
+      // duo: the button on nothing drops a ping where you look (remote.js; at most one per 2 s)
+      if (press && !holdLatch && !spot && G.net && G.net.duo && G.remote && G.remote.ping) { holdLatch = true; G.remote.ping(); }
+      return;
+    }
     if (best.hold > 0) {
       if (down && !holdLatch) {
         const done = holdTick(best, dt);
         if (done) { holdLatch = true; showHold(null); buzz(18); } else showHold(best.progress);
-      } else showHold(null);
+      } else showHold(best.progress > 0 ? best.progress : null, true);
     } else {
       showHold(null);
       if (press && !holdLatch) { holdLatch = true; trigger(best); }

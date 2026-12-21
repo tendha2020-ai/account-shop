@@ -72,6 +72,7 @@ export const LINES = {
   'N1-35': { who: 'EDIE', text: "There's a do on in the end room. I can hear the wireless.", note: null },
   'N1-36': { who: 'CASEY', text: "That room's shut, Edie.", note: null },
   'N1-37': { who: 'EDIE', text: "Then who's put the wireless on, Margaret?", note: null },
+  'N1-37b': { who: 'EDIE', text: "Margaret? Wait for me, love. I've only the one pair of legs.", note: null },   // the escort: she has stopped
   'N1-38': { who: 'DANI', text: "Tea at three. Every night. Non-negotiable. Mum's rule. Sit. I'll shut the door, keeps the heat in.", note: null },
   'N1-39': { who: 'DANI', text: "I brought you a mug from home. It's got a chip. They all have.", note: null },
   'N1-40': { who: 'CASEY', text: 'After Quillhaven nobody would even read my name.', note: null },
@@ -921,9 +922,12 @@ export const OBJ = {
   aggieThings: "Put Aggie's things in the bottom drawer.",
   mortuary: 'Mortuary: sign the fridge log.',
   backUp: 'Go back up.',
+  backToStation: 'Back to the station.',
+  standUp: 'Stand up.',                    // after tea, if the player stays seated (spec I rule 6)
   cleanRoom8: 'Clean Room 8: strip, wipe, mop.',
   washHands: 'Wash your hands.',
   goWithDani: 'Go with Dani.',
+  goIn: 'Go in.',
   bath: 'Turn off the bath.',
   phone: 'Answer the phone.',
   aggieBed: 'Get Aggie into bed.',

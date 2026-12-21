@@ -15,6 +15,10 @@ import { initActors } from './actors.js';
 import { initStory } from './story.js';
 import { spawnCast } from './cast.js';
 import * as signature from './signature.js';
+import { initLegacy } from './legacy.js';
+import { initScares } from './scares.js';
+import { initNet, connectUi } from './net.js';
+import { initRemote } from './remote.js';
 import { listInteractables, getInteractable, trigger, isEnabled, promptOf } from './interact.js';
 
 const $ = (id) => document.getElementById(id);
@@ -82,6 +86,11 @@ async function boot() {
   initPlayer();
   initActors();
   initStory();
+  try { (await import('./blood.js')).initBlood(); } catch (err) { console.warn('[blood]', err); }   // the blood (blood.js)
+  try { initLegacy(); } catch (err) { console.warn('[legacy]', err); }   // the ward remembers you (legacy.js)
+  try { initScares(); } catch (err) { console.warn('[scares]', err); }   // the Scare Director (scares.js)
+  try { initNet(); } catch (err) { console.warn('[net]', err); }         // playing together (net.js); inert in solo
+  try { initRemote(); } catch (err) { console.warn('[remote]', err); }   // the shared game + the partner (remote.js); before warmup: it reserves a light
   progress(0.8, 'Reading the board');
   await nextFrame();
 
@@ -92,6 +101,7 @@ async function boot() {
   progress(1, 'Clocking in');
 
   wireUi();
+  try { connectUi({ startNight: duoBegin, loadSave, clearSave }); } catch (err) { console.warn('[net] ui', err); }
   installDebug();
   sign('mountSignature');
   showMenu();
@@ -146,20 +156,69 @@ function showMenu() {
   });
   render.fx.fade = 0;
   audio.setAmbience('calm', 2);
+  try { G.legacy?.applyTitle(); } catch (err) { console.warn('[legacy]', err); }   // Room 9's door, 03:07
 }
 
-function beginNight(night) {
+function beginNight(night, opts) {
   hud.hideMenu();
   hud.setVisible?.(true);
   input.setEnabled(true);
   input.setTouchVisible(true);
   setState('playing');
   if (!G.isTouch) input.requestLock();
-  G.story.start(night);
+  G.story.start(night, opts);
+}
+
+/** Duo (net.js): begin night n together — from the lobby, or the host's restart / next night. The guest's save is not touched. */
+function duoBegin(night, { flags, guest } = {}) {
+  audio.unlockAudio();
+  tryFullscreen();
+  stopDemo();
+  if (G.state !== 'menu') { G.story.stop(); hud.hidePause?.(); audio.resume?.(); }
+  // whatever the last night left on screen goes: a break taken under the old night (else pause stays dead for the
+  // whole new one), the ending card / credits / kiosk / note (else they sit over the new night, pointer captured)
+  duoPaused = false;
+  closeNightScreens();
+  G.flags = Object.assign(Object.create(null), flags || {});
+  beginNight(clamp(night | 0, 1, 5), guest ? { save: false } : undefined);
+}
+
+/** Close every end-of-night / in-night HUD screen (showMenu does the same through hud.showMenu). */
+function closeNightScreens() {
+  try { hud.hideEnding?.(); } catch (err) { console.warn('[hud] hideEnding', err); }
+  try { hud.skipCredits?.(); } catch (err) { console.warn('[hud] skipCredits', err); }
+  try { if (hud.terminalOpen) hud.closeTerminal?.(); } catch (err) { console.warn('[hud] closeTerminal', err); }
+  try { if (hud.clippingOpen) hud.closeClipping?.(); } catch (err) { console.warn('[hud] closeClipping', err); }
+  try { if (hud.noteOpen) hud.closeNote?.(); } catch (err) { console.warn('[hud] closeNote', err); }
+}
+
+/** Duo (CONTRACT3 "Time never stops"): the pause menu is only an overlay — G.time, the night and the audio go on. */
+let duoPaused = false;
+function duoPause() {
+  if (duoPaused) return;
+  duoPaused = true;
+  input.setEnabled(false);
+  input.setTouchVisible(false);
+  input.releaseLock();
+  hud.setPauseMode?.({ duo: true, isGuest: !!G.net?.isGuest });
+  hud.showPause();
+  try { G.net?.send('pause', { on: true }); } catch { /* ignore */ }
+}
+function duoResume(silent) {
+  if (!duoPaused) return;
+  duoPaused = false;
+  hud.hidePause?.();
+  if (!silent) {
+    input.setEnabled(true);
+    input.setTouchVisible(true);
+    if (!G.isTouch) input.requestLock();
+  }
+  try { G.net?.send('pause', { on: false }); } catch { /* ignore */ }
 }
 
 function pause() {
   if (G.state !== 'playing' && G.state !== 'cutscene') return;
+  if (G.net?.duo) { duoPause(); return; }
   pausedFrom = G.state;
   setState('paused');
   input.setEnabled(false);
@@ -170,6 +229,7 @@ function pause() {
 }
 
 function resume() {
+  if (duoPaused) { duoResume(); return; }
   if (G.state !== 'paused') return;
   hud.hidePause();
   audio.resume?.();
@@ -194,7 +254,32 @@ function tryFullscreen() {
   } catch { /* refused: fine */ }
 }
 
+/**
+ * Duo: the ending screens' Retry / Play again / a night belong to the host (they start it for both). The guest is
+ * taken to the title to wait: the host's choice starts the guest's night from there; "Clock in" alone leaves the ward.
+ */
+function duoNotHost(e) {
+  if (!G.net?.isGuest) return false;
+  const who = G.net.peer?.name || 'your partner';
+  hud.hidePause?.();
+  audio.resume?.();
+  G.story.stop();
+  audio.stopAll?.(0.4);
+  showMenu();
+  // The waiting is shown on the title itself: the duo panel's lobby view ("Waiting for <host> to clock in", with
+  // Leave the ward) opens over the menu, so nobody presses a solo Clock in not knowing it drops the partner.
+  // (A toast here sat under the menu cover and was never seen.)
+  try {
+    hud.duo?.set?.({ phase: 'lobby', me: G.net.me?.name, peer: G.net.peer?.name || null, isHost: false, code: G.net.code || null, canContinue: false, continueNight: 0 });
+    hud.duo?.open?.();
+  } catch (err) { console.warn('[hud] duo waiting', err); }
+  return true;
+}
+
 function wireUi() {
+  // duo overlay pause: the night may end / quit under it
+  events.on('state', (e) => { if (duoPaused && e && (e.state === 'ending' || e.state === 'menu')) duoResume(true); });
+  events.on('net', (e) => { if (duoPaused && e && e.type === 'peer:left') { duoPaused = false; hud.hidePause?.(); pause(); } });
   events.on('ui', (e) => {
     if (!e) return;
     switch (e.action) {
@@ -202,6 +287,7 @@ function wireUi() {
         audio.unlockAudio();
         break;
       case 'start':
+        if (G.net?.duo || G.net?.mode === 'guest') G.net.leave('quit');      // a solo shift from the title ends any ward
         audio.unlockAudio();
         tryFullscreen();
         clearSave({ keepEndings: true });
@@ -209,6 +295,7 @@ function wireUi() {
         beginNight(1);
         break;
       case 'continue': {
+        if (G.net?.duo || G.net?.mode === 'guest') G.net.leave('quit');
         audio.unlockAudio();
         tryFullscreen();
         const save = loadSave();
@@ -217,6 +304,8 @@ function wireUi() {
         break;
       }
       case 'night':            // retry / jump to a given night (ending screens)
+        if (duoNotHost(e)) break;
+        if (G.net?.isHost) G.net.startNight(clamp(e.night | 0, 1, 5), { ...G.flags });
         audio.unlockAudio();
         hud.hidePause?.();
         audio.resume?.();
@@ -226,6 +315,8 @@ function wireUi() {
       case 'pause': pause(); break;
       case 'resume': resume(); break;
       case 'restart':
+        if (G.net?.isGuest) break;                                          // only the host restarts (the HUD greys it)
+        duoPaused = false;
         hud.hidePause();
         audio.resume?.();
         setState('playing');
@@ -234,8 +325,11 @@ function wireUi() {
         if (!G.isTouch) input.requestLock();
         stopDemo();
         G.story.restartNight();
+        if (G.net?.isHost) G.net.startNight(G.night || 1, { ...G.flags });   // the same night again, for both
         break;
       case 'retry':            // ending screens, if the story forwards their choice as a ui event
+        if (duoNotHost(e)) break;
+        if (G.net?.isHost) G.net.startNight(clamp((e.night | 0) || G.night || 1, 1, 5), { ...G.flags });
         audio.unlockAudio();
         hud.hidePause?.();
         audio.resume?.();
@@ -243,6 +337,8 @@ function wireUi() {
         beginNight(clamp((e.night | 0) || G.night || 1, 1, 5));
         break;
       case 'again':
+        if (duoNotHost(e)) break;
+        if (G.net?.isHost) G.net.startNight(1, {});
         audio.unlockAudio();
         hud.hidePause?.();
         audio.resume?.();
@@ -253,6 +349,7 @@ function wireUi() {
         break;
       case 'quit':
       case 'title':
+        duoPaused = false;
         hud.hidePause?.();
         audio.resume?.();
         G.story.stop();
@@ -269,6 +366,7 @@ function wireUi() {
   window.addEventListener('keydown', unlock);
 
   document.addEventListener('visibilitychange', () => {
+    if (BG_TICK) return;
     if (document.hidden) {
       if (G.state === 'playing' || G.state === 'cutscene') pause();
       else audio.suspend?.();
@@ -298,6 +396,7 @@ function placeMenuCamera(dt) {
   menuT += dt;
   const cam = G.camera;
   if (!cam) return;
+  try { if (G.legacy?.titleCamera?.(cam, menuT)) return; } catch { /* fall back to the old shot */ }   // legacy.js: down the hall at Room 9's door
   const x = 10.2 + Math.sin(menuT * 0.11) * 0.5;
   const z = 13.5 + Math.sin(menuT * 0.07) * 0.25;
   cam.position.set(x, 1.5 + Math.sin(menuT * 0.5) * 0.012, z);
@@ -308,8 +407,18 @@ function placeMenuCamera(dt) {
 
 const camDir = new THREE.Vector3();
 
+// Two-page duo tests (?debug&net=local): headless Chromium only gives animation frames to the front tab, so a page
+// in the background is stepped by a timer instead (simulation only, no drawing) and is not paused when hidden.
+const BG_TICK = G.debug && typeof location !== 'undefined' && /[?&]net=local\b/.test(location.search);
+let lastRaf = 0;
 function frame(now) {
   requestAnimationFrame(frame);
+  lastRaf = performance.now();
+  step(now, true);
+}
+if (BG_TICK) setInterval(() => { if (booted && document.hidden && performance.now() - lastRaf > 120) step(performance.now(), false); }, 33);
+
+function step(now, draw) {
   let rdt = (now - lastNow) / 1000;
   lastNow = now;
   if (!(rdt > 0)) rdt = 0;
@@ -323,8 +432,10 @@ function frame(now) {
   G.time += dt;
 
   input.updateInput?.();
+  G.net?.update(rdt);              // duo: heartbeats, the 12 Hz avatar stream, G.players (real time: the ward never stops)
+  G.remote?.update(rdt);           // duo: the partner's avatar, queued shared tasks, the host's clock
 
-  if ((G.state === 'playing' || G.state === 'cutscene') && input.pressed('pause')) pause();
+  if ((G.state === 'playing' || G.state === 'cutscene') && !duoPaused && input.pressed('pause')) pause();
 
   if (dt > 0) {
     // large time scales (debug fast-forward) are sub-stepped so scripts and physics stay stable
@@ -334,6 +445,8 @@ function frame(now) {
       G.dt = h;
       tickTimers(h);
       G.story.update(h);
+      G.scares?.update(h);
+      G.blood?.update(h);
       G.player.update(h);
       G.actors.update(h);
       G.level.update(h);
@@ -357,7 +470,7 @@ function frame(now) {
     hud.debug(`${s.fps | 0} fps  ${s.drawCalls} calls  ${(s.triangles / 1000) | 0}k tris  ${s.tier} x${(s.scale || 1).toFixed(2)}  ` +
       `${G.player.room || '-'}  ${G.player.pos.x.toFixed(1)},${G.player.pos.z.toFixed(1)}  ${G.state}`);
   }
-  render.render(G.state === 'paused' ? 0 : rdt);
+  if (draw) render.render(G.state === 'paused' ? 0 : rdt);
   input.endFrame();
 }
 
@@ -523,6 +636,8 @@ function installDebug() {
   const api = {
     G,
     render, audio, input,
+    /** Playing together (net.js): G.net — .debug() for its state. */
+    get net() { return G.net; },
     /** Teleport: tp('anchor', yaw?) or tp(x, z, yaw?) or tp([x, z], yaw?). */
     tp(a, b, c) {
       if (typeof a === 'string') G.player.teleport(a, b);

@@ -46,6 +46,112 @@ const ABERRATION = 0.0045;         // base chromatic aberration (fraction of the
 const XFADE = 0.125;               // seconds for a pool light to fade out (and again to fade in on its new fixture)
 const FIXTURE_SLEEP_DIST = 48;     // fixtures farther than this skip their flicker simulation
 
+/* --------------------------------------------------------- room light mask */
+// Pool lights cast no shadows, so a lit room used to shine through its walls onto the faces of a dark room next
+// door. Each pool light now carries the box of its fixture's room and up to MASK_OPS openings out of it (open
+// doors, arches; refreshed every frame from level.js through lights.setMaskProvider). A fragment outside the box
+// is lit only if the ray from the lamp leaves the room through one of those openings, below its head — so light
+// still spills through an open door onto the corridor floor, and stops at a shut one. The pool light's slot is
+// encoded in its `decay` (2 + (slot + 1) / 1024: invisible), so other point lights are never masked.
+const MASK_SLOTS = 8, MASK_OPS = 4;
+const maskBox = Array.from({ length: MASK_SLOTS }, () => new THREE.Vector4(0, 0, 0, 0));
+const maskOps = Array.from({ length: MASK_SLOTS * MASK_OPS }, () => new THREE.Vector4(0, 0, 0, 0));
+const maskNb = Array.from({ length: MASK_SLOTS * MASK_OPS }, () => new THREE.Vector4(0, 0, 0, 0));
+let maskProvider = null;
+let maskSlots = 0;                   // = the pool size once patched (0: no mask)
+/** Patch the light chunks for a pool of n lights. Runs once, in initRenderer, before anything compiles. */
+function patchLightMask(n) {
+  const SC = THREE.ShaderChunk, SL = THREE.ShaderLib;
+  if (!SC || !SL || SC.__dgMask) return;
+  if (typeof location !== 'undefined' && /[?&]nomask\b/.test(location.search)) return;   // debug: compare without
+  const call = 'getPointLightInfo( pointLight, geometryPosition, directLight );';
+  if (!SC.lights_fragment_begin || !SC.lights_fragment_begin.includes(call) || !SC.lights_pars_begin) return;
+  n = Math.max(1, Math.min(MASK_SLOTS, n | 0));
+  SC.__dgMask = true;
+  maskSlots = n;
+  const no = n * MASK_OPS;
+  SC.lights_pars_begin += `
+#if NUM_POINT_LIGHTS > 0
+uniform vec4 dgLBox[ ${n} ];
+uniform vec4 dgLOps[ ${no} ];
+uniform vec4 dgLNb[ ${no} ];
+float dgLightMask( const in PointLight pl, const in vec3 vpos ) {
+	int li = int( floor( ( pl.decay - 2.0 ) * 1024.0 + 0.5 ) ) - 1;
+	if ( li < 0 || li >= ${n} ) return 1.0;
+	vec4 b = dgLBox[ li ];
+	if ( b.z <= b.x ) return 1.0;
+	mat3 iv = transpose( mat3( viewMatrix ) );
+	vec3 F = cameraPosition + iv * vpos;
+	if ( F.x >= b.x && F.x <= b.z && F.z >= b.y && F.z <= b.w ) return 1.0;
+	vec3 L = cameraPosition + iv * pl.position;
+	vec2 d = F.xz - L.xz;
+	float tx = d.x > 1e-5 ? ( b.z - L.x ) / d.x : d.x < -1e-5 ? ( b.x - L.x ) / d.x : 1e9;
+	float tz = d.y > 1e-5 ? ( b.w - L.z ) / d.y : d.y < -1e-5 ? ( b.y - L.z ) / d.y : 1e9;
+	vec3 E = L + ( F - L ) * clamp( min( tx, tz ), 0.0, 1.0 );
+	float m = 0.0;
+	for ( int k = 0; k < ${MASK_OPS}; k ++ ) {
+		vec4 o = dgLOps[ li * ${MASK_OPS} + k ];
+		if ( o.w == 0.0 ) continue;
+		vec4 nb = dgLNb[ li * ${MASK_OPS} + k ];
+		float al = o.w > 0.0 ? E.x : E.z, pp = o.w > 0.0 ? E.z : E.x;
+		// through this opening, and the lit point is in the room on the other side of it
+		if ( al >= o.x && al <= o.y && abs( pp - o.z ) < 0.2 && E.y < abs( o.w ) &&
+			F.x >= nb.x && F.x <= nb.z && F.z >= nb.y && F.z <= nb.w ) m = 1.0;
+	}
+	return m;
+}
+#endif
+`;
+  SC.lights_fragment_begin = SC.lights_fragment_begin.replace(call, call + '\n\t\tdirectLight.color *= dgLightMask( pointLight, geometryPosition );');
+  for (const k of ['lambert', 'phong', 'standard', 'physical', 'toon']) {
+    const u = SL[k] && SL[k].uniforms;
+    if (!u) continue;
+    // UniformsUtils.clone() slices arrays, so every material shares these Vector4s: writing them updates all
+    u.dgLBox = { value: maskBox.slice(0, n) };
+    u.dgLOps = { value: maskOps.slice(0, no) };
+    u.dgLNb = { value: maskNb.slice(0, no) };
+  }
+}
+/**
+ * The torch's cookie (SpotLight.map) is projected with the light's shadow matrix, and three drops the cookie for a
+ * fragment outside that matrix's depth range — past the shadow camera's far plane the beam would turn into a plain
+ * uncookied cone with a hard edge. The far plane is cut to SHADOW_FAR (fewer depth draws), so the cookie test looks
+ * at the beam's cross-section only (in front of the lamp, inside the square), never at the depth.
+ */
+function patchSpotMap() {
+  const SC = THREE.ShaderChunk;
+  if (!SC || SC.__dgSpotMap || !SC.lights_fragment_begin) return;
+  const test = 'inSpotLightMap = all( lessThan( abs( spotLightCoord * 2. - 1. ), vec3( 1.0 ) ) );';
+  if (!SC.lights_fragment_begin.includes(test)) return;
+  SC.__dgSpotMap = true;
+  SC.lights_fragment_begin = SC.lights_fragment_begin.replace(test,
+    'inSpotLightMap = vSpotLightCoord[ i ].w > 0.0 && all( lessThan( abs( spotLightCoord.xy * 2. - 1. ), vec2( 1.0 ) ) );');
+  spotMapPatched = true;
+}
+let spotMapPatched = false;
+const _maskOut = { box: [0, 0, 0, 0], ops: [] };
+/** Fill slot i's mask for fixture f (no mask when f has no room or there is no provider). */
+function setMask(i, f) {
+  if (i >= maskSlots) return;
+  const b = maskBox[i];
+  b.set(0, 0, 0, 0);
+  for (let k = 0; k < MASK_OPS; k++) { maskOps[i * MASK_OPS + k].set(0, 0, 0, 0); maskNb[i * MASK_OPS + k].set(0, 0, 0, 0); }
+  if (!f || !maskProvider || f.room == null || f.noMask) return;
+  _maskOut.ops.length = 0;
+  let ok = false;
+  try { ok = maskProvider(f.room, f.pos, _maskOut, MASK_OPS); } catch (err) { ok = false; }
+  if (!ok) return;
+  const bx = _maskOut.box;
+  // a lamp outside (or on the edge of) its own room box is left alone
+  if (!(f.pos.x > bx[0] && f.pos.x < bx[2] && f.pos.z > bx[1] && f.pos.z < bx[3])) return;
+  b.set(bx[0], bx[1], bx[2], bx[3]);
+  for (let k = 0; k < Math.min(MASK_OPS, _maskOut.ops.length); k++) {
+    const o = _maskOut.ops[k];
+    maskOps[i * MASK_OPS + k].set(o[0], o[1], o[2], o[3]);
+    maskNb[i * MASK_OPS + k].set(o[4], o[5], o[6], o[7]);
+  }
+}
+
 /* ------------------------------------------------------------------- state */
 
 /** Plain numbers the game writes; see the contract. render() only decays `pulse` and `flash`. */
@@ -82,6 +188,7 @@ let cssW = 1, cssH = 1;     // canvas size in CSS px
 let pixelRatio = 1;         // canvas backing-store ratio (tier cap)
 let contextLost = false;
 let shadowsDirty = true;
+const SHADOW_FAR = 11;      // metres: the torch's shadow camera stops here (see applyShadowSettings)
 let sizeCheckT = 0;
 let lastNow = 0;
 let clock = 0;              // real seconds since init (grain / glitch animation)
@@ -318,6 +425,7 @@ export function initRenderer(canvasEl) {
   renderer.info.autoReset = false;
   renderer.shadowMap.enabled = true;                   // only costs anything while a light has castShadow
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;               // render() asks for the shadow pass only while the torch is lit
   renderer.setClearColor(0x000000, 1);
 
   scene = new THREE.Scene();
@@ -374,6 +482,8 @@ export function initRenderer(canvasEl) {
   quad.frustumCulled = false;
   postScene.add(quad);
 
+  patchLightMask(TIERS[poolTier].pool);
+  patchSpotMap();
   buildPool(TIERS[poolTier].pool);
 
   canvas.addEventListener('webglcontextlost', (e) => {
@@ -502,6 +612,18 @@ function applyShadowSettings() {
       s.mapSize.set(tierInfo.shadowSize, tierInfo.shadowSize);
       if (s.map) { s.map.dispose(); s.map = null; }
     }
+    if (!s.userData) s.userData = {};
+    if (!s.userData.farCap) {
+      // the shadow camera reaches as far as the light (the torch: 24 m) — every bed, chair and character down the
+      // hall went through the depth pass for a shadow too faint to see. Cap it; past SHADOW_FAR nothing is shadowed.
+      s.userData.farCap = true;
+      const orig = s.updateMatrices;
+      s.updateMatrices = function (light) {
+        const d = light.distance;
+        if (spotMapPatched && (!(d > 0) || d > SHADOW_FAR)) light.distance = SHADOW_FAR;
+        try { orig.call(this, light); } finally { light.distance = d; }
+      };
+    }
     if (s.bias === 0) s.bias = -0.0009;
     if (s.normalBias === 0) s.normalBias = 0.025;
     if (s.radius === 1) s.radius = tier === 'high' ? 2.5 : 1.6;
@@ -627,7 +749,7 @@ let fixtureSeed = 1;
 
 function buildPool(n) {
   for (let i = 0; i < n; i++) {
-    const light = new THREE.PointLight(0xdfffe8, 0, 9, 2);
+    const light = new THREE.PointLight(0xdfffe8, 0, 9, 2 + (i + 1) / 1024);   // decay carries the mask slot
     light.name = 'pool' + i;
     light.castShadow = false;
     light.position.set(0, -50, 0);
@@ -868,6 +990,7 @@ function updateLights(dt, realDt) {
       }
     }
     const light = p.light;
+    setMask(i, f);
     if (!f) { light.intensity = 0; continue; }
     const e = f.intensity * f.level * f._hz;
     light.position.copy(f.pos);
@@ -884,7 +1007,7 @@ function updateLights(dt, realDt) {
   // a torch spills a little light around its beam: enough to hint at what stands just outside it
   for (let i = 0; i < spots.length; i++) {
     const sp = spots[i];
-    if (!sp.visible || !(sp.intensity > 0) || !sp.parent) continue;
+    if (!sp.visible || !(sp.intensity > 0) || !sp.parent || sp.userData.noSpill) continue;   // noSpill: the duo partner's torch (remote.js)
     const spill = FLASHLIGHT_SPILL * (1 - Math.exp(-sp.intensity / 40));
     energy += spill;
     _ambCol.r += sp.color.r * spill; _ambCol.g += sp.color.g * spill; _ambCol.b += sp.color.b * spill;
@@ -906,6 +1029,13 @@ function updateLights(dt, realDt) {
 export const lights = {
   /** Every registered fixture (read-only list; use addFixture / removeFixture). */
   fixtures,
+  /**
+   * fn(roomId, lampPos, out, maxOps) → true when it filled out.box = [minX, minZ, maxX, maxZ] (the room) and
+   * out.ops (push up to maxOps [a0, a1, c, ±top, nbMinX, nbMinZ, nbMaxX, nbMaxZ]: an opening on the wall line c, spanning a0..a1
+   * along it, light passes below |top| (top > 0 for a wall running along x, < 0 along z), into the room nb). level.js installs it. A fixture with
+   * noMask = true is never masked.
+   */
+  setMaskProvider(fn) { maskProvider = typeof fn === 'function' ? fn : null; },
   /** The pooled THREE.PointLights (debug / tests). */
   pool,
 
@@ -1211,6 +1341,13 @@ export function render(dt) {
   if (shadowsDirty || spotScanT <= 0) { spotScanT = 2; applyShadowSettings(); }
 
   renderer.info.reset();
+  // shadow pass only when a casting light can actually show it (an unlit torch keeps the old map, unused)
+  let castNow = false;
+  for (let i = 0; i < spots.length; i++) {
+    const sp = spots[i];
+    if (sp.castShadow && sp.intensity > 0.001 && sp.visible && sp.parent) { castNow = true; break; }
+  }
+  renderer.shadowMap.needsUpdate = castNow;
   if (fadeV < 0.999) {
     // camera-space shake, undone right after the scene pass
     let shaking = false;

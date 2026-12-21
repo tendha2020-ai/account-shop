@@ -145,7 +145,7 @@ export const LIGHTS = [
   L('DR1', 'day_room', 18, 18), L('DR2', 'day_room', 22.5, 18, { broken: true }),
   L('SL1', 'sluice', 27, 18),
   L('BT1', 'bathroom', 31.5, 18),
-  L('RR_lamp', 'relatives_room', 38.2, 16.0, { kind: 'lamp', color: WARM, intensity: 0.7, distance: 5 }),
+  L('RR_lamp', 'relatives_room', 38.52, 20.6, { kind: 'lamp', color: WARM, intensity: 0.85, distance: 6.5 }),   // beside the sofa (E3-18)
   L('ST1', 'store', 42, 18, { on: false }),
   L('SV1', 'service_lobby', 48, 19.5, { broken: true }),
   L('SV_exit', 'service_lobby', 48, 23.7, { kind: 'exit', color: 0x3dff8a, intensity: 0.3, distance: 4 }),
@@ -222,7 +222,7 @@ export const ANCHORS = {
   r9_out: A(47.2, 13.5, E), r9_lobby: A(49.5, 13.5, E), r9: A(53, 13.5, E), r9_back: A(50.3, 16.5, W),
 
   // --- staff room
-  staff_seat: A(3.7, 13.0, E),             // the player's chair, facing east: door glass a little to the right
+  staff_seat: A(3.7, 13.25, E),            // the player's chair, facing east: the Room 9 lamp sits in the door glass
   staff_table: A(4.8, 13.0),
   dani_seat_n1: A(4.8, 12.15, S),          // to the player's left
   dani_seat_n2: A(5.95, 13.2, W),          // back to the door, cardigan over the glass

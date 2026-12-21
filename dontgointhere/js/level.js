@@ -30,6 +30,8 @@
 //                  faces of that room; yaw turns a wall prop's front into the room)
 // level.beds, level.lampFor(id), level.update(dt), level.validate(), level.stats(), level.visibleRooms(),
 // level.cull { enabled, dist }
+// level.settleNow(roomId | propId | group | [...]) — a set piece is over: re-bake its props as soon as they stand still
+// level.adopt(obj, roomId?) — hang a free-standing scripted object under a room so room culling hides it with the room
 //
 // PROPS / spawnProp entries: { id?, type, room, x, z, rot, y, opts } plus, optionally,
 //     wall: true | snap: 'wall'   snap to the nearest wall face within 0.3 m and face the room (automatic for
@@ -64,7 +66,7 @@ import { createWorld } from './collide.js';
 import { createNav } from './nav.js';
 import { mat, tex, TEXTURE_NAMES, mergeStatic, decal, makeTextTexture } from './textures.js';
 import { makeProp, PROP_TYPES, PROP_INFO } from './props.js';
-import { lights as fixtureApi } from './render.js';
+import { lights as fixtureApi, getQuality } from './render.js';
 import { addInteractable } from './interact.js';
 import { play, SOUND_NAMES } from './audio.js';
 
@@ -85,6 +87,10 @@ const CULL_DIST = 32;
 const PANEL_L = 1.2, PANEL_W = 0.6;
 const TRIM_COLOR = 0x1f2925;      // door frames, skirting, dado rail: old dark green gloss
 
+const LIVE_LAYER = 31;                                       // live prop parts that are baked wait here, undrawn
+const LIVE_MASK = (1 << LIVE_LAYER) >>> 0;                    // (three keeps layer masks unsigned)
+const stockOBC = THREE.Material.prototype.onBeforeCompile;
+const LIVE_BAKE = typeof location === 'undefined' || !/[?&]nolive\b/.test(location.search);   // ?nolive: compare without
 const warned = new Set();
 function warnOnce(key, msg) {
   if (warned.has(key)) return;
@@ -410,7 +416,10 @@ export function buildLevel() {
   M.steel = mat('steel');
   M.cream = mat('plastic_cream');
   M.brass = mat('brass');
-  M.glass = mat('glass_wired').clone();
+  // Door panes are looked THROUGH (N1/N2 tea glass, the N3 03:07 pass). Lambert on every tier with a low albedo: a
+  // torch a metre or two away lights the grime faintly instead of turning the pane into a bright sheet. (A lit
+  // MeshStandard pane also put the torch's specular lobe — times the grime alpha — right over the middle of the glass.)
+  M.glass = new THREE.MeshLambertMaterial({ map: tex('glass_wired'), color: new THREE.Color().setScalar(0.3), transparent: true, depthWrite: false });
   M.glass.name = 'level:glass';
   M.glass.side = THREE.DoubleSide;
   M.glass.forceSinglePass = true;
@@ -586,7 +595,10 @@ export function buildLevel() {
 
   const DOOR_TEX = { d_ward: 'door_teal', d_9_inner: 'door_birch' };
   const LATCH_ANCHOR = { d_9_outer: 'r9_reader', d_treat: 'treat_reader' };
-  const HINGE_END = { d_staff: 'max' };   // latch (and its glass slit) on the north edge: in line with the seat and Room 9
+  // d_staff: latch (and its glass slit) on the north edge: in line with the seat and Room 9.
+  // d_room8: hinged on the west jamb, so the open leaf stands along x ≈ 46 beside the bin, clear of the walk
+  // between the doorway and Bed 8 (hinged east, it stood across that line and pinned you at the bed's foot).
+  const HINGE_END = { d_staff: 'max', d_room8: 'min' };
 
   function doorStyle(d, o) {
     const k = d.kind;
@@ -866,6 +878,7 @@ export function buildLevel() {
         if (was < 0.5) {
           if (!opts.silent) sound(slam ? 'door_slam' : st.openSound, 1);
           events.emit('door', { id: d.id, action: slam ? 'slam' : 'open', by });
+          if (by === 'player') events.emit('door:player', { id: d.id, action: 'open' });   // duo: remote.js tells the partner
         }
         active = true;
         apply();
@@ -878,6 +891,7 @@ export function buildLevel() {
         if (opts.instant) { door.amount = 0; }
         if (was >= 0.5 || door.amount > 0.02) {
           pendingCloseEvent = true;
+          if (by === 'player') events.emit('door:player', { id: d.id, action: 'close' });  // duo: remote.js tells the partner
           if (elevator && !opts.silent) sound(st.closeSound, 1);
         }
         active = true;
@@ -937,13 +951,14 @@ export function buildLevel() {
         const po = door.promptOverride;
         if (po) return typeof po === 'function' ? po(door) : po;
         if (target >= 0.5) return 'Close';
-        if (door.locked) return 'Locked.';
+        // a refusal string from canPlayerOpen wins, on a locked door too ("It's locked. The key is at the station.")
         if (door.canPlayerOpen) {
           let r = false;
           try { r = door.canPlayerOpen(door); } catch { r = false; }
-          if (typeof r === 'string') return r;
-          if (r !== true) return 'Locked.';
+          if (typeof r === 'string' && r) return r;
+          if (door.locked || r !== true) return 'Locked.';
         }
+        if (door.locked) return 'Locked.';
         return 'Open';
       },
       _update: update,
@@ -985,6 +1000,7 @@ export function buildLevel() {
       let s = 1;
       let opener = null;
       if (by === 'player') opener = playerPos();
+      else if (by === 'remote') opener = G.players && G.players[1] && G.players[1].pos || null;   // duo: the partner
       else if (by && by !== 'script' && G.actors && G.actors.get) { const a = G.actors.get(by); opener = a && a.pos; }
       if (opener) s = ((opener.x - centre.x) * nbx + (opener.z - centre.z) * nbz) > 0 ? -1 : 1;
       if (by !== 'player' && playerInArc(s)) s = -s;
@@ -1672,12 +1688,207 @@ export function buildLevel() {
     g.updateWorldMatrix(true, true);
     const meshes = collectStatic(g), mats = [], parents = [];
     for (const m of meshes) { mats.push(m.matrixWorld.clone()); parents.push(m.parent); }
+    const live = LIVE_BAKE ? collectLive(g, new Set(meshes)) : null;
     for (const m of meshes) m.removeFromParent();
-    const part = { group: g, id, room, roomId: room.id, baked: true, meshes, mats, parents, snap: null, box: null, col: null, holder: null, removed: false };
+    const part = { group: g, id, room, roomId: room.id, baked: true, meshes, mats, parents, snap: null, box: null, col: null, holder: null, removed: false, live };
     part.snap = snapOf(g);
     partOf.set(g, part);
     room.dirty = true;
     return part;
+  }
+  /*
+   * Live parts (screens, lamps, LEDs, sheets, hinged lids: anything a prop flags dynamic) are baked too, as they
+   * look right now, and watched: the original meshes stay in place on a layer the camera never draws, and the moment
+   * one of them moves, hides, changes material or colour, the part's live meshes come back (the room re-merges once).
+   * A lamp switched on, a curtain drawn or a drawer opened therefore behaves exactly as before; one that just sits
+   * there costs nothing.
+   * (mw is kept in double precision: a Float32 copy of a matrix whose translation is past x ≈ 32 m differs from the
+   * live one by up to 2e-6 — more than liveChanged's 1e-6 — so half the props in the east wing and every one in the
+   * basement were "changed" the frame after they were baked, freed, re-baked and freed again until the back-off
+   * gave up on them and left them drawing one call per mesh for good.)
+   */
+  function liveSig(m) {
+    const mt = m.material;
+    return { m, mat: mt, geo: m.geometry, mw: new Float64Array(m.matrixWorld.elements), m4: m.matrixWorld.clone(), mask: m.layers.mask,
+      cr: mt.color ? mt.color.r : 0, cg: mt.color ? mt.color.g : 0, cb: mt.color ? mt.color.b : 0,
+      er: mt.emissive ? mt.emissive.r : 0, eg: mt.emissive ? mt.emissive.g : 0, eb: mt.emissive ? mt.emissive.b : 0,
+      ei: mt.emissiveIntensity, op: mt.opacity, map: mt.map || null, mv: mt.visible };
+  }
+  function collectLive(g, statics) {
+    const out = [];
+    let bad = false;
+    g.traverse((o) => {
+      if (bad || o === g || statics.has(o)) return;
+      if (o.isSprite || o.isPoints || o.isLine || o.isLight || o.isSkinnedMesh || o.isInstancedMesh || o.isBatchedMesh) { if (o.isLight || o.isSkinnedMesh) bad = true; return; }
+      if (!o.isMesh) return;
+      const mt = o.material;
+      if (!isPlainMesh(o) || Array.isArray(mt) || mt.isShaderMaterial || mt.onBeforeCompile !== stockOBC || (o.userData && o.userData.noBake) ||
+        (o.geometry.morphAttributes && Object.keys(o.geometry.morphAttributes).length)) return;
+      for (let p = o; p && p !== g; p = p.parent) if (!p.visible) return;     // hidden right now: leave it alone
+      out.push(o);
+    });
+    if (bad || !out.length) return null;
+    const live = out.map(liveSig);
+    for (const e of live) e.m.layers.set(LIVE_LAYER);
+    return live;
+  }
+  function liveChanged(e, g) {
+    const m = e.m, mt = m.material;
+    if (!m.parent || m.material !== e.mat || m.geometry !== e.geo || m.layers.mask !== LIVE_MASK) return true;
+    for (let p = m; p && p !== g; p = p.parent) if (!p.visible) return true;
+    if (mt.color && (mt.color.r !== e.cr || mt.color.g !== e.cg || mt.color.b !== e.cb)) return true;
+    if (mt.emissive && (mt.emissive.r !== e.er || mt.emissive.g !== e.eg || mt.emissive.b !== e.eb)) return true;
+    if (mt.emissiveIntensity !== e.ei || mt.opacity !== e.op || (mt.map || null) !== e.map || mt.visible !== e.mv) return true;
+    const a = m.matrixWorld.elements, b = e.mw;
+    for (let j = 0; j < 16; j++) if (Math.abs(a[j] - b[j]) > 1e-6) return true;
+    return false;
+  }
+  /** Give a part's live meshes back (they draw themselves again) and re-merge its room without them. */
+  function freeLive(part) {
+    part.freed = null;
+    if (!part.live) return;
+    for (const e of part.live) { e.m.layers.mask = e.mask; if (e.extra) part.room.xdirty = true; else part.room.dirty = true; }
+    part.live = null;
+  }
+  /*
+   * Settling (the way back into the batch). A live mesh that changed is freed on its own (its siblings stay baked),
+   * and a touched prop goes loose — but neither stays that way for ever: once a freed mesh, or a loose prop with an
+   * id, has looked exactly the same for SETTLE_S seconds it is baked again as it now looks (still watched, so the
+   * next change frees it again the same frame). Something that keeps changing backs off (×3 each time it is freed
+   * again soon after) and after SETTLE_MAX re-bakes stays live. Without this every scripted beat left its props
+   * drawing one call per mesh for the rest of the session (the same view grew from 131 to 233 calls by Night 4).
+   */
+  const SETTLE_S = 2.5, SETTLE_MAX = 4, SETTLE_TICK = 0.25;
+  const SETTLE_ON = LIVE_BAKE && !(typeof location !== 'undefined' && /[?&]nosettle\b/.test(location.search));   // ?nosettle: A/B
+  /*
+   * Fast track (level.settleNow): a script that knows its set piece is over (Room 9 when the chase starts) says so.
+   * For RUSH_S seconds the props it names forget their back-off, are baked as soon as they have been still for
+   * RUSH_STILL seconds (in practice: unchanged since the previous tick, which runs the very next frame), and changing
+   * again inside that window does not count against them — so the room is back in its batch a fraction of a second
+   * after the scene instead of 2.5 s (or, after a long scripted beat, 22–67 s) later.
+   */
+  const RUSH_S = 12, RUSH_STILL = 0.1;               // (0.1 < one tick: unchanged since the last look is enough)
+  const rushing = (part) => part.rushUntil != null && clock < part.rushUntil;
+  let settleT = 0;
+  /** A cheap fingerprint of what a mesh looks like now (where it is, its paint, whether it shows). */
+  function meshSig(m, g) {
+    const e = m.matrixWorld.elements, mt = m.material;
+    let h = e[0] * 1.3 + e[1] * 2.1 + e[2] * 3.7 + e[4] * 4.3 + e[5] * 5.9 + e[6] * 6.1 + e[8] * 7.7 + e[9] * 8.3 + e[10] * 9.1 +
+      e[12] * 11.3 + e[13] * 13.7 + e[14] * 17.9 + m.layers.mask * 1e-9 + (m.geometry ? m.geometry.id : 0) * 0.37;
+    if (mt && !Array.isArray(mt)) {
+      h += mt.id * 0.53 + mt.opacity * 19.1 + (mt.visible ? 23 : 0) + (mt.map ? mt.map.id * 0.71 : 0);
+      if (mt.color) h += mt.color.r * 29.3 + mt.color.g * 31.7 + mt.color.b * 37.1;
+      if (mt.emissive) h += (mt.emissive.r * 41.3 + mt.emissive.g * 43.1 + mt.emissive.b * 47.9) * (mt.emissiveIntensity == null ? 1 : mt.emissiveIntensity);
+    }
+    for (let p = m; p && p !== g; p = p.parent) if (!p.visible) { h += 53; break; }
+    return h;
+  }
+  /** Could this mesh be drawn by the batch (the same test collectLive makes)? */
+  function liveOk(o, g) {
+    if (!o.parent || !isPlainMesh(o) || o.isSkinnedMesh || o.isInstancedMesh || o.isBatchedMesh) return false;
+    const mt = o.material;
+    if (Array.isArray(mt) || mt.isShaderMaterial || mt.onBeforeCompile !== stockOBC || (o.userData && o.userData.noBake)) return false;
+    if (o.geometry.morphAttributes && Object.keys(o.geometry.morphAttributes).length) return false;
+    for (let p = o; p && p !== g; p = p.parent) if (!p.visible) return false;
+    return true;
+  }
+  /** One changed live mesh goes back to drawing itself; it is watched so it can settle back in. */
+  function freeEntry(part, e) {
+    e.m.layers.mask = e.mask;
+    const n = rushing(part) ? 0 : (e.n || 0) + (e.bakedAt != null && clock - e.bakedAt < 20 ? 1 : 0);
+    if (n > SETTLE_MAX) return;
+    (part.freed || (part.freed = [])).push({ m: e.m, sig: NaN, still: 0, n, wait: SETTLE_S * Math.pow(3, n) });
+  }
+  /** Watch a part's freed meshes; those that have settled are baked again when `allow`. → true if the room must re-merge */
+  function settleFreed(part, dt, allow) {
+    let any = false;
+    const rush = rushing(part);
+    for (let k = part.freed.length - 1; k >= 0; k--) {
+      const f = part.freed[k];
+      if (!f.m.parent) { part.freed.splice(k, 1); continue; }
+      const s = meshSig(f.m, part.group);
+      if (Math.abs(s - f.sig) < 1e-5) f.still += dt; else { f.sig = s; f.still = 0; }
+      if (rush) { f.n = 0; f.wait = Math.min(f.wait, RUSH_STILL); }
+      if (rush && part.forceSettle) f.still = Math.max(f.still, f.wait);   // settleNow: as it looks right now
+      if (!allow || f.still < f.wait || !liveOk(f.m, part.group)) continue;
+      const e = liveSig(f.m);
+      e.n = f.n; e.bakedAt = clock; e.extra = true;
+      f.m.layers.set(LIVE_LAYER);
+      (part.live || (part.live = [])).push(e);
+      part.freed.splice(k, 1);
+      any = true;
+    }
+    if (allow) part.forceSettle = false;
+    if (!part.freed.length) part.freed = null;
+    if (any) part.room.xdirty = true;
+    return any;
+  }
+  /** A loose prop (touched / spawned, with an id) that has stood still: back into its room's batch, every mesh watched. */
+  function settleLoose(part, dt, allow) {
+    const g = part.group, st = part.settle || (part.settle = { sig: NaN, still: 0, n: 0, wait: SETTLE_S });
+    const room = part.roomId ? rooms.get(part.roomId) : null;
+    if (rushing(part)) { st.n = 0; st.wait = Math.min(st.wait, RUSH_STILL); }
+    if (part.removed || part.noSettle || !part.holder || g.parent !== part.holder || !g.visible || !room || st.n > SETTLE_MAX) { st.still = 0; st.sig = NaN; return false; }
+    let s = 0, n = 0;
+    g.traverse((o) => {
+      if (!(o.isMesh || o.isSprite || o.isLight)) return;
+      n++;
+      s += o.isMesh ? meshSig(o, g) * (1 + (n % 7) * 1e-3) : o.isLight ? o.intensity * 3.1 + (o.visible ? 1 : 0) : (o.visible ? 1 : 0);
+    });
+    s += n * 1013;
+    if (Math.abs(s - st.sig) < 1e-4) st.still += dt; else { st.sig = s; st.still = 0; }
+    if (part.forceSettle && allow && rushing(part)) { st.still = Math.max(st.still, st.wait); part.forceSettle = false; }
+    if (!allow || st.still < st.wait) return false;
+    room.group.attach(g);
+    g.updateWorldMatrix(true, true);
+    const live = collectLive(g, new Set());          // (null: a light, a skinned mesh, or nothing a batch can draw)
+    if (!live) { part.holder.attach(g); part.noSettle = true; return false; }
+    part.holder.removeFromParent();
+    part.holder = null;
+    const i = loose.indexOf(part); if (i >= 0) loose.splice(i, 1);
+    part.room = room; part.roomId = room.id;
+    part.baked = true; part.meshes = []; part.mats = []; part.parents = [];
+    for (const e of live) { e.n = st.n; e.bakedAt = clock; e.extra = true; }
+    part.live = live; part.freed = null;
+    part.snap = snapOf(g);
+    part.rebakedAt = clock;
+    part.settled = true;                            // (no id: moving it still sends it loose again, see upkeep)
+    room.parts.push(part);
+    room.xdirty = true;
+    return true;
+  }
+  /**
+   * Meshes of a baked prop that draw themselves but are not watched (shown by a script after the prop was baked —
+   * a patient put in a bed, a lamp's shade lit) join the freed list, so they settle in like the rest.
+   */
+  let discoverAt = 0;
+  function discover(part) {
+    const g = part.group;
+    if (!part.baked || part.removed || part.noSettle || part.decor || !g.visible || !g.parent) return;
+    let bad = false;
+    g.traverse((o) => { if (o.isLight || o.isSkinnedMesh) bad = true; });
+    if (bad) { part.noSettle = true; part.freed = null; return; }
+    g.traverse((o) => {
+      if (!o.isMesh || o === g || o.layers.mask !== 1 || !liveOk(o, g)) return;
+      if (part.freed && part.freed.some((f) => f.m === o)) return;
+      (part.freed || (part.freed = [])).push({ m: o, sig: NaN, still: 0, n: 0, wait: SETTLE_S });
+    });
+  }
+  /** Every SETTLE_TICK: count stillness; bake what settled, merging at most one more room per tick (settleNow's props: any). */
+  function settleTick(dt) {
+    settleT += dt;
+    if (settleT < SETTLE_TICK) return;
+    const step = settleT; settleT = 0;
+    for (let k = 0; k < 40 && parts.length; k++) { discoverAt = (discoverAt + 1) % parts.length; discover(parts[discoverAt]); }
+    let done = false;
+    for (let i = 0; i < roomList.length; i++) {
+      const r = roomList[i], ps = r.parts;
+      for (let j = 0; j < ps.length; j++) if (ps[j].freed && settleFreed(ps[j], step, !done || r.xdirty || rushing(ps[j]))) done = true;
+    }
+    for (let i = loose.length - 1; i >= 0; i--) {
+      const p = loose[i], r = p.roomId ? rooms.get(p.roomId) : null;
+      if (settleLoose(p, step, !done || (!!r && r.xdirty) || rushing(p))) done = true;   // (fast-tracked: never kept waiting)
+    }
   }
   function makeLoose(part) {
     const holder = new THREE.Group();
@@ -1691,12 +1902,19 @@ export function buildLevel() {
   /** A baked prop has been touched: give it its meshes back and let it go. */
   function promote(part) {
     if (!part.baked) return;
+    if (part.rebakedAt != null && part.settle) {      // touched again soon after it settled: wait longer next time
+      if (clock - part.rebakedAt < 20 && !rushing(part)) part.settle.n++;
+      part.settle.wait = SETTLE_S * Math.pow(3, part.settle.n);
+      part.settle.still = 0; part.settle.sig = NaN;
+      part.rebakedAt = null;
+    }
+    freeLive(part);
     part.baked = false;
+    if (part.meshes.length) part.room.dirty = true;    // (its live meshes: freeLive marked the batch they were in)
     for (let i = 0; i < part.meshes.length; i++) part.parents[i].add(part.meshes[i]);
     part.meshes = []; part.mats = []; part.parents = [];
     const i = part.room.parts.indexOf(part);
     if (i >= 0) part.room.parts.splice(i, 1);
-    part.room.dirty = true;
     makeLoose(part);
   }
 
@@ -1705,7 +1923,7 @@ export function buildLevel() {
     const col = g.userData.collider || null;
     let part;
     room.group.add(g);
-    if (bake && !g.userData.dynamic) {
+    if (bake && (!g.userData.dynamic || (LIVE_BAKE && id))) {   // a moving prop with an id is baked until it moves
       part = bakePart(g, room, id);
       room.parts.push(part);
       if (!id && typeof g.userData.update !== 'function') {
@@ -1874,36 +2092,464 @@ export function buildLevel() {
     return g;
   }
 
-  function rebuildRoom(room) {
-    room.dirty = false;
-    if (room.merged) {
-      room.merged.traverse((o) => { if (o.isMesh && o.userData.merged) o.geometry.dispose(); });
-      room.merged.removeFromParent();
-      room.merged = null;
+  // ---- label atlas. Notices, name cards, labels and posters are each a tiny mesh with its own canvas texture,
+  // which made every one of them a draw call. Every such texture (clamped, unscaled, UVs inside 0..1) is packed
+  // into shared atlas pages at build time; their meshes are re-mapped onto the page, so a whole ward of paper is
+  // a handful of materials. (?noatlas turns it off for comparison.)
+  const qs = typeof location !== 'undefined' ? location.search : '';
+  const ATLAS_ON = !/[?&]noatlas\b/.test(qs);
+  const BINS_ON = !!THREE.BatchedMesh && !/[?&]nobins\b/.test(qs);
+  const atlasOf = new Map();        // texture → { page, u0, v0, su, sv }
+  const atlasMatOf = new Map();     // source material → atlas material
+  const uvOk = new WeakMap();       // geometry → bool (all UVs inside 0..1)
+  const uvGeo = new Map();          // geometry uuid + page rect → re-mapped geometry
+  function atlasKey(m) {
+    if (!m || Array.isArray(m) || !(m.isMeshLambertMaterial || m.isMeshStandardMaterial || m.isMeshBasicMaterial) || m.isMeshPhysicalMaterial) return null;
+    const t = m.map;
+    if (!t || !t.image || t.isRenderTargetTexture || t.isVideoTexture || t.isCompressedTexture || t.isDataTexture) return null;
+    const img = t.image, w = img.width, h = img.height;
+    if (!(w > 0 && h > 0) || w > 512 || h > 512) return null;
+    if (typeof HTMLCanvasElement !== 'undefined' && !(img instanceof HTMLCanvasElement)) return null;
+    if (t.wrapS !== THREE.ClampToEdgeWrapping || t.wrapT !== THREE.ClampToEdgeWrapping || t.repeat.x !== 1 || t.repeat.y !== 1 ||
+      t.offset.x !== 0 || t.offset.y !== 0 || t.rotation !== 0 || t.flipY !== true || !t.matrixAutoUpdate) return null;
+    if (m.alphaMap || m.emissiveMap || m.normalMap || m.bumpMap || m.roughnessMap || m.metalnessMap || m.envMap || m.aoMap || m.lightMap || m.specularMap) return null;
+    if (m.transparent || m.opacity < 1 || m.alphaTest > 0 || m.wireframe || m.vertexColors || m.polygonOffset || !m.depthTest || !m.depthWrite) return null;
+    if (m.onBeforeCompile !== stockCompile || m.userData.keep || m.flatShading) return null;
+    const em = m.emissive ? m.emissive.getHex() + ':' + (m.emissiveIntensity || 0) : '-';
+    const rough = 'roughness' in m ? (m.roughness < 0.6 ? 'G' : 'M') + ((m.metalness || 0) > 0.05 ? 'm' : '') : '-';
+    return [m.type, m.side, m.color.getHex(), em, rough, t.colorSpace, m.toneMapped ? 1 : 0, m.fog ? 1 : 0].join('|');
+  }
+  function uvInside(geo) {
+    let ok = uvOk.get(geo);
+    if (ok !== undefined) return ok;
+    const uv = geo.attributes.uv;
+    ok = !!uv;
+    if (ok) for (let i = 0, n = uv.count; i < n; i++) { const u = uv.getX(i), v = uv.getY(i); if (!(u >= -0.02 && u <= 1.02 && v >= -0.02 && v <= 1.02)) { ok = false; break; } }
+    uvOk.set(geo, ok);
+    return ok;
+  }
+  function buildAtlas() {
+    const groups = new Map();      // key → Map(texture → material)
+    const seen = new Set();
+    const consider = (mesh) => {
+      const m = mesh.material;
+      if (seen.has(mesh.geometry.uuid + m.uuid)) return;
+      seen.add(mesh.geometry.uuid + m.uuid);
+      const key = atlasKey(m);
+      if (!key || !uvInside(mesh.geometry)) return;
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = new Map()));
+      if (!g.has(m.map)) g.set(m.map, m);
+    };
+    for (const room of roomList) {
+      for (const m of room.shellMeshes) consider(m);
+      for (const part of room.parts) for (const m of part.meshes) consider(m);
     }
+    const PAGE = 2048, PAD = 4;
+    let pages = 0, packed = 0, area = 0;
+    for (const [key, texMap] of groups) {
+      if (texMap.size < 2) continue;                // nothing to gain
+      const items = [...texMap.entries()].map(([t, m]) => ({ t, m, w: t.image.width, h: t.image.height })).sort((a, b) => b.h - a.h || b.w - a.w);
+      let page = null;
+      const newPage = () => {
+        const c = document.createElement('canvas');
+        c.width = PAGE; c.height = PAGE;
+        page = { c, g: c.getContext('2d'), x: PAD, y: PAD, rowH: 0, used: 0, tex: null, mat: null, src: items[0].m };
+        pages++;
+        return page;
+      };
+      const finish = (pg) => {
+        if (!pg || !pg.used) return;
+        // trim the page to the rows actually used (power of two for clean mipmaps)
+        let hgt = 64;
+        while (hgt < pg.y + pg.rowH + PAD) hgt *= 2;
+        let c = pg.c;
+        if (hgt < PAGE) {
+          const t = document.createElement('canvas');
+          t.width = PAGE; t.height = hgt;
+          t.getContext('2d').drawImage(pg.c, 0, 0);
+          c = t;
+          for (const it of pg.items) { it.v0 = (hgt - it.py - it.h) / hgt; it.sv = it.h / hgt; }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = pg.src.map.colorSpace;
+        tex.anisotropy = 4;
+        tex.name = 'level:atlas';
+        const m = pg.src.clone();
+        m.map = tex;
+        m.name = 'level:atlas';
+        pg.mat = m;
+        for (const it of pg.items) { atlasOf.set(it.t, { page: pg, u0: it.u0, v0: it.v0, su: it.su, sv: it.sv, mat: m }); }
+      };
+      for (const it of items) {
+        if (!page) newPage();
+        if (page.x + it.w + PAD > PAGE) { page.x = PAD; page.y += page.rowH + 2 * PAD; page.rowH = 0; }
+        if (page.y + it.h + PAD > PAGE) { finish(page); page = null; newPage(); }
+        const { g } = page, x = page.x, y = page.y, img = it.t.image, w = it.w, h = it.h;
+        try {
+          g.drawImage(img, x, y);
+          // extrude the edges into the padding so filtering and mipmaps never pull in a neighbour
+          g.drawImage(img, 0, 0, w, 1, x, y - PAD, w, PAD);
+          g.drawImage(img, 0, h - 1, w, 1, x, y + h, w, PAD);
+          g.drawImage(img, 0, 0, 1, h, x - PAD, y, PAD, h);
+          g.drawImage(img, w - 1, 0, 1, h, x + w, y, PAD, h);
+          g.drawImage(img, 0, 0, 1, 1, x - PAD, y - PAD, PAD, PAD);
+          g.drawImage(img, w - 1, 0, 1, 1, x + w, y - PAD, PAD, PAD);
+          g.drawImage(img, 0, h - 1, 1, 1, x - PAD, y + h, PAD, PAD);
+          g.drawImage(img, w - 1, h - 1, 1, 1, x + w, y + h, PAD, PAD);
+        } catch (err) { continue; }
+        (page.items || (page.items = [])).push({ t: it.t, h, py: y, u0: x / PAGE, su: w / PAGE, v0: (PAGE - y - h) / PAGE, sv: h / PAGE });
+        page.x += w + 2 * PAD;
+        page.rowH = Math.max(page.rowH, h);
+        page.used++; packed++; area += w * h;
+      }
+      finish(page);
+    }
+    for (const [t, a] of atlasOf) a.page = null;   // the canvases can go once uploaded; keep only the rects
+    if (G.debug) console.log('[level] label atlas: ' + packed + ' textures on ' + pages + ' page(s), ' + Math.round(area / 1024) + ' kpx');
+  }
+  function atlased(src) {
+    if (!ATLAS_ON) return null;
+    const a = src.material && src.material.map ? atlasOf.get(src.material.map) : null;
+    if (!a || atlasKey(src.material) === null || !uvInside(src.geometry)) return null;
+    const k = src.geometry.uuid + '|' + a.u0 + '|' + a.v0;
+    let geo = uvGeo.get(k);
+    if (!geo) {
+      const sgeo = src.geometry, uv = sgeo.attributes.uv, n = uv.count, out = new Float32Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        out[i * 2] = a.u0 + clamp01(uv.getX(i)) * a.su;
+        out[i * 2 + 1] = a.v0 + clamp01(uv.getY(i)) * a.sv;
+      }
+      geo = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal']) if (sgeo.attributes[name]) geo.setAttribute(name, sgeo.attributes[name]);
+      if (sgeo.index) geo.setIndex(sgeo.index);
+      geo.setAttribute('uv', new THREE.BufferAttribute(out, 2));
+      uvGeo.set(k, geo);
+    }
+    return { geo, mat: a.mat };
+  }
+  if (ATLAS_ON) { try { buildAtlas(); } catch (err) { console.error('[level] label atlas failed; labels stay separate', err); atlasOf.clear(); } }
+
+  // ---- cross-room bins. A room batch is still one geometry per material, but rooms that share a material
+  // (walls, floors, ceilings, the flat paints, the atlas, wood, steel...) put those geometries into ONE
+  // THREE.BatchedMesh for that material: each room is an instance that culling shows or hides, three frustum-
+  // culls each instance, and the visible ones go out in a single multi-draw. So a view down the hall costs one call
+  // per material, not one per material per room. Materials only one room uses stay ordinary meshes in the room.
+  const binRoot = new THREE.Group();
+  binRoot.name = 'level:bins';
+  root.add(binRoot);
+  const bins = new Map();            // key → { key, material, mesh: BatchedMesh, cast, receive, order }
+  const binKey = (m) => m.material.uuid + '|' + (m.castShadow ? 1 : 0) + (m.receiveShadow ? 1 : 0) + '|' + (m.renderOrder || 0);
+  const binnable = (m) => {
+    const mt = m.material;
+    if (!mt || Array.isArray(mt) || mt.onBeforeCompile !== stockCompile || mt.isShaderMaterial || mt.isRawShaderMaterial) return false;
+    return !!(m.geometry && m.geometry.index && m.geometry.attributes.position);
+  };
+  function makeBin(key, sample, verts, idx, count) {
+    const mesh = new THREE.BatchedMesh(count + 4, Math.ceil(verts * 1.25) + 256, Math.ceil(idx * 1.25) + 768, sample.material);
+    mesh.name = 'bin:' + (sample.material.name || sample.material.type);
+    mesh.castShadow = sample.castShadow; mesh.receiveShadow = sample.receiveShadow; mesh.renderOrder = sample.renderOrder || 0;
+    mesh.perObjectFrustumCulled = true;
+    mesh.sortObjects = true;
+    mesh.frustumCulled = false;      // the instances are culled one by one
+    const bin = { key, material: sample.material, mesh };
+    bins.set(key, bin);
+    binRoot.add(mesh);
+    return bin;
+  }
+  /*
+   * Chunks. A room batch geometry is one instance, and three frustum-culls instances whole: a bay seen as a sliver
+   * through its doorway drew every bed in it, so a view down the hall reached 110–150k triangles on phones (the
+   * spec's budget is 60k). Large room geometries therefore go into a bin as CHUNK-metre floor cells (each triangle
+   * by its centre), one instance per cell: what is outside the view is not drawn. It costs no draw calls — the bin's
+   * visible instances still go out in one multi-draw — so it is only done where WEBGL_multi_draw exists (without it
+   * three draws instance by instance, and more instances would mean more calls).
+   */
+  const CHUNK = 3.0, CHUNK_MIN_TRIS = 600, CHUNK_MIN_CELL = 48;
+  const CHUNK_ON = !/[?&]nochunk\b/.test(qs);         // ?nochunk: A/B
+  let multiDraw = null;
+  const canChunk = () => {
+    if (!CHUNK_ON) return false;
+    if (multiDraw === null && G.renderer && G.renderer.extensions) multiDraw = !!G.renderer.extensions.has('WEBGL_multi_draw');
+    return !!multiDraw;
+  };
+  function chunkGeo(geo) {
+    const index = geo.index.array, pos = geo.attributes.position.array, nt = (index.length / 3) | 0;
+    if (nt < CHUNK_MIN_TRIS) return null;
+    // each triangle's cell (by its centre), then cells too small to be worth an instance join one remainder
+    const cellKey = new Float64Array(nt), count = new Map();
+    for (let t = 0; t < nt; t++) {
+      const a = index[t * 3] * 3, b = index[t * 3 + 1] * 3, c = index[t * 3 + 2] * 3;
+      const k = Math.floor((pos[a] + pos[b] + pos[c]) / (3 * CHUNK)) * 8192 + Math.floor((pos[a + 2] + pos[b + 2] + pos[c + 2]) / (3 * CHUNK));
+      cellKey[t] = k;
+      count.set(k, (count.get(k) || 0) + 1);
+    }
+    const id = new Map();
+    let nc = 0, rest = -1;
+    for (const [k, n] of count) {
+      if (n >= CHUNK_MIN_CELL) id.set(k, nc++);
+      else { if (rest < 0) rest = nc++; id.set(k, rest); }
+    }
+    if (nc < 2) return null;
+    // triangles grouped by cell (counting sort)
+    const cellOf = new Int32Array(nt), start = new Int32Array(nc + 1);
+    for (let t = 0; t < nt; t++) { const c = id.get(cellKey[t]); cellOf[t] = c; start[c + 1]++; }
+    for (let c = 0; c < nc; c++) start[c + 1] += start[c];
+    const order = new Int32Array(nt), fill = start.slice(0, nc);
+    for (let t = 0; t < nt; t++) order[fill[cellOf[t]]++] = t;
+    const nv = geo.attributes.position.count, names = Object.keys(geo.attributes);
+    const remap = new Int32Array(nv), stamp = new Int32Array(nv), used = new Int32Array(nv);
+    const out = [];
+    for (let c = 0; c < nc; c++) {
+      const s = c + 1, t0 = start[c], t1 = start[c + 1];
+      const idx = new Uint32Array((t1 - t0) * 3);
+      let cnt = 0, w = 0;
+      for (let q = t0; q < t1; q++) {
+        const t = order[q];
+        for (let j = 0; j < 3; j++) {
+          const v = index[t * 3 + j];
+          if (stamp[v] !== s) { stamp[v] = s; remap[v] = cnt; used[cnt++] = v; }
+          idx[w++] = remap[v];
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      for (const name of names) {
+        const src = geo.attributes[name], is = src.itemSize, sa = src.array, arr = new sa.constructor(cnt * is);
+        for (let u = 0; u < cnt; u++) { const i0 = used[u] * is, o = u * is; for (let j = 0; j < is; j++) arr[o + j] = sa[i0 + j]; }
+        g.setAttribute(name, new THREE.BufferAttribute(arr, is, src.normalized));
+      }
+      g.setIndex(new THREE.BufferAttribute(cnt < 65536 ? Uint16Array.from(idx) : idx, 1));
+      out.push(g);
+    }
+    return out;
+  }
+  function binAdd(bin, room, geo, list = room.bins) {
+    if (list === room.bins && canChunk()) {
+      const parts = chunkGeo(geo);
+      if (parts) {
+        const bm = bin.mesh;
+        if (bm.instanceCount + parts.length > bm.maxInstanceCount) { try { bm.setInstanceCount(bm.maxInstanceCount + parts.length + 32); } catch (e) { /* binAddOne grows it */ } }
+        const added = [];
+        let ok = true;
+        for (const g of parts) {
+          if (ok && binAddOne(bin, room, g, list)) {
+            const e = list[list.length - 1], a = g.attributes.position.array;
+            let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+            for (let i = 0; i < a.length; i += 3) { if (a[i] < x0) x0 = a[i]; if (a[i] > x1) x1 = a[i]; if (a[i + 2] < z0) z0 = a[i + 2]; if (a[i + 2] > z1) z1 = a[i + 2]; }
+            e.box = [x0 - 0.05, z0 - 0.05, x1 + 0.05, z1 + 0.05];
+            added.push(e);
+          } else ok = false;
+          g.dispose();
+        }
+        if (ok) { room.chunked = true; room._binN = -1; return true; }
+        for (const e of added) { try { bm.deleteGeometry(e.gid); } catch (err) { /* gone */ } list.splice(list.indexOf(e), 1); }
+        return false;                                   // (the caller keeps the room's own mesh)
+      }
+    }
+    return binAddOne(bin, room, geo, list);
+  }
+  function binAddOne(bin, room, geo, list) {
+    const bm = bin.mesh;
+    const nv = geo.attributes.position.count, ni = geo.index.count;
+    let gid;
+    try { gid = bm.addGeometry(geo); } catch (e1) {
+      try { bm.optimize(); gid = bm.addGeometry(geo); } catch (e2) {
+        try {
+          bm.setGeometrySize(Math.ceil((bm._maxVertexCount + nv) * 1.4) + 256, Math.ceil((bm._maxIndexCount + ni) * 1.4) + 768);
+          gid = bm.addGeometry(geo);
+        } catch (e3) { console.error('[level] bin', bin.mesh.name, 'is full', e3); return false; }
+      }
+    }
+    let iid;
+    try { iid = bm.addInstance(gid); } catch (e1) {
+      try { bm.setInstanceCount(bm.maxInstanceCount + 8); iid = bm.addInstance(gid); } catch (e2) { bm.deleteGeometry(gid); return false; }
+    }
+    bm.setVisibleAt(iid, room.group.visible);
+    list.push({ bin, gid, iid, vis: room.group.visible });
+    return true;
+  }
+  let building = true;
+
+  const rebuildMs = { last: 0, max: 0, n: 0, by: {} };
+  function rebuildRoom(room) {
+    const t0 = performance.now();
+    try { rebuildRoomNow(room); } finally {
+      const ms = performance.now() - t0;
+      if (!building) { rebuildMs.last = ms; rebuildMs.max = Math.max(rebuildMs.max, ms); rebuildMs.n++; rebuildMs.by[room.id] = Math.max(rebuildMs.by[room.id] || 0, +ms.toFixed(1)); }
+    }
+  }
+  function rebuildRoomNow(room) {
+    room.dirty = false;
+    mergeRoom(room, false);
+  }
+  /**
+   * Merge a room's geometry: `extra` false → the room batch (shell, baked props, their watched live meshes);
+   * extra true → the small second batch of what settled back in later (see settleTick), so a prop that settles
+   * costs a merge of a few meshes, not of the whole room. Each batch puts its shared materials into the bins.
+   */
+  function mergeRoom(room, extra) {
+    const mk = extra ? 'xmerged' : 'merged', bk = extra ? 'xbins' : 'bins';
+    if (room[mk]) {
+      room[mk].traverse((o) => { if (o.isMesh && o.userData.merged) o.geometry.dispose(); });
+      room[mk].removeFromParent();
+      room[mk] = null;
+    }
+    if (room[bk]) for (const e of room[bk]) { try { e.bin.mesh.deleteGeometry(e.gid); } catch (err) { /* already gone */ } }
+    room[bk] = [];
     const tmp = new THREE.Group();
     const proxy = (src, matrix) => {
-      let flat = flatFor(src.material), geo = src.geometry;
+      let flat = flatFor(src.material), geo = src.geometry, material = src.material;
       if (flat) {
         const sm = src.material, hasCol = !!geo.attributes.color;
         // already vertex-coloured paint (props2): usable as it is when the material itself is white
         if (sm.vertexColors && hasCol) { if (sm.color.r < 0.999 || sm.color.g < 0.999 || sm.color.b < 0.999) flat = null; }
         else geo = tinted(geo, sm.color);
+      } else {
+        const a = atlased(src);
+        if (a) { geo = a.geo; material = a.mat; }
       }
-      const p = new THREE.Mesh(geo, flat || src.material);
+      const p = new THREE.Mesh(geo, flat || material);
       p.matrixAutoUpdate = false;
       if (matrix) p.matrix.copy(matrix);
       p.castShadow = !src.material.transparent && src.userData.noCast !== true; p.receiveShadow = true; p.renderOrder = src.renderOrder;
       tmp.add(p);
     };
-    for (const m of room.shellMeshes) proxy(m, null);
-    for (const part of room.parts) for (let i = 0; i < part.meshes.length; i++) proxy(part.meshes[i], part.mats[i]);
+    if (!extra) for (const m of room.shellMeshes) proxy(m, null);
+    for (const part of room.parts) {
+      if (!extra) for (let i = 0; i < part.meshes.length; i++) proxy(part.meshes[i], part.mats[i]);
+      if (part.live) for (const e of part.live) if (!!e.extra === extra) proxy(e.m, e.m4);
+    }
+    if (extra && !tmp.children.length) return;
     const merged = mergeStatic(tmp);
-    merged.name = 'batch:' + room.id;
+    merged.name = (extra ? 'xbatch:' : 'batch:') + room.id;
+    if (!building) {
+      for (const c of merged.children.slice()) {
+        if (!c.isMesh || !c.userData.merged) continue;
+        const bin = bins.get(binKey(c));
+        if (bin && binAdd(bin, room, c.geometry, room[bk])) { c.geometry.dispose(); merged.remove(c); }
+      }
+    }
     room.group.add(merged);
-    room.merged = merged;
+    room[mk] = merged;
+    room._binN = -1;                                  // syncBins: set the new instances' visibility
+  }
+  function rebuildExtra(room) {
+    room.xdirty = false;
+    const t0 = performance.now();
+    mergeRoom(room, true);
+    const ms = performance.now() - t0;
+    rebuildMs.xlast = ms; rebuildMs.xmax = Math.max(rebuildMs.xmax || 0, ms); rebuildMs.xn = (rebuildMs.xn || 0) + 1;
   }
   for (const room of roomList) rebuildRoom(room);
+  if (BINS_ON) {
+    // which materials do several rooms share?
+    const use = new Map();
+    for (const room of roomList) for (const c of room.merged.children) {
+      if (!c.isMesh || !c.userData.merged || !binnable(c)) continue;
+      const k = binKey(c);
+      let u = use.get(k);
+      if (!u) use.set(k, (u = { sample: c, list: [], verts: 0, idx: 0 }));
+      u.list.push([room, c]);
+      u.verts += c.geometry.attributes.position.count; u.idx += c.geometry.index.count;
+    }
+    let made = 0, moved = 0;
+    for (const [k, u] of use) {
+      if (u.list.length < 2) continue;
+      let bin;
+      try { bin = makeBin(k, u.sample, u.verts, u.idx, u.list.length); } catch (err) { console.error('[level] could not make bin', err); continue; }
+      made++;
+      for (const [room, c] of u.list) {
+        if (binAdd(bin, room, c.geometry)) { c.geometry.dispose(); room.merged.remove(c); moved++; }
+      }
+    }
+    if (G.debug) console.log('[level] bins: ' + made + ' shared materials, ' + moved + ' room geometries batched');
+  }
+  building = false;
+  /** Rooms rebuilt after the build may have brought a material several rooms now share: give it a bin. */
+  function binShared() {
+    if (!BINS_ON) return;
+    const use = new Map();
+    for (const room of roomList) {
+      for (const mk of ['merged', 'xmerged']) {
+        if (!room[mk]) continue;
+        for (const c of room[mk].children) {
+          if (!c.isMesh || !c.userData.merged || !binnable(c)) continue;
+          const k = binKey(c);
+          let u = use.get(k);
+          if (!u) use.set(k, (u = { sample: c, list: [], verts: 0, idx: 0 }));
+          u.list.push([room, c, mk]);
+          u.verts += c.geometry.attributes.position.count; u.idx += c.geometry.index.count;
+        }
+      }
+    }
+    for (const [k, u] of use) {
+      let bin = bins.get(k);
+      if (!bin) {
+        if (u.list.length < 2) continue;
+        try { bin = makeBin(k, u.sample, u.verts, u.idx, u.list.length); } catch (err) { continue; }
+      }
+      for (const [room, c, mk] of u.list) {
+        if (binAdd(bin, room, c.geometry, mk === 'xmerged' ? room.xbins : room.bins)) { c.geometry.dispose(); room[mk].remove(c); room._binN = -1; }
+      }
+    }
+  }
+
+  // ---- door leaves in bins too: every leaf of one style is an instance of one BatchedMesh, its matrix
+  // following the swing (only doors in view are checked).
+  const doorBins = new Map();
+  const doorInst = [];               // { door, mesh, bin, iid, last: Float64Array(16), vis }
+  if (BINS_ON) {
+    const groupsByKey = new Map();
+    for (const door of doorList) {
+      door.group.updateWorldMatrix(true, true);
+      for (const pv of door.leaves) for (const m of pv.children) {
+        if (!isPlainMesh(m) || !m.geometry.index || m.children.length) continue;
+        if (m.material.onBeforeCompile !== stockCompile) continue;
+        const k = binKey(m);
+        if (!groupsByKey.has(k)) groupsByKey.set(k, []);
+        groupsByKey.get(k).push({ door, m });
+      }
+    }
+    for (const [k, list] of groupsByKey) {
+      if (list.length < 2) continue;
+      const geos = [...new Set(list.map((e) => e.m.geometry))];
+      let verts = 0, idx = 0;
+      for (const g of geos) { verts += g.attributes.position.count; idx += g.index.count; }
+      let bin;
+      try {
+        const sample = list[0].m;
+        const mesh = new THREE.BatchedMesh(list.length + 2, verts + 64, idx + 192, sample.material);
+        mesh.name = 'doorbin:' + (sample.material.name || sample.material.type);
+        mesh.castShadow = sample.castShadow; mesh.receiveShadow = sample.receiveShadow; mesh.renderOrder = sample.renderOrder || 0;
+        mesh.perObjectFrustumCulled = true; mesh.sortObjects = true; mesh.frustumCulled = false;
+        bin = { mesh, gids: new Map() };
+        for (const g of geos) bin.gids.set(g, mesh.addGeometry(g));
+        doorBins.set(k, bin);
+        binRoot.add(mesh);
+      } catch (err) { console.error('[level] door bin failed', err); continue; }
+      for (const { door, m } of list) {
+        const iid = bin.mesh.addInstance(bin.gids.get(m.geometry));
+        bin.mesh.setMatrixAt(iid, m.matrixWorld);
+        bin.mesh.setVisibleAt(iid, door.group.visible);
+        m.layers.set(31);            // the original stays (and keeps moving) but is never drawn
+        doorInst.push({ door, mesh: m, bin, iid, last: new Float64Array(m.matrixWorld.elements), vis: door.group.visible });
+      }
+    }
+  }
+  function syncDoorBins() {
+    for (let i = 0; i < doorInst.length; i++) {
+      const e = doorInst[i];
+      let v = e.door.group.visible;
+      if (v) { for (let o = e.mesh; o && o !== e.door.group; o = o.parent) if (!o.visible) { v = false; break; } }
+      if (v !== e.vis) { e.vis = v; e.bin.mesh.setVisibleAt(e.iid, v); }
+      if (!v) continue;
+      e.mesh.updateWorldMatrix(true, false);
+      const me = e.mesh.matrixWorld.elements, l = e.last;
+      let same = true;
+      for (let j = 0; j < 16; j++) if (l[j] !== me[j]) { same = false; break; }
+      if (!same) { l.set(me); e.bin.mesh.setMatrixAt(e.iid, e.mesh.matrixWorld); }
+    }
+  }
 
   /* ------------------------------------------------------------- portals */
 
@@ -1948,10 +2594,29 @@ export function buildLevel() {
 
   /* -------------------------------------------------------------- culling */
 
-  const cull = { enabled: true, dist: CULL_DIST };
+  // chunks: false = no per-chunk doorway / distance test (A/B). far: on the low tier, chunks of fogged materials
+  // further than this are not drawn — through FogExp2 0.045 anything past 36 m keeps under 7% of its own colour
+  // against a near-black fog, below the film grain (fog-free materials — signs, lamps — are always drawn)
+  const cull = { enabled: true, dist: CULL_DIST, chunks: true, far: { low: 36, medium: 0, high: 0 } };
   const vis = new Uint8Array(roomList.length);
   const camPos = new THREE.Vector3();
   let camRoom = null;
+  // the view wedges each room was reached through this frame (camera-relative right/left rays), for the chunks
+  const WMAX = 6;
+  const wedgeBuf = new Float32Array(roomList.length * WMAX * 4), wedgeN = new Uint8Array(roomList.length), wedgeAll = new Uint8Array(roomList.length);
+  /** Can the eye see into this box (a chunk's floor rectangle) through any wedge its room was reached by? */
+  function chunkSeen(ri, b) {
+    if (wedgeAll[ri]) return true;
+    const x0 = b[0] - camPos.x, z0 = b[1] - camPos.z, x1 = b[2] - camPos.x, z1 = b[3] - camPos.z;
+    for (let w = 0, o = ri * WMAX * 4; w < wedgeN[ri]; w++, o += 4) {
+      const rx = wedgeBuf[o], rz = wedgeBuf[o + 1], lx = wedgeBuf[o + 2], lz = wedgeBuf[o + 3];
+      // outside if every corner is right of the right ray, or every corner is left of the left ray
+      if (rx * z0 - rz * x0 < 0 && rx * z1 - rz * x0 < 0 && rx * z0 - rz * x1 < 0 && rx * z1 - rz * x1 < 0) continue;
+      if (x0 * lz - z0 * lx < 0 && x0 * lz - z1 * lx < 0 && x1 * lz - z0 * lx < 0 && x1 * lz - z1 * lx < 0) continue;
+      return true;
+    }
+    return false;
+  }
 
   function segDist2(px, pz, p) {
     const dx = p.x1 - p.x0, dz = p.z1 - p.z0;
@@ -1962,6 +2627,11 @@ export function buildLevel() {
   }
   function flood(room, depth, wedge, rx, rz, lx, lz, via) {
     vis[room.index] = 1;
+    {
+      const ri = room.index;
+      if (!wedge || wedgeN[ri] >= WMAX) wedgeAll[ri] = 1;
+      else { const o = (ri * WMAX + wedgeN[ri]++) * 4; wedgeBuf[o] = rx; wedgeBuf[o + 1] = rz; wedgeBuf[o + 2] = lx; wedgeBuf[o + 3] = lz; }
+    }
     if (depth >= 8) return;
     const cx = camPos.x, cz = camPos.z;
     const ps = room.portals;
@@ -1994,6 +2664,38 @@ export function buildLevel() {
       p.pair.busy = false;
     }
   }
+  /** A room's instances in the shared bins follow its visibility. */
+  function syncBins(r) {
+    const v = r.group.visible, n = r.bins.length + (r.xbins ? r.xbins.length * 1000 : 0);
+    const wedged = v && r.chunked && cull.chunks && !wedgeAll[r.index];          // seen through doorways only: test its chunks
+    const far = v && r.chunked && cull.chunks ? farDist : 0;
+    const farOn = far > 0 && roomFar(r) > far;                                     // some of it is out in the fog
+    const test = wedged || farOn;
+    if (!test && !r._wedged && r._binVis === v && r._binN === n) return;
+    r._binVis = v; r._binN = n; r._wedged = test;
+    for (let j = 0; j < r.bins.length; j++) {
+      const e = r.bins[j];
+      let ev = v;
+      if (ev && test && e.box) {
+        if (wedged && !chunkSeen(r.index, e.box)) ev = false;
+        else if (farOn && e.bin.material.fog !== false && boxDist(e.box) > far) ev = false;
+      }
+      if (e.vis !== ev) { e.vis = ev; e.bin.mesh.setVisibleAt(e.iid, ev); }
+    }
+    if (r.xbins) for (let j = 0; j < r.xbins.length; j++) { const e = r.xbins[j]; if (e.vis !== v) { e.vis = v; e.bin.mesh.setVisibleAt(e.iid, v); } }
+  }
+  let farDist = 0;
+  /** Distance from the camera to the furthest corner of a room's floor (is any of it past the far cut?). */
+  function roomFar(r) {
+    const dx = Math.max(Math.abs(r.x - camPos.x), Math.abs(r.x1 - camPos.x)), dz = Math.max(Math.abs(r.z - camPos.z), Math.abs(r.z1 - camPos.z));
+    return Math.sqrt(dx * dx + dz * dz);
+  }
+  /** Distance from the camera to the nearest point of a chunk's floor rectangle. */
+  function boxDist(b) {
+    const dx = camPos.x < b[0] ? b[0] - camPos.x : camPos.x > b[2] ? camPos.x - b[2] : 0;
+    const dz = camPos.z < b[1] ? b[1] - camPos.z : camPos.z > b[3] ? camPos.z - b[3] : 0;
+    return Math.sqrt(dx * dx + dz * dz);
+  }
   function roomDist(r, x, z) {
     const dx = x < r.x ? r.x - x : x > r.x1 ? x - r.x1 : 0;
     const dz = z < r.z ? r.z - z : z > r.z1 ? z - r.z1 : 0;
@@ -2002,7 +2704,8 @@ export function buildLevel() {
   function updateCulling() {
     const cam = G.camera;
     if (!cam || !cull.enabled) {
-      for (let i = 0; i < roomList.length; i++) roomList[i].group.visible = true;
+      wedgeAll.fill(1); farDist = 0;
+    for (let i = 0; i < roomList.length; i++) { roomList[i].group.visible = true; syncBins(roomList[i]); }
       for (let i = 0; i < doorList.length; i++) doorList[i].group.visible = true;
       for (let i = 0; i < loose.length; i++) if (loose[i].holder) loose[i].holder.visible = true;
       camRoom = null;
@@ -2012,14 +2715,17 @@ export function buildLevel() {
     const cx = camPos.x, cz = camPos.z;
     camRoom = camPos.y > -0.5 && camPos.y < CEIL + 0.3 ? roomObjAt(cx, cz) : null;
     const camFloor = cx >= 80 ? 1 : 0;
-    vis.fill(0);
+    vis.fill(0); wedgeN.fill(0); wedgeAll.fill(camRoom ? 0 : 1);
+    { const q = getQuality(), f = cull.far && cull.far[q]; farDist = f > 0 ? f : 0; }
     if (camRoom) flood(camRoom, 0, false, 0, 0, 0, 0, null);
     for (let i = 0; i < roomList.length; i++) {
       const r = roomList[i];
       const d = roomDist(r, cx, cz);
       let v = r.floor === camFloor && d <= cull.dist;
       if (v && camRoom) v = vis[i] === 1 || d < 0.75;
+      if (v && vis[i] !== 1) wedgeAll[i] = 1;                    // shown for being close, not through a doorway
       r.group.visible = v;
+      syncBins(r);
     }
     for (let i = 0; i < doorList.length; i++) {
       const d = doorList[i], a = rooms.get(d.a), b = d.b ? rooms.get(d.b) : null;
@@ -2063,11 +2769,28 @@ export function buildLevel() {
       const ps = roomList[i].parts;
       for (let j = ps.length - 1; j >= 0; j--) {
         const p = ps[j];
-        if (p.id && !sameSnap(p.snap, p.group)) promote(p);
+        if ((p.id || p.settled) && !sameSnap(p.snap, p.group)) { promote(p); continue; }
+        if (p.live && !SETTLE_ON) { for (let k = 0; k < p.live.length; k++) if (liveChanged(p.live[k], p.group)) { freeLive(p); break; } }
+        else if (p.live) {
+          // only what changed goes live; the rest of the prop stays in the batch
+          let changed = false;
+          for (let k = p.live.length - 1; k >= 0; k--) {
+            const e = p.live[k];
+            if (!liveChanged(e, p.group)) continue;
+            freeEntry(p, e);
+            if (e.extra) p.room.xdirty = true; else p.room.dirty = true;
+            p.live.splice(k, 1);
+            changed = true;
+          }
+          if (changed && !p.live.length) p.live = null;
+        }
       }
     }
     for (let i = 0; i < loose.length; i++) syncLoose(loose[i]);
-    for (let i = 0; i < roomList.length; i++) if (roomList[i].dirty) rebuildRoom(roomList[i]);
+    let rebuilt = false;
+    for (let i = 0; i < roomList.length; i++) if (roomList[i].dirty) { rebuildRoom(roomList[i]); rebuilt = true; }
+    for (let i = 0; i < roomList.length; i++) if (roomList[i].xdirty) { rebuildExtra(roomList[i]); rebuilt = true; }
+    if (rebuilt) binShared();
   }
   const partVisible = (part) => {
     if (part.removed || !part.group.visible) return false;
@@ -2188,10 +2911,11 @@ export function buildLevel() {
       for (const [k, v] of props) if (v === g) props.delete(k);
       if (!part) { g.removeFromParent(); return true; }
       if (part.baked) {
+        freeLive(part);
         part.baked = false;
         const i = part.room.parts.indexOf(part);
         if (i >= 0) part.room.parts.splice(i, 1);
-        part.room.dirty = true;
+        if (part.meshes.length) part.room.dirty = true;
       }
       part.removed = true;
       if (part.box) { world.removeBox(part.box); part.box = null; }
@@ -2205,11 +2929,34 @@ export function buildLevel() {
       return true;
     },
     addDecal, removeDecal,
+    /**
+     * Merge a finished, never-moving decoration (anything: groups, meshes with children) into its room's batch.
+     * The object stays in the scene graph but is hidden; its look is drawn by the batch from now on.
+     * (signature.js hangs the makers' portraits this way.) → true when baked.
+     */
+    bakeStatic(obj, roomId) {
+      if (!obj || !obj.isObject3D) return false;
+      obj.updateWorldMatrix(true, true);
+      const wp = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
+      const room = rooms.get(roomId) || roomObjAt(wp.x, wp.z);
+      if (!room) return false;
+      const meshes = [];
+      obj.traverse((o) => { if (isPlainMesh(o) && o.visible && !(o.geometry.morphAttributes && Object.keys(o.geometry.morphAttributes).length)) meshes.push(o); });
+      if (!meshes.length) return false;
+      const part = { group: obj, id: null, room, roomId: room.id, baked: true, meshes: meshes.slice(), mats: meshes.map((m) => m.matrixWorld.clone()), parents: meshes.map((m) => m.parent),
+        snap: null, box: null, col: null, holder: null, removed: false, decor: true };
+      room.parts.push(part);
+      room.dirty = true;
+      obj.visible = false;
+      return true;
+    },
     update(dt) {
       clock += dt;
       for (let i = 0; i < doorList.length; i++) doorList[i]._update(dt);
       upkeep();
+      if (SETTLE_ON) settleTick(dt);
       updateCulling();
+      syncDoorBins();
       const t = G.time || clock;
       for (let i = 0; i < updaters.length; i++) {
         const u = updaters[i];
@@ -2223,13 +2970,106 @@ export function buildLevel() {
     /** The room the camera was in at the last update (or null). */
     get cameraRoom() { return camRoom ? camRoom.id : null; },
     validate() { return validateLevelData({ world, nav }); },
+    /**
+     * A set piece is over: put its props back into their room's batch as soon as they stand still (see RUSH_S).
+     * target: a room id (every prop in it, loose ones included), a prop id, a prop's group, or an array of those.
+     * → how many props were fast-tracked. Harmless to call on props that are already baked or still moving.
+     */
+    settleNow(target) {
+      if (!SETTLE_ON || target == null) return 0;
+      const list = Array.isArray(target) ? target : [target];
+      const picked = new Set();
+      for (const t of list) {
+        if (typeof t === 'string' && rooms.has(t)) {
+          for (const p of rooms.get(t).parts) picked.add(p);
+          for (const p of loose) if (p.roomId === t) picked.add(p);
+          continue;
+        }
+        const g = typeof t === 'string' ? props.get(t) : t;
+        const p = g && partOf.get(g);
+        if (p) picked.add(p);
+      }
+      let n = 0;
+      for (const p of picked) {
+        if (p.removed || p.noSettle || p.decor) continue;
+        p.rushUntil = clock + RUSH_S;
+        if (p.baked) discover(p);                        // meshes nobody was watching any more (past SETTLE_MAX)
+        if (p.freed) for (const f of p.freed) { f.n = 0; f.wait = Math.min(f.wait, RUSH_STILL); }
+        if (p.settle) { p.settle.n = 0; p.settle.wait = Math.min(p.settle.wait, RUSH_STILL); }
+        p.forceSettle = true;                            // baked as it is now, moving or not (if it still moves,
+        if (p.group.parent) p.group.updateWorldMatrix(true, true);   // only what changed comes back out, free)
+        n++;
+      }
+      if (n) { settleT = SETTLE_TICK; settleTick(0); }   // now (one room per tick: the rest on the next frames)
+      return n;
+    },
+    /**
+     * Hang a free-standing scripted object (not a prop: an arm, a bag, a glow) under a room's group, keeping its world
+     * transform, so room culling hides it whenever that room is not drawn. Added to G.scene it would cost its draw
+     * calls from anywhere on the ward. roomId omitted → the room the object stands in. → the room id, or null
+     * (then it is left where it was).
+     */
+    adopt(obj, roomId) {
+      if (!obj || !obj.isObject3D) return null;
+      obj.updateWorldMatrix(true, false);
+      const wp = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
+      const room = (roomId && rooms.get(roomId)) || roomObjAt(wp.x, wp.z);
+      if (!room) return null;
+      if (obj.parent) room.group.attach(obj); else room.group.add(obj);
+      return room.id;
+    },
+    /** Debug: what is drawing itself while it waits to settle back into a batch. */
+    settleInfo() {
+      const out = [];
+      for (const r of roomList) for (const p of r.parts) if (p.freed) for (const f of p.freed) out.push({ room: r.id, prop: p.id || (p.group.userData && p.group.userData.type) || p.group.name, mesh: f.m.name || f.m.material.name, still: +f.still.toFixed(2), wait: f.wait, n: f.n, ok: liveOk(f.m, p.group) });
+      for (const p of loose) out.push({ loose: true, prop: p.id || p.group.name, room: p.roomId, still: p.settle ? +p.settle.still.toFixed(2) : null, n: p.settle ? p.settle.n : null, noSettle: !!p.noSettle, attached: p.group.parent !== p.holder });
+      return out;
+    },
     stats() {
       let meshes = 0, tris = 0;
       root.traverse((o) => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
       return { rooms: roomList.length, doors: doorList.length, props: parts.length, baked: roomList.reduce((n, r) => n + r.parts.length, 0), loose: loose.length,
-        fixtures: fixtureRecs.length, colliders: world.boxes.length, meshes, triangles: Math.round(tris) };
+        fixtures: fixtureRecs.length, colliders: world.boxes.length, meshes, triangles: Math.round(tris),
+        freed: roomList.reduce((n, r) => n + r.parts.reduce((m, p) => m + (p.freed ? p.freed.length : 0), 0), 0),
+        rebuilds: rebuildMs.n, rebuildMs: +rebuildMs.last.toFixed(1), rebuildMaxMs: +rebuildMs.max.toFixed(1), rebuildBy: rebuildMs.by,
+        xrebuilds: rebuildMs.xn || 0, xrebuildMaxMs: +(rebuildMs.xmax || 0).toFixed(1) };
     },
   };
+
+  /* ------------------------------------------- light mask (no leaks through walls) */
+  // render.js keeps each pool light inside its fixture's room except through open doorways (see render.js).
+  {
+    const roomOps = new Map();
+    for (const o of plan.ops) {
+      const door = doors.get(o.id) || null;
+      const rec = { o, door, mx: o.axis === 'x' ? o.p : o.c, mz: o.axis === 'x' ? o.c : o.p, d2: 0 };
+      for (const r of [o.ra, o.rb]) if (r) { if (!roomOps.has(r.id)) roomOps.set(r.id, []); roomOps.get(r.id).push(rec); }
+    }
+    const pick = [];
+    if (fixtureApi.setMaskProvider) fixtureApi.setMaskProvider((roomId, pos, out, max) => {
+      const r = rooms.get(roomId);
+      if (!r) return false;
+      out.box[0] = r.x; out.box[1] = r.z; out.box[2] = r.x1; out.box[3] = r.z1;
+      const list = roomOps.get(roomId);
+      if (!list) return true;
+      pick.length = 0;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (e.door && !(e.door.amount > 0.05)) continue;          // shut: nothing gets through
+        if (!e.o.ra || !e.o.rb) continue;                          // the outside: nothing to light
+        e.d2 = (e.mx - pos.x) * (e.mx - pos.x) + (e.mz - pos.z) * (e.mz - pos.z);
+        pick.push(e);
+      }
+      if (pick.length > max) pick.sort((a, b) => a.d2 - b.d2);
+      for (let i = 0; i < Math.min(max, pick.length); i++) {
+        const o = pick[i].o, nb = o.ra.id === roomId ? o.rb : o.ra;
+        // the room beyond (its own wall faces are inside its box; the next room's are not)
+        out.ops.push([o.a0 - 0.08, o.a1 + 0.08, o.c, o.axis === 'x' ? o.top + 0.02 : -(o.top + 0.02),
+          nb.x - 0.02, nb.z - 0.02, nb.x + nb.w + 0.02, nb.z + nb.d + 0.02]);
+      }
+      return true;
+    });
+  }
 
   updateFixtures(true);
   if (G.scene) G.scene.add(root);

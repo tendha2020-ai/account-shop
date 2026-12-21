@@ -1263,7 +1263,9 @@ function genGlassWired(S, o) {
     else {
       const dv = dirt[i];
       d[p] = 120 + dv * 40; d[p + 1] = 150 + dv * 30; d[p + 2] = 140 + dv * 20;
-      d[p + 3] = b255(46 + smoothstep(0.45, 0.9, dv) * 110 + rng() * 10);
+      // Clear glass scatters almost nothing: only the grime has coverage. (At the old 18–65 % coverage a lit pane —
+      // torch close up — read as an opaque bright sheet and hid whatever was behind it, e.g. the N3 03:07 pass.)
+      d[p + 3] = b255(10 + smoothstep(0.45, 0.95, dv) * 50 + rng() * 6);
     }
   }
   ctx.putImageData(img, 0, 0);

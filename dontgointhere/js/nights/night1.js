@@ -25,7 +25,19 @@ export async function run(ctx) {
 
   { // Bed 8's locker: "Bare. Not even a carrier bag."
     const top = lockerTop(ctx, 8);
-    if (top) ctx.tap({ id: 'look_bed8', at: new THREE.Vector3(top.x, top.y + 0.1, top.z), prompt: TEXT.LOOKS.bed8Locker, priority: 1, radius: 1.7, angle: 0.3, once: false });
+    if (top) {
+      const at = new THREE.Vector3(top.x, top.y + 0.1, top.z);
+      let opened = false;
+      ctx.tap({
+        id: 'look_bed8', at, prompt: TEXT.LOOKS.bed8Locker, priority: 1, radius: 1.7, angle: 0.3, once: false,
+        enabled: () => !opened,
+        onUse: () => {                                   // the door of it, opened and shut on nothing
+          opened = true;
+          ctx.sound('locker_open', { pos: at, volume: 0.7 });
+          ctx.look(TEXT.LOOKS.bed8Locker, 2.6).then(() => { opened = false; });
+        },
+      });
+    }
   }
 
   // Gideon at the station counter with the linen trolley, humming (the check-in tableau, and E1-03)
@@ -42,7 +54,13 @@ export async function run(ctx) {
   });
 
   /* ------------------------------------------------------------------ E1-02: clock in */
-  await R.clockIn({ lines: ['N1-05', 'N1-06'] });
+  // a returning player's Monday (legacy.js, "the ward remembers you"): one more dim line on the TIMEKEEPER, then
+  // lamp 9, one buzz from the dark end and the ghost row on the board, the moment the terminal is closed
+  await R.clockIn({
+    terminal: G.legacy?.terminal?.(1) || null,
+    after: (c) => { try { G.legacy?.night1(c); } catch (err) { console.warn('[legacy] night1', err); } },
+    lines: ['N1-05', 'N1-06'],
+  });
 
   /* ------------------------------------------------------------------ E1-03: Gideon, a mint */
   ctx.mark('gideon', { at: 'kiosk' });
@@ -187,23 +205,37 @@ export async function run(ctx) {
 
   /* ------------------------------------------------------------------ E1-11: take her arm */
   if (edie) {
+    // duo: the tap is shared — whoever took her arm walks her; the other one keeps their own pace
+    let armByPartner = false;
+    const offArm = ctx.on('interact', (e) => { if (e && e.id === 'edie_arm') armByPartner = !!e.remote; });
     await ctx.tap({ id: 'edie_arm', at: edie, prompt: PROMPTS.takeArm, radius: 2.3, y: 1.0, los: false });
+    offArm();
     buzz.stop(0.3);
     ctx.lamp('bed2', 'off');
     if (panel && panel.setLamp) panel.setLamp(2, false);
-    p.speedMul = 0.42; p.canRun = false;               // "Hold her arm, don't steer."
+    if (!armByPartner) { p.speedMul = 0.42; p.canRun = false; }      // "Hold her arm, don't steer."
     ctx.onCleanup(() => { p.speedMul = 1; p.canRun = true; });
     const letGo = ctx.skipping ? () => {} : edie.follow('player', { distance: 0.95, side: 1, speed: 0.8, maxSpeed: 1.1, haltWhenTargetHalts: false, waitBeyond: 6 });
     ctx.onCleanup(letGo);
     ctx.objective(OBJ.ediesBell, 'bed2_side');
     ctx.after(2.5, () => ctx.say(['N1-35', 'N1-36', 'N1-37'], { wait: false }));      // S14: the wireless
-    // at her bedside, with her (or after a patient half-minute there without her)
-    let waited = 0;
+    // at her bedside, with her (or after a patient half-minute there without her). Duo: either of you (both sims
+    // see the same two people, so both move on together and nobody waits on a catch-up)
+    let waited = 0, lagT = 0, calledOut = false, pointingBack = false;
     await ctx.until(() => {
+      // she has stopped (fallen too far behind): the diamond goes back to her and she calls after you, once
+      const lag = !armByPartner && edie._follow && edie._follow.state === 'wait';
+      lagT = lag ? lagT + G.dt : 0;
+      if (lagT > 1.2 && !pointingBack) {
+        pointingBack = true;
+        ctx.objective(OBJ.ediesBell, edie);
+        if (!calledOut) { calledOut = true; ctx.say('N1-37b', { wait: false }); }
+      } else if (!lag && pointingBack) { pointingBack = false; ctx.objective(OBJ.ediesBell, 'bed2_side'); }
       const s = ctx.stand('bed2_side');
-      if (Math.hypot(p.pos.x - s.x, p.pos.z - s.z) > 2.0) { waited = 0; return false; }
+      const there = (ctx.players || [p]).filter((q) => q && q.pos && Math.hypot(q.pos.x - s.x, q.pos.z - s.z) <= 2.0);
+      if (!there.length) { waited = 0; return false; }
       waited += G.dt;
-      return edie.distToPlayer() < 3.4 || waited > 25;
+      return there.some((q) => Math.hypot(edie.pos.x - q.pos.x, edie.pos.z - q.pos.z) < 3.4) || waited > 25;
     });
     letGo();
     p.speedMul = 1; p.canRun = true;

@@ -80,15 +80,15 @@ const BATHROOM = [
 
 /* ---------------------------------------------------------- relatives' room */
 // x 34..39, z 15..21. One door, north (36.5, 15). No ceiling panel: only the table lamp (fixture RR_lamp at
-// 38.2 / 16.0). It used to be Bed 7's bay and the bed plate is still on the wall over the sofa.
+// 38.52 / 20.6, beside the sofa). It used to be Bed 7's bay and the bed plate is still on the wall over the sofa.
 
 const RELATIVES = [
   put('sofa', 'relatives_room', 37.4, 20.46, N, { color: ROSE }),
   put('bedside', 'relatives_room', 36.3, 20.62, N),
   on('tissue_box', 'relatives_room', 36.22, 20.54, TOP_BEDSIDE, 0.25),
   on('flowers', 'relatives_room', 36.4, 20.72, TOP_BEDSIDE, 0, { seed: 7 }),
-  put('bedside', 'relatives_room', 38.2, 16.0, W),
-  on('table_lamp', 'relatives_room', 38.2, 16.0, TOP_BEDSIDE, 0),
+  put('bedside', 'relatives_room', 38.52, 20.62, N),               // the lamp table at the sofa's east end (E3-18:
+  on('table_lamp', 'relatives_room', 38.52, 20.6, TOP_BEDSIDE, 0),   //   Dani sits "on the sofa under the table lamp")
   put('plant', 'relatives_room', 38.55, 15.45, 0, { seed: 5 }),
   put('armchair', 'relatives_room', 38.44, 17.05, W),
   put('armchair', 'relatives_room', 37.45, 15.56, S),
@@ -142,7 +142,7 @@ const SOUTH = [
   put('chair_row', 'corr_south', 34.35, 23.56, N),
   put('plant', 'corr_south', 36.45, 23.6, 0, { seed: 11 }),
   put('trash_bin', 'corr_south', 32.25, 23.66, N),
-  wall('noticeboard', 'corr_south', 23.4, 21.1, { seed: 4 }),
+  wall('noticeboard', 'corr_south', 24.95, 21.1, { seed: 4 }),     // integrate: moved off the makers' portraits (x 23.2)
   wall('fire_extinguisher', 'corr_south', 28.3, 21.1),
   wall('gel_dispenser', 'corr_south', 26.12, 21.1),
   wall('poster', 'corr_south', 14.2, 21.1, { variant: 'cough' }),

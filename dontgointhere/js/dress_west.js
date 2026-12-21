@@ -82,7 +82,7 @@ const LOCKERS = [1, 2, 3, 4, 5, 6].map((n) => ({
 const STAFF_ROOM = [
   // the table and the three seats the script uses
   { id: 'staff_table', type: 'desk_office', room: 'staff_room', x: 4.8, z: 13.0, rot: N },
-  { id: 'staff_chair_player', type: 'chair', room: 'staff_room', x: 3.7, z: 13.0, rot: E },
+  { id: 'staff_chair_player', type: 'chair', room: 'staff_room', x: 3.7, z: 13.25, rot: E },   // = staff_seat
   { id: 'staff_chair_n', type: 'chair', room: 'staff_room', x: 4.8, z: 12.15, rot: S },
   { id: 'staff_chair_e', type: 'chair', room: 'staff_room', x: 5.95, z: 13.2, rot: W },
 

@@ -1379,6 +1379,8 @@ function buildCabinetTall(o) {
     setOpen(v, instant = false) { sw.set(v, instant); },
     get open() { return sw.target; },
     openable: !!o.openable,
+    /** The door leaves (only when openable) — e.g. to stop drawing them while the camera is inside. */
+    get leaves() { return leaves.map((l) => l.obj); },
   };
   if (o.open) sw.set(o.open, true);
   return finish('cabinet_tall', raw, col(w, d + 0.02, h, true), { api, update: o.openable ? (dt) => sw.update(dt) : undefined });

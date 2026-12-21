@@ -3084,7 +3084,11 @@ function buildCurtainSilhouette(o) {
   cam.matrixAutoUpdate = ocam.matrixAutoUpdate = false;
   const _n = new THREE.Vector3(), _c = new THREE.Vector3(), _p = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(0, 1, 0), _m = new THREE.Matrix4(), _l = new THREE.Vector3();
   const hidden = [];
-  let busy = false;
+  let busy = false, lastSig = NaN;
+  const _fr = new THREE.Frustum(), _bx = new THREE.Box3();
+  // level.js keeps the look of a still live part in its room's batch and leaves the mesh itself in place on layer 31
+  // (LIVE_LAYER), undrawn: the projector must still see it, or a patient / drip stand that settles loses its shadow
+  cam.layers.enable(31); ocam.layers.enable(31);
   const mesh = cloth.mesh;
   const frame = (renderer) => {
     // the cloth's plane in world space
@@ -3122,6 +3126,26 @@ function buildCurtainSilhouette(o) {
     }
     pc.matrix.copy(_m); pc.matrixWorld.copy(_m); pc.matrixWorldInverse.copy(_m).invert();
     U.uSilMatrix.value.multiplyMatrices(pc.projectionMatrix, pc.matrixWorldInverse);
+    // only what stands in the projector's beam casts (a character who has walked off is not drawn, nor hashed), and
+    // the shadows are drawn again only when something in the beam moved: a still scene costs no draw calls at all
+    _fr.setFromProjectionMatrix(U.uSilMatrix.value);
+    for (let i = live.length - 1; i >= 0; i--) {
+      live[i].updateWorldMatrix(true, true);
+      _bx.setFromObject(live[i]);                    // (geometry bounding boxes, so a reaching arm still counts)
+      if (_bx.isEmpty() || !_fr.intersectsBox(_bx)) live.splice(i, 1);
+    }
+    if (!live.length) { U.uSilMap.value = sil.white; lastSig = NaN; return; }
+    let sig = live.length * 1013, k = 0;
+    const e0 = U.uSilMatrix.value.elements;
+    for (let j = 0; j < 16; j++) sig += e0[j] * (j + 1.7);
+    for (const s of live) s.traverseVisible((q) => {
+      if (!q.isMesh) return;
+      const e = q.matrixWorld.elements, f = 1 + (++k % 11) * 0.013;
+      sig += f * (e[0] * 1.3 + e[1] * 2.1 + e[2] * 3.7 + e[4] * 4.3 + e[5] * 5.9 + e[6] * 6.1 + e[8] * 7.7 + e[9] * 8.3 + e[10] * 9.1 + e[12] * 11.3 + e[13] * 13.7 + e[14] * 17.9) + (q.geometry ? q.geometry.id * 0.37 : 0);
+    });
+    sig += k * 7.31;
+    if (rt && Math.abs(sig - lastSig) <= 1e-7 * (1 + Math.abs(sig))) { U.uSilMap.value = rt.texture; return; }
+    lastSig = sig;
     if (!rt) {
       rt = new THREE.WebGLRenderTarget(TW, TH, { depthBuffer: true, samples: low ? 0 : 4 });
       rt.texture.name = 'props2:silhouette'; rt.texture.generateMipmaps = false;

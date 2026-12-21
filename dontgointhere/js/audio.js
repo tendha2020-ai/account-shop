@@ -1135,6 +1135,56 @@ def('scream_far', { wet: 1, make(p) {
   scream(p, 0, { f: rnd(820, 1000), dur: d, peak: 0.3, dest: f });
   return d + 0.2;
 } });
+// --- js/scares.js (the Scare Director) — four stingers the library did not have ---
+// scare_scream: the screamer, right in your face: a hit, a raw torn shriek, a brass cluster that will not agree.
+def('scare_scream', { wet: 0.25, gain: 0.95, make(p) {
+  thump(p, 0, 120, 34, 1.0, 0.5);
+  nburst(p, 0, 'white', 'lowpass', 3800, 0, 3.2, 0.001, 0.35);
+  const sh = p.shape(6), hp = p.bq('highpass', 260, 0.7), lp = p.bq('lowpass', 5200, 0.5);
+  chain(sh, hp, lp, p.out);
+  scream(p, 0.01, { f: rnd(1180, 1320), dur: 0.95, peak: 0.85, dest: sh });
+  scream(p, 0.03, { f: rnd(820, 900), dur: 0.8, peak: 0.55, dest: sh });
+  const mix = p.gain(0), f = p.bq('lowpass', 700, 3);
+  for (const fr of [61.7, 65.4, 92.5, 138.6, 196, 293.7]) chain(p.osc('sawtooth', fr * rnd(0.99, 1.01), 0, 1.6), p.gain(0.16), f);
+  p.fenv(f.frequency, 0, [[0, 900], [0.02, 6000], [0.4, 1400, 'e'], [1.5, 160, 'e']]);
+  p.env(mix.gain, 0, [[0, 0], [0.006, 1], [0.3, 0.5], [1.5, 0.0001, 'e']]);
+  chain(f, mix, p.out);
+  return 1.7;
+} });
+// glass_slap: a flat palm on a door's glass, close: the slap, the pane buzzing in its beads.
+def('glass_slap', { wet: 0.3, gain: 0.9, make(p) {
+  thump(p, 0, 150, 70, 0.9, 0.12);
+  nburst(p, 0, 'white', 'bandpass', 1500, 1.2, 4.0, 0.001, 0.07);
+  nburst(p, 0.004, 'white', 'highpass', 3500, 0, 1.4, 0.001, 0.03);
+  metal(p, 0.002, rnd(900, 1100), R_PLATE, 0.09, 0.5);
+  for (let i = 0; i < 6; i++) tik(p, 0.03 + i * rnd(0.025, 0.045), rnd(2400, 4200), 0.05 * (1 - i / 7));
+  return 0.8;
+} });
+// tile_smash: a ceiling tile hits the lino: a flat crack, grit, the bits skittering away.
+def('tile_smash', { wet: 0.45, gain: 0.85, make(p) {
+  thump(p, 0, 170, 60, 0.9, 0.09);
+  nburst(p, 0, 'white', 'lowpass', 2400, 0, 3.6, 0.001, 0.1);
+  nburst(p, 0.002, 'white', 'bandpass', 900, 1.5, 3.0, 0.002, 0.16);
+  for (let i = 0; i < 14; i++) {
+    const at = 0.04 + rnd(0, 0.55) * rnd(0.3, 1);
+    nburst(p, at, 'white', 'bandpass', rnd(1800, 5200), 3, rnd(0.4, 1.1), 0.0008, rnd(0.008, 0.03));
+  }
+  nburst(p, 0.05, 'pink', 'lowpass', 900, 0, 0.5, 0.05, 0.9);     // dust settling
+  return 1.2;
+} });
+// pa_scream: through the ceiling speakers — one syllable screamed into the microphone, band-limited and clipping.
+def('pa_scream', { wet: 0.9, gain: 0.8, make(p) {
+  const sh = p.shape(9), bp = p.bq('bandpass', 1300, 0.6), lp = p.bq('lowpass', 3200, 0.7);
+  chain(sh, bp, lp, p.out);
+  scream(p, 0, { f: rnd(640, 720), dur: 0.62, peak: 0.95, dest: sh });
+  nburst(p, 0, 'white', 'bandpass', 2000, 0.8, 0.8, 0.002, 0.6, sh);
+  // the mic overloads and feeds back for a moment
+  const fb = p.osc('sine', 2730, 0.35, 0.9), fg = p.gain(0);
+  p.env(fg.gain, 0.35, [[0, 0], [0.1, 0.05], [0.6, 0.0001, 'e']]);
+  chain(fb, fg, p.out);
+  tik(p, 0.98, 1800, 0.3, 0.012);                                // the mic switched off
+  return 1.3;
+} });
 def('gasp', { wet: 0.12, make(p) {
   const n = p.noise('white', 0, 0.5), b = p.bq('bandpass', 900, 2.2), b2 = p.bq('bandpass', 2600, 3), g = p.gain(0);
   p.fenv(b.frequency, 0, [[0, 700], [0.3, 2100, 'e']]);

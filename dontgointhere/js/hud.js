@@ -21,13 +21,17 @@
 import { THREE, G, events, saveSettings, loadSave, clamp, clamp01 } from './core.js';
 
 const TITLE = 'Dont Go In There';
+const TAGLINE = 'You work nights. There is one rule.';
+const SIGN_TEXT = 'Made by TENDHA & Lala';          // signature.js SIGNATURE_TEXT (used if that module is missing)
+const NAME_KEY = 'dgit.name.v1';                     // duo panel: the player's name
+const NAME_DEFAULT = 'Birdie';                       // what the ward calls the new starter
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];   // nights 1..5 (design spec)
 
 // Mirror of core's defaults for "Restore defaults" (only keys that exist in G.settings are touched).
 const DEFAULTS = {
   quality: 'auto', sensitivity: 1, volume: 0.8, brightness: 1, invertY: false, headBob: true, leftHanded: false,
-  subtitleSize: 1, reduceFlashes: false, vibration: true, waypoints: true,
+  subtitleSize: 1, reduceFlashes: false, vibration: true, waypoints: true, jumpscares: 'normal',
 };
 
 /**
@@ -126,7 +130,7 @@ const REPEATABLE = { up: 1, down: 1, left: 1, right: 1, pageup: 1, pagedown: 1, 
 let R = null;                 // the #hud root; null until initHud
 let U = null;                 // the under-layer (slats, threat): a sibling of #hud that sits BELOW the touch controls
 const D = {};                 // element references
-const mods = { render: null, input: null, audio: null };   // optional neighbours, loaded lazily
+const mods = { render: null, input: null, audio: null, sig: null };   // optional neighbours, loaded lazily
 const stack = [];             // open modal screens, top last
 const gameTimers = [];        // freeze while paused
 const realTimers = [];        // never freeze
@@ -167,6 +171,14 @@ const S = {
   threatDir: '', threatK: -1,
   slats: false,
   tutQueue: [], tut: null,
+  pauseMode: { duo: false, isGuest: false },
+  partner: null,              // { name, connected } (setPartner)
+  pings: [],                  // live ping diamonds
+  lockHintT: 0, lockToast: false,
+  holdIdle: false,
+  ko: [], koAt: -1e9,         // keep-out rectangles for edge markers (subtitles, touch controls), refreshed ~5×/s
+  wpBox: null,                // where the waypoint marker was drawn this frame (pings keep off it)
+  wpTW: 0, wpTH: 0,           // size of the waypoint's label block
 };
 
 /* ----------------------------------------------------------------- helpers */
@@ -201,7 +213,11 @@ function hashStr(s) {
   return x >>> 0;
 }
 function releasePointer() {
-  try { if (document.pointerLockElement) document.exitPointerLock(); } catch { /* refused: fine */ }
+  // through input.js when it is there: a release it did not expect reads as the player's Esc (= pause)
+  try {
+    if (mods.input && typeof mods.input.releaseLock === 'function') mods.input.releaseLock();
+    if (document.pointerLockElement) document.exitPointerLock();
+  } catch { /* refused: fine */ }
 }
 function inputMode() {
   const m = mods.input?.input?.mode;
@@ -217,6 +233,7 @@ function runTimers(list, dt) {
   for (let i = list.length - 1; i >= 0; i--) {
     const tm = list[i];
     if (tm.dead) { list.splice(i, 1); continue; }
+    if (tm.hold && tm.hold()) continue;
     tm.t -= dt;
     if (tm.t <= 0) {
       list.splice(i, 1);
@@ -296,7 +313,9 @@ function makeScroller(extraClass) {
 
   wrap.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.target.closest && e.target.closest('[data-noscroll]')) return;
+    // data-noscroll: presses on that control are its own; ="mouse": only the mouse's (a finger may scroll from it)
+    const ns = e.target.closest ? e.target.closest('[data-noscroll]') : null;
+    if (ns && (ns.dataset.noscroll !== 'mouse' || e.pointerType === 'mouse')) return;
     stopMomentum();
     down = true; drag = false; pid = e.pointerId;
     startY = lastY = e.clientY; startTop = view.scrollTop; lastT = performance.now(); vel = 0;
@@ -334,6 +353,10 @@ function makeScroller(extraClass) {
   wrap.addEventListener('click', (e) => {
     if (performance.now() - Number(wrap.dataset.dragged || 0) < 250) { e.stopPropagation(); e.preventDefault(); }
   }, true);
+  // the "more below" chevron is a hint, not a control (pointer-events: none in hud.css): a drag on the list, the
+  // wheel or the keys scroll. A 44 px target there would sit on the last visible row's controls.
+  more.setAttribute('aria-hidden', 'true');
+  more.setAttribute('role', 'presentation');
   wrap.addEventListener('wheel', (e) => {
     stopMomentum();
     set(view.scrollTop + (e.deltaMode === 1 ? e.deltaY * 28 : e.deltaY));
@@ -410,7 +433,8 @@ function select(s, item, quiet) {
     try { item.focus({ preventScroll: true }); } catch { /* ignore */ }
   }
   if (s.scroller) s.scroller.reveal(item);
-  if (s.onSelect) s.onSelect(item);
+  else if (s.name === 'ending') { try { item.scrollIntoView({ block: 'nearest' }); } catch { /* ignore */ } }
+  if (s.onSelect) s.onSelect(item, quiet);
   if (!quiet) {
     const now = performance.now();
     if (now - S.lastHover > 60) { S.lastHover = now; sfx('ui_hover', 0.5); }
@@ -422,6 +446,8 @@ function moveSel(s, dir) {
   let i = items.indexOf(s.sel);
   i = i < 0 ? (dir > 0 ? 0 : items.length - 1) : (i + dir + items.length) % items.length;
   select(s, items[i]);
+  // keys / pad only (pointers never move the selection this way): a text field takes the keyboard when reached
+  if (items[i]._input) { try { items[i]._input.focus({ preventScroll: true }); } catch { /* ignore */ } }
 }
 function openScreen(s) {
   if (!s || stack.includes(s)) return;
@@ -460,6 +486,9 @@ function closeScreen(s) {
   syncModal();
 }
 function isOpen(s) { return !!s && stack.includes(s); }
+const PANEL_SCREENS = new Set(['menu', 'pause', 'confirm', 'settings', 'how', 'duo']);
+/** A panel over the running night (pause, or settings / how to play / a confirm from it): tutorial cards hold their time. */
+function holdsTut() { return stack.some((x) => x.name === 'pause'); }
 function syncModal() {
   const open = stack.length > 0;
   if (!R) return;
@@ -468,7 +497,17 @@ function syncModal() {
     events.emit('hud:modal', { open, screen: open ? stack[stack.length - 1].name : null });
   }
   R.classList.toggle('has-menu', isOpen(scr.menu));
-  R.dataset.screen = open ? stack[stack.length - 1].name : '';
+  const top = open ? stack[stack.length - 1].name : '';
+  R.dataset.screen = top;
+  // full-screen covers (menu, ending, credits): the game's toasts and tutorial cards wait underneath
+  R.classList.toggle('has-cover', stack.some((x) => x.name === 'ending' || x.name === 'credits' || x.name === 'menu'));
+  // menus and panels (pause — also the duo "On break" one, where the night goes on — settings, how to play, a
+  // confirm): subtitle lines, speaker names and tutorial cards stay beneath them; tutorial cards wait (holdsTut)
+  R.classList.toggle('has-panel', stack.some((x) => PANEL_SCREENS.has(x.name)));
+  // the ending and credits screens carry the makers' signature themselves, and a panel (settings, how to play,
+  // clock in together, a confirm) needs its footer line: the fixed badge (signature.js) steps aside for both.
+  // It stays on the menu and the pause screen themselves.
+  try { document.body.classList.toggle('dg-own-sig', !!top && top !== 'menu' && top !== 'pause'); } catch { /* no body */ }
 }
 
 /** Keyboard / gamepad actions routed to the top screen. */
@@ -502,9 +541,43 @@ function act(action, e) {
     default: return false;
   }
 }
+/** Keys pressed inside a text field (the duo panel's name and code): typing stays typing; only these navigate. */
+function fieldKey(e, field) {
+  const s = stack[stack.length - 1];
+  const row = field.closest && field.closest('[data-nav]');
+  switch (e.code) {
+    case 'Escape':
+      e.preventDefault();
+      field.blur();
+      if (s && row) select(s, row, true);
+      return;
+    case 'Enter': case 'NumpadEnter':
+      e.preventDefault();
+      if (row && row._enter) row._enter();
+      else { field.blur(); if (s) moveSel(s, 1); }
+      return;
+    case 'ArrowUp': case 'ArrowDown': case 'Tab': {
+      e.preventDefault();
+      field.blur();
+      if (s) moveSel(s, (e.code === 'ArrowUp' || (e.code === 'Tab' && e.shiftKey)) ? -1 : 1);
+      return;
+    }
+    default: return;                              // letters, Backspace, arrows left/right: the field's own
+  }
+}
+function isField(el) {
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) && R && R.contains(el);
+}
 function onKeyDown(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (isField(e.target)) { fieldKey(e, e.target); return; }
   if (!stack.length) { if (S.bell && bellKey(e)) e.preventDefault(); return; }
+  // a text field's row is selected (by the mouse) and a letter is typed: it goes into the field
+  const top = stack[stack.length - 1];
+  if (top.sel && top.sel._input && e.key && e.key.length === 1 && e.key !== ' ' && !e.repeat) {
+    try { top.sel._input.focus({ preventScroll: true }); } catch { /* ignore */ }
+    return;
+  }
   const action = KEYMAP[e.code];
   if (!action) return;
   if (e.repeat && !REPEATABLE[action]) { e.preventDefault(); return; }
@@ -609,7 +682,16 @@ function buildGameLayer() {
   add(D.clockFace, D.clockCells[0], D.clockCells[1], D.clockC, D.clockCells[2], D.clockCells[3], D.clockText);
   add(D.clock, D.clockFace);
   D.items = h('ul', 'dg-items');
-  add(tr, D.clock);
+  // duo: the partner's name (setPartner)
+  D.partner = h('div', 'dg-partner');
+  D.partnerName = h('span', 'dg-partner__name');
+  D.partnerState = h('span', 'dg-partner__state');
+  add(D.partner, h('i', 'dg-partner__dot'), D.partnerName, D.partnerState);
+  // a small control that belongs in this corner (the ending's Skip chip, hud.cornerSlot()): under the clock, never on it
+  D.trSlot = h('div', 'dg-tr__slot');
+  add(tr, D.clock, D.trSlot, D.partner);
+  D.pings = h('div', 'dg-pings');
+  D.lockHint = add(h('div', 'dg-lockhint'), h('span', null, 'Click to look around'));
 
   D.reticle = h('div', 'dg-reticle');
   D.reticle.dataset.mode = 'dot';
@@ -627,9 +709,10 @@ function buildGameLayer() {
   D.wayMark = h('i', 'dg-way__mark');
   D.wayLabel = h('span', 'dg-way__label');
   D.wayDist = h('span', 'dg-way__dist');
-  add(D.way, D.wayArrow, D.wayMark, add(h('div', 'dg-way__text'), D.wayLabel, D.wayDist));
+  D.wayText = h('div', 'dg-way__text');
+  add(D.way, D.wayArrow, D.wayMark, add(D.wayText, D.wayLabel, D.wayDist));
 
-  add(g, tl, tr, D.items, D.way, D.reticle, D.prompt, D.stamina);
+  add(g, tl, tr, D.items, D.way, D.pings, D.reticle, D.prompt, D.stamina, D.lockHint);
 
   D.toasts = h('div', 'dg-toasts');
 
@@ -718,7 +801,8 @@ function buildMenu() {
   const door = h('div', 'dg-door');
   door.setAttribute('aria-hidden', 'true');
   add(door, h('i', 'dg-door__leaf'), h('i', 'dg-door__light'), h('i', 'dg-door__spill'));
-  add(logo, add(h('div', 'dg-logo__mark'), title, door), h('p', 'dg-tagline', 'You work nights. There is one rule.'));
+  D.tagline = h('p', 'dg-tagline', TAGLINE);
+  add(logo, add(h('div', 'dg-logo__mark'), title, door), D.tagline);
 
   const list = D.menuList = h('nav', 'dg-menu__list');
   // "Continue — Night n" (only with a save) → ui continue.  "Clock in" → ui start (a new week; asks first if one is running).
@@ -726,10 +810,11 @@ function buildMenu() {
   D.miContinueNote = h('span', 'dg-item__note');
   D.miContinue.appendChild(D.miContinueNote);
   D.miNew = navItem('Clock in', onNewGame);
+  D.miDuo = navItem('Clock in together', () => openDuo());
   D.miSettings = navItem('Settings', () => openSettings());
   D.miHow = navItem('How to play', () => openHowTo());
   D.miCredits = navItem('Credits', () => { hud.showCredits(); });
-  add(list, D.miContinue, D.miNew, D.miSettings, D.miHow, D.miCredits);
+  add(list, D.miContinue, D.miNew, D.miDuo, D.miSettings, D.miHow, D.miCredits);
 
   const foot = h('div', 'dg-menu__foot');
   D.menuEndings = h('div', 'dg-menu__endings');
@@ -764,21 +849,33 @@ function buildPause() {
   add(D.pauseTask, h('div', 'dg-pause__tasklabel', 'Current task'), D.pauseTaskText);
   const list = h('nav', 'dg-pause__list');
   D.piResume = navItem('Resume', () => ui('resume'));
-  add(list,
-    D.piResume,
-    navItem('Settings', () => openSettings()),
-    navItem('Controls', () => openHowTo()),
-    navItem('Restart night', async () => {
-      if (await confirmBox({ title: 'Restart the night?', text: 'You will start this shift again from the beginning.', yes: 'Restart', no: 'Cancel' })) {
-        dropNote();          // whatever the old night left on screen goes with it
-        reset();
-        ui('restart');
-      }
-    }),
-    navItem('Quit to menu', async () => {
-      if (await confirmBox({ title: 'Quit to the menu?', text: 'Anything since your last checkpoint will be lost.', yes: 'Quit', no: 'Cancel' })) ui('quit');
-    }));
-  add(inner, add(h('div', 'dg-pause__head'), h('h2', 'dg-h', 'Paused'), D.pauseSub), list, D.pauseTask);
+  // duo (setPauseMode): the night goes on behind this menu; only the host may restart
+  D.piRestart = navItem('Restart night', async () => {
+    if (S.pauseMode.duo && S.pauseMode.isGuest) return;
+    const duo = S.pauseMode.duo;
+    if (await confirmBox({
+      title: 'Restart the night?',
+      text: duo ? 'You will both start this shift again from the beginning.' : 'You will start this shift again from the beginning.',
+      yes: 'Restart', no: 'Cancel',
+    })) {
+      dropNote();          // whatever the old night left on screen goes with it
+      reset();
+      ui('restart');
+    }
+  });
+  D.piRestartNote = h('span', 'dg-item__note dg-item__note--why');
+  D.piRestart.appendChild(D.piRestartNote);
+  D.piQuit = navItem('Quit to menu', async () => {
+    const duo = S.pauseMode.duo;
+    if (await confirmBox(duo
+      ? { title: 'Leave the ward?', text: 'Your partner will carry on the shift alone.', yes: 'Leave', no: 'Stay' }
+      : { title: 'Quit to the menu?', text: 'Anything since your last checkpoint will be lost.', yes: 'Quit', no: 'Cancel' })) ui('quit');
+  });
+  add(list, D.piResume, navItem('Settings', () => openSettings()), navItem('Controls', () => openHowTo()), D.piRestart, D.piQuit);
+  D.pauseTitle = h('h2', 'dg-h', 'Paused');
+  D.pauseNote = h('div', 'dg-pause__note');
+  D.pauseNote.hidden = true;
+  add(inner, add(h('div', 'dg-pause__head'), D.pauseTitle, D.pauseSub, D.pauseNote), list, D.pauseTask);
   add(p, inner);
   makeScreen('pause', p, {
     back: () => ui('resume'),
@@ -842,7 +939,7 @@ function flushSave() {
 function sliderRow(key, label, min, max, step, fmt, hint) {
   const row = rowBase(key, label, hint);
   const track = h('div', 'dg-slider');
-  track.dataset.noscroll = '';
+  track.dataset.noscroll = 'mouse';      // a finger may still scroll the list from here (vertical swipe)
   const val = h('span', 'dg-row__val');
   add(track, h('i', 'dg-slider__fill'), h('i', 'dg-slider__knob'));
   add(row.ctl, track, val);
@@ -869,15 +966,38 @@ function sliderRow(key, label, min, max, step, fmt, hint) {
     const pad = 9;   // half the knob, so the ends are reachable
     set(min + clamp01((x - r.left - pad) / Math.max(1, r.width - pad * 2)) * (max - min), false);
   };
-  track.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+  // A finger that lands on the track has not chosen yet: sideways drags the knob, up/down scrolls the list (the
+  // scroller sees the press too — data-noscroll="mouse"), a still tap sets the value where it lands. The mouse
+  // grabs the knob at once, as before.
+  let pend = null;
+  const grab = (e) => {
     dragging = true;
     try { track.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     fromX(e.clientX);
     e.preventDefault();
+  };
+  track.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') { if (e.button === 0) grab(e); return; }
+    pend = { id: e.pointerId, x: e.clientX, y: e.clientY };
   });
-  track.addEventListener('pointermove', (e) => { if (dragging) { fromX(e.clientX); e.preventDefault(); } });
-  const up = () => { if (dragging) { dragging = false; queueSave(true); sfx('ui_click', 0.6); } };
+  track.addEventListener('pointermove', (e) => {
+    if (dragging) { fromX(e.clientX); e.preventDefault(); e.stopPropagation(); return; }
+    if (!pend || e.pointerId !== pend.id) return;
+    const dx = Math.abs(e.clientX - pend.x), dy = Math.abs(e.clientY - pend.y);
+    if (dx > 8 && dx > dy * 1.2) { pend = null; grab(e); e.stopPropagation(); }   // the list never sees this drag
+    else if (dy > 7) pend = null;                                                    // the list's: a scroll
+  });
+  const up = (e) => {
+    if (pend && e && e.type === 'pointerup' && e.pointerId === pend.id) {
+      pend = null;
+      fromX(e.clientX);
+      queueSave(true);
+      sfx('ui_click', 0.6);
+      return;
+    }
+    pend = null;
+    if (dragging) { dragging = false; queueSave(true); sfx('ui_click', 0.6); }
+  };
   track.addEventListener('pointerup', up);
   track.addEventListener('pointercancel', up);
   row.el._adjust = (dir) => { set(G.settings[key] + dir * step, true); sfx('ui_hover', 0.5); };
@@ -970,6 +1090,8 @@ function buildSettings() {
     sliderRow('sensitivity', 'Look sensitivity', 0.3, 2.5, 0.1, (v) => v.toFixed(1) + '\u00d7', 'How fast the view turns.'),
     toggleRow('invertY', 'Invert look', 'Push up to look down.'),
     toggleRow('headBob', 'Head bob', 'Camera sway while you walk. Turn it off if it makes you queasy.'),
+    choiceRow('jumpscares', 'Jumpscares', [['off', 'Off'], ['normal', 'Normal'], ['more', 'More']],
+      'Sudden scares that can come at any time between the story\u2019s own. Off leaves only the story. More: you were warned.'),
     toggleRow('reduceFlashes', 'Reduce flashes', 'Softens lightning, flicker and the blackout.'),
     toggleRow('waypoints', 'Waypoint diamonds', 'Small markers with a distance for places you are needed.'),
     ('vibrate' in navigator || G.isTouch) ? toggleRow('vibration', 'Vibration', 'A pulse in the hand at certain moments, on phones that support it.') : null,
@@ -1057,7 +1179,6 @@ function buildHowTo() {
     [['E', or, zone('Left click')], 'Use what you are looking at: doors, switches, papers.'],
     [['F'], 'Torch.'],
     [['Shift'], 'Hold to run. You tire quickly.'],
-    [['C'], 'Crouch.'],
     [['Esc', or, 'P'], 'Pause.'],
   ], 'If the mouse cannot be captured, hold the mouse button and drag to look, or turn with the left and right arrows.');
 
@@ -1086,12 +1207,22 @@ function buildHowTo() {
       h('li', null, 'Lamps above the doors show where you\'re needed.'),
       h('li', null, 'When something can be used, the dot in the middle of the screen opens up. Some things you hold.'),
       h('li', null, 'Read what you find.'),
-      h('li', null, 'Wear headphones. Listen.')));
+      h('li', null, 'Wear headphones. Listen.'),
+      h('li', null, 'Sudden scares can come at any time. Settings \u203a Jumpscares turns them off, or up.')));
+
+  const duo = h('section', 'dg-how__group dg-how__duo');
+  add(duo, h('h3', 'dg-how__title', 'Playing together'),
+    add(h('ul', 'dg-how__list'),
+      h('li', null, 'Choose \u201cClock in together\u201d. One of you starts a ward and reads out its four-letter code; the other joins with it.'),
+      h('li', null, 'Either of you can do any task. What one of you finishes is done for both.'),
+      h('li', null, 'Use with nothing in front of you to leave a marker where you are looking. Your partner sees it for a moment.'),
+      h('li', null, 'The ward doesn\u2019t stop for you: pausing does not freeze the night.'),
+      h('li', null, 'Not everything you see, they see.')));
 
   const grid = h('div', 'dg-how__grid');
   const last = add(h('div', 'dg-how__stack'), pad, tips);
-  if (G.isTouch) add(grid, touch, desk, last);
-  else add(grid, desk, touch, last);
+  if (G.isTouch) add(grid, touch, desk, last, duo);
+  else add(grid, desk, touch, last, duo);
   add(p.body, intro, grid);
   const s = makeScreen('how', p.el, {
     back: () => closeScreen(scr.how),
@@ -1110,6 +1241,377 @@ function buildHowTo() {
 function openHowTo() {
   openScreen(scr.how);
   scr.how.sc.refresh();
+}
+
+/* ------------------------------------------------------ build: duo panel */
+
+// "Clock in together". The panel shows state and emits ui events (duo:host / duo:join / duo:start / duo:leave);
+// net.js does the networking and drives the panel back through hud.duo.set(). Without net.js the panel still
+// works: it says playing together is not available instead of waiting for ever.
+const DUO_PHASES = ['idle', 'hosting', 'joining', 'lobby', 'starting', 'error'];
+const DUO = {
+  phase: 'idle', view: 'idle',       // view = the phase, or 'join' (code entry) while idle
+  code: null, me: null, peer: null, isHost: false, error: '', canContinue: false, continueNight: 0,
+  answered: 0,                        // performance.now() of the last hud.duo.set()
+  watch: null, notice: '',
+  last: null,                         // the last connection attempt { action: 'duo:host'|'duo:join', code } — Try again repeats it
+  noRetry: false,                     // this error cannot be retried (Try again goes back to the Start / Join choice)
+};
+
+function cleanName(v) {
+  return String(v == null ? '' : v).replace(/[^A-Za-z0-9 ]+/g, '').replace(/\s{2,}/g, ' ').replace(/^\s+/, '').slice(0, 12);
+}
+function cleanCode(v) { return String(v == null ? '' : v).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); }
+function loadName() { try { return cleanName(localStorage.getItem(NAME_KEY) || '').trim(); } catch { return ''; } }
+function saveName(n) { try { localStorage.setItem(NAME_KEY, n); } catch { /* private mode */ } }
+function duoName() {
+  const n = cleanName(D.duoName.value).trim();
+  saveName(n);
+  return n || NAME_DEFAULT;
+}
+function nameOf(x) { return cleanName(x && typeof x === 'object' ? x.name : x).trim(); }
+
+function makeInput({ max, placeholder = '', cap = 'off', enter = 'next', label = '' }) {
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.className = 'dg-input';
+  inp.maxLength = max;
+  inp.placeholder = placeholder;
+  inp.autocomplete = 'off';
+  inp.spellcheck = false;
+  inp.setAttribute('autocapitalize', cap);
+  inp.setAttribute('autocorrect', 'off');
+  inp.setAttribute('enterkeyhint', enter);
+  if (label) inp.setAttribute('aria-label', label);
+  inp.dataset.noscroll = '';
+  return inp;
+}
+/** A selectable row holding a text field: reached by keys it takes the keyboard; a tap focuses the field. */
+function fieldRow(label, control, input, cls) {
+  const row = h('div', 'dg-field' + (cls ? ' ' + cls : ''));
+  row.dataset.nav = '';
+  row.dataset.noscroll = '';
+  row.tabIndex = -1;
+  row._input = input;
+  add(row, h('i', 'dg-item__mark'), h('span', 'dg-field__label', label), control);
+  row.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (document.activeElement !== input) { try { input.focus({ preventScroll: true }); } catch { /* ignore */ } }
+  });
+  input.addEventListener('focus', () => {
+    row.classList.add('is-focus');
+    const s = scr.duo;
+    if (s && isOpen(s) && s.sel !== row) select(s, row, true);
+    // a phone keyboard takes half the screen: keep the field in sight
+    afterReal(0.35, () => { if (s && s.scroller && document.activeElement === input) s.scroller.reveal(row); });
+  });
+  input.addEventListener('blur', () => row.classList.remove('is-focus'));
+  return row;
+}
+function btnRow(...kids) { return add(h('div', 'dg-duo__btns'), ...kids); }
+
+function buildDuo() {
+  const p = panelShell('duo', 'Clock in together', () => duoBack());
+  D.duo = p.el;
+  const body = h('div', 'dg-duo');
+  D.duoLead = h('p', 'dg-duo__lead', 'The night shift, two of you, each on your own device. One starts a ward; the other joins it with its code.');
+
+  D.duoName = makeInput({ max: 12, placeholder: NAME_DEFAULT, cap: 'words', enter: 'next', label: 'Your name' });
+  D.duoName.value = loadName();
+  D.duoName.addEventListener('input', () => {
+    const v = cleanName(D.duoName.value);
+    if (v !== D.duoName.value) D.duoName.value = v;
+  });
+  D.duoName.addEventListener('change', () => saveName(cleanName(D.duoName.value).trim()));
+  D.duoNameRow = fieldRow('Your name', add(h('div', 'dg-field__box'), D.duoName), D.duoName, 'dg-field--name');
+
+  const V = D.duoViews = {};
+  const view = (name, ...kids) => { const v = add(h('div', 'dg-duo__view dg-duo__view--' + name), ...kids); v.hidden = true; V[name] = v; return v; };
+
+  // idle: start or join
+  D.duoHost = navItem('Start a ward', () => duoHost());
+  D.duoHost.appendChild(h('span', 'dg-item__note', 'get a code'));
+  D.duoJoinOpen = navItem('Join a ward', () => duoView('join', true));
+  D.duoJoinOpen.appendChild(h('span', 'dg-item__note', 'have a code'));
+  view('idle', add(h('nav', 'dg-duo__list'), D.duoHost, D.duoJoinOpen));
+
+  // join: four big letters
+  D.duoCode = makeInput({ max: 9, cap: 'characters', enter: 'go', label: 'Ward code' });
+  D.duoCodeBoxes = [];
+  const boxes = h('div', 'dg-code');
+  boxes.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 4; i++) { const b = h('b', 'dg-code__c'); D.duoCodeBoxes.push(b); boxes.appendChild(b); }
+  D.duoCodeRow = fieldRow('Ward code', add(h('div', 'dg-code__wrap'), boxes, D.duoCode), D.duoCode, 'dg-field--code');
+  D.duoCodeRow._enter = () => duoJoin();
+  D.duoCode.addEventListener('input', () => {
+    const v = cleanCode(D.duoCode.value);
+    if (v !== D.duoCode.value) D.duoCode.value = v;
+    if (DUO.notice) duoNotice('');
+    paintCode();
+  });
+  const caretEnd = () => { const n = D.duoCode.value.length; try { D.duoCode.setSelectionRange(n, n); } catch { /* ignore */ } paintCode(); };
+  D.duoCode.addEventListener('focus', caretEnd);
+  D.duoCode.addEventListener('click', caretEnd);
+  D.duoCode.addEventListener('keyup', paintCode);
+  D.duoCode.addEventListener('blur', paintCode);
+  D.duoJoin = navItem('Join', () => duoJoin(), 'dg-item--inline dg-item--go');
+  D.duoJoinBack = navItem('Back', () => duoView('idle'), 'dg-item--inline');
+  view('join', D.duoCodeRow, btnRow(D.duoJoinBack, D.duoJoin));
+
+  // hosting: the code to read out
+  D.duoCodeBig = h('div', 'dg-duo__code');
+  D.duoHostMsg = h('p', 'dg-duo__msg');
+  D.duoHostCancel = navItem('Cancel', () => duoLeave(), 'dg-item--inline');
+  view('hosting', h('div', 'dg-duo__label', 'Your ward code'), D.duoCodeBig, D.duoHostMsg, btnRow(D.duoHostCancel));
+
+  // joining
+  D.duoJoinMsg = h('p', 'dg-duo__msg is-wait');
+  D.duoJoinCancel = navItem('Cancel', () => duoLeave(), 'dg-item--inline');
+  view('joining', D.duoJoinMsg, btnRow(D.duoJoinCancel));
+
+  // lobby: both names, the host clocks in
+  D.duoRoster = h('ul', 'dg-duo__roster');
+  D.duoLobbyMsg = h('p', 'dg-duo__msg');
+  D.duoCont = navItem('Continue', () => duoStart(true));
+  D.duoContNote = h('span', 'dg-item__note');
+  D.duoCont.appendChild(D.duoContNote);
+  D.duoStart = navItem('Clock in', () => duoStart(false));
+  D.duoLeave = navItem('Leave the ward', () => duoLeave(), 'dg-item--small');
+  view('lobby', h('div', 'dg-duo__label', 'On shift tonight'), D.duoRoster, D.duoLobbyMsg,
+    add(h('nav', 'dg-duo__list'), D.duoCont, D.duoStart, D.duoLeave));
+
+  // starting
+  D.duoStartLeave = navItem('Leave', () => duoLeave(), 'dg-item--inline');
+  view('starting', h('p', 'dg-duo__msg is-wait', 'Clocking in'), btnRow(D.duoStartLeave));
+
+  // error
+  D.duoErr = h('p', 'dg-duo__err');
+  D.duoRetry = navItem('Try again', () => duoRetry(), 'dg-item--inline');
+  // the panel's own "< Back" (header, Esc, B) closes it from here; one Back is enough
+  view('error', D.duoErr, btnRow(D.duoRetry));
+
+  D.duoNoticeEl = h('p', 'dg-duo__notice');
+  D.duoNoticeEl.setAttribute('role', 'status');
+  add(body, D.duoLead, D.duoNameRow, V.idle, V.join, V.hosting, V.joining, V.lobby, V.starting, V.error, D.duoNoticeEl);
+  p.body.appendChild(body);
+  D.duoHint = h('div', 'dg-panel__hint');
+  p.foot.appendChild(D.duoHint);
+  const s = makeScreen('duo', p.el, {
+    back: () => duoBack(),
+    scroller: p.sc,
+    initial: () => duoInitial(),
+  });
+  s.sc = p.sc;
+}
+
+function paintCode() {
+  const v = D.duoCode.value;
+  const focus = document.activeElement === D.duoCode;
+  for (let i = 0; i < 4; i++) {
+    const b = D.duoCodeBoxes[i];
+    b.textContent = v[i] || '';
+    b.classList.toggle('is-next', focus && (i === v.length || (v.length === 4 && i === 3)));
+  }
+  D.duoCodeRow.classList.toggle('is-full', v.length === 4);
+}
+function duoNotice(text) {
+  DUO.notice = text || '';
+  if (D.duoNoticeEl) D.duoNoticeEl.textContent = DUO.notice;
+}
+function duoInitial() {
+  switch (DUO.view) {
+    case 'join': return D.duoCodeRow;
+    case 'hosting': return D.duoHostCancel;
+    case 'joining': return D.duoJoinCancel;
+    case 'lobby': return DUO.isHost ? (DUO.canContinue ? D.duoCont : D.duoStart) : D.duoLeave;
+    case 'starting': return D.duoStartLeave;
+    case 'error': return D.duoRetry;
+    default: return D.duoHost;
+  }
+}
+function duoRender() {
+  if (!D.duo) return;
+  const v = DUO.view;
+  for (const k of Object.keys(D.duoViews)) D.duoViews[k].hidden = k !== v;
+  const editing = v === 'idle' || v === 'join';
+  D.duoNameRow.hidden = !editing;
+  D.duoLead.hidden = !editing;
+  D.duo.dataset.view = v;
+  let hint = '';
+  if (v === 'idle') hint = 'You each need the game open on your own phone or computer, and the internet.';
+  else if (v === 'join') { hint = 'Letters only. Spaces and capitals don\u2019t matter.'; paintCode(); }
+  else if (v === 'hosting') {
+    D.duoCodeBig.textContent = '';
+    const code = cleanCode(DUO.code);
+    D.duoCodeBig.classList.toggle('is-wait', !code);
+    for (let i = 0; i < 4; i++) D.duoCodeBig.appendChild(h('span', null, code[i] || '\u00b7'));
+    D.duoCodeBig.setAttribute('aria-label', code ? 'Ward code ' + code.split('').join(' ') : 'Opening a ward');
+    D.duoHostMsg.textContent = code ? 'Read it out to your partner. Waiting for them to join' : 'Opening a ward';
+    D.duoHostMsg.classList.add('is-wait');
+    hint = 'Keep this screen open until your partner is in.';
+  } else if (v === 'joining') {
+    const code = cleanCode(DUO.code);
+    D.duoJoinMsg.textContent = code ? 'Looking for ward ' + code : 'Looking for the ward';
+    hint = 'If nothing happens, check the code with your partner.';
+  } else if (v === 'lobby') {
+    const me = nameOf(DUO.me) || duoName();
+    const peer = nameOf(DUO.peer);
+    D.duoRoster.textContent = '';
+    const row = (name, role, you, on) => {
+      const li = h('li', 'dg-duo__who' + (on ? ' is-on' : ''));
+      add(li, h('i', 'dg-duo__dot'), h('span', 'dg-duo__name', name || '\u2026'), you ? h('span', 'dg-duo__you', 'you') : null,
+        h('span', 'dg-duo__role', role));
+      D.duoRoster.appendChild(li);
+    };
+    row(me, DUO.isHost ? 'host' : 'guest', true, true);
+    row(peer || 'waiting', DUO.isHost ? 'guest' : 'host', false, !!peer);
+    D.duoStart.hidden = !DUO.isHost;
+    D.duoCont.hidden = !(DUO.isHost && DUO.canContinue);
+    const n = DUO.continueNight | 0;
+    D.duoCont.querySelector('.dg-item__label').textContent = n >= 1 ? 'Continue \u2014 Night ' + n : 'Continue';
+    D.duoContNote.textContent = n >= 1 && n <= DAYS.length ? DAYS[n - 1] : '';
+    D.duoStart.querySelector('.dg-item__label').textContent = DUO.canContinue ? 'Clock in \u2014 Monday' : 'Clock in';
+    D.duoLobbyMsg.textContent = DUO.isHost ? '' : 'Waiting for ' + (peer || 'the host') + ' to clock in';
+    D.duoLobbyMsg.classList.toggle('is-wait', !DUO.isHost);
+    D.duoLobbyMsg.hidden = DUO.isHost;
+    hint = DUO.isHost ? 'When you clock in, you both start.' : 'The host clocks in for both of you.';
+  } else if (v === 'error') {
+    D.duoErr.textContent = DUO.error ? String(DUO.error) : 'Something went wrong.';
+    D.duoRetry.querySelector('.dg-item__label').textContent = duoCanRetry() ? 'Try again' : 'Start again';
+    hint = 'You can always clock in alone from the title screen.';
+  } else if (v === 'starting') {
+    hint = '';
+  }
+  D.duoHint.textContent = hint;
+  duoNotice(DUO.notice);
+  if (scr.duo && scr.duo.sc) scr.duo.sc.refresh();
+}
+/** Switch view and put the selection where it belongs. focusField: a tap on "Join a ward" brings up the keyboard. */
+function duoView(v, focusField) {
+  const was = DUO.view;
+  DUO.view = v;
+  if (v !== 'join' && v !== 'idle') DUO.phase = v;
+  if (was !== v) duoNotice('');
+  duoRender();
+  const s = scr.duo;
+  if (!s || !isOpen(s)) return;
+  if (was !== v && s.sc) s.sc.to(0);
+  const want = duoInitial();
+  const items = itemsOf(s);
+  select(s, items.includes(want) ? want : items[0] || null, true);
+  if (focusField && v === 'join') { try { D.duoCode.focus({ preventScroll: true }); } catch { /* ignore */ } }
+  else if (document.activeElement && document.activeElement.tagName === 'INPUT' && D.duo.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
+}
+/** Emit an action that net.js must answer; if nothing answers, say so rather than wait for ever. */
+function duoAsk(action, extra, phase, seconds) {
+  DUO.error = '';
+  DUO.phase = phase;
+  if (phase === 'joining') DUO.code = extra.code;
+  if (phase === 'hosting') DUO.code = null;
+  if (phase === 'hosting' || phase === 'joining') DUO.last = { action, code: phase === 'joining' ? extra.code : null };
+  DUO.noRetry = false;
+  const t0 = performance.now();
+  DUO.watch = cancel(DUO.watch);
+  duoView(phase);
+  DUO.watch = afterReal(G.net ? seconds : 2.5, () => {
+    DUO.watch = null;
+    if (DUO.phase !== phase || !isOpen(scr.duo)) return;
+    if (phase === 'starting') {
+      if (G.state !== 'menu') return;
+      duoView('lobby');
+      duoNotice('The shift didn\u2019t start. Try again.');
+      return;
+    }
+    if (DUO.answered >= t0) return;
+    DUO.noRetry = !G.net;
+    DUO.error = G.net
+      ? 'No answer from the ward. Check your connection and try again.'
+      : 'Playing together isn\u2019t available in this copy of the game. You can still clock in on your own.';
+    duoView('error');
+  });
+  ui(action, extra);
+}
+function duoHost() {
+  const name = duoName();
+  duoAsk('duo:host', { name }, 'hosting', 25);
+}
+function duoJoin() {
+  const code = cleanCode(D.duoCode.value);
+  if (code.length < 4) {
+    duoNotice('A ward code is four letters.');
+    D.duoCodeRow.classList.remove('is-shake');
+    void D.duoCodeRow.offsetWidth;
+    D.duoCodeRow.classList.add('is-shake');
+    try { D.duoCode.focus({ preventScroll: true }); } catch { /* ignore */ }
+    return;
+  }
+  D.duoCode.blur();
+  duoAsk('duo:join', { code, name: duoName() }, 'joining', 25);
+}
+function duoStart(cont) {
+  if (!DUO.isHost || DUO.phase !== 'lobby') return;
+  duoAsk('duo:start', { cont: !!cont }, 'starting', 20);
+}
+function duoLeave() {
+  DUO.watch = cancel(DUO.watch);
+  const was = DUO.phase;
+  DUO.phase = 'idle';
+  DUO.code = null; DUO.peer = null; DUO.isHost = false; DUO.error = '';
+  if (was !== 'idle' && was !== 'error') ui('duo:leave');
+  duoView('idle');
+}
+function duoCanRetry() { return !DUO.noRetry && !!DUO.last && (DUO.last.action === 'duo:host' || cleanCode(DUO.last.code).length === 4); }
+/** Try again: repeat the last host / join (net.js leaves any half-open attempt first); otherwise back to the choice. */
+function duoRetry() {
+  DUO.watch = cancel(DUO.watch);
+  DUO.error = '';
+  if (duoCanRetry()) {
+    if (DUO.last.action === 'duo:host') duoHost();
+    else duoAsk('duo:join', { code: cleanCode(DUO.last.code), name: duoName() }, 'joining', 25);
+    return;
+  }
+  DUO.phase = 'idle';
+  duoView('idle');
+}
+function duoBack() {
+  if (DUO.view === 'join') { duoView('idle'); return; }
+  if (DUO.phase === 'hosting' || DUO.phase === 'joining' || DUO.phase === 'lobby' || DUO.phase === 'starting') { duoLeave(); return; }
+  closeDuo();
+}
+function openDuo() {
+  if (!R) return;
+  if (DUO.phase === 'error' || DUO.phase === 'idle') { DUO.phase = 'idle'; DUO.view = DUO.view === 'join' ? 'join' : 'idle'; }
+  duoRender();
+  if (!isOpen(scr.duo)) openScreen(scr.duo);
+  scr.duo.sc.refresh();
+}
+function closeDuo() {
+  if (!scr.duo) return;
+  if (document.activeElement && D.duo.contains(document.activeElement)) { try { document.activeElement.blur(); } catch { /* ignore */ } }
+  closeScreen(scr.duo);
+}
+/** hud.duo.set: net.js reports the state of the ward. Any field may be left out. */
+function duoSet(o = {}) {
+  if (!R || !o || typeof o !== 'object') return;
+  DUO.answered = performance.now();
+  for (const k of ['code', 'me', 'peer', 'isHost', 'error', 'canContinue', 'continueNight']) if (k in o) DUO[k] = o[k];
+  DUO.isHost = !!DUO.isHost;
+  DUO.canContinue = !!DUO.canContinue;
+  if (o.phase && DUO_PHASES.includes(o.phase)) {
+    // what Try again repeats (also when net.js began the attempt itself, e.g. the ?duo= test query)
+    if (o.phase === 'hosting') DUO.last = { action: 'duo:host', code: null };
+    else if (o.phase === 'joining' && cleanCode(DUO.code).length === 4) DUO.last = { action: 'duo:join', code: cleanCode(DUO.code) };
+    DUO.noRetry = o.phase === 'error' && o.retry === false;
+    if (o.phase !== DUO.phase && o.phase !== 'starting') DUO.watch = cancel(DUO.watch);
+    if (o.phase === 'lobby' && DUO.phase !== 'lobby') sfx('ui_click', 0.8);
+    DUO.phase = o.phase;
+    // notice: a line in the panel (net.js: "Lala left the ward."); set after the view switch, which clears it
+    if (!(o.phase === 'idle' && DUO.view === 'join')) { duoView(o.phase); if ('notice' in o) duoNotice(o.notice); return; }
+  }
+  if ('notice' in o) DUO.notice = o.notice || '';
+  duoRender();
 }
 
 /* ------------------------------------------------------------ build: notes */
@@ -1244,6 +1746,11 @@ function onLockedMouseDown(e) {
 // Esc is swallowed by the browser while the mouse is captured; input.js tells us the lock went instead.
 function onPointerLock(e) {
   if (e && e.locked === false && e.byUser) closeReader(true);
+  // the browser will not capture the mouse here (an embedded preview, a policy): say how to look instead, once
+  if (e && e.denied && !S.lockToast && G.state === 'playing') {
+    S.lockToast = true;
+    hud.toast('The mouse can\u2019t be captured here. Hold the left button and drag to look.', 6);
+  }
 }
 
 /**
@@ -1275,7 +1782,8 @@ function buildEnding() {
   D.endTitle = h('h2', 'dg-ending__title');
   D.endLines = h('div', 'dg-ending__lines');
   D.endBtns = h('div', 'dg-ending__btns');
-  add(inner, h('i', 'dg-ending__sliver'), D.endSub, D.endTitle, h('i', 'dg-ending__rule'), D.endLines, D.endBtns);
+  D.endSig = h('div', 'dg-ending__sig');
+  add(inner, h('i', 'dg-ending__sliver'), D.endSub, D.endTitle, h('i', 'dg-ending__rule'), D.endLines, D.endBtns, D.endSig);
   add(e, inner);
   e.addEventListener('click', () => endingSkip());
   makeScreen('ending', e, {
@@ -1361,12 +1869,13 @@ export function initHud(root) {
   buildPause();
   buildSettings();
   buildHowTo();
+  buildDuo();
   buildConfirm();
 
   // paint order = DOM order
   add(U, D.slats, D.threat);
   add(R, D.game, D.bell, D.tut, D.toasts, D.subs, D.card, D.flash, D.terminal, D.clipping, D.note, D.ending, D.credits,
-    D.menu, D.pause, D.settings, D.how, D.confirm, D.rotate, D.debug);
+    D.menu, D.duo, D.pause, D.settings, D.how, D.confirm, D.rotate, D.debug);
 
   hud.settingsPanel.el = D.settings;
   S.touch = null;
@@ -1407,6 +1916,7 @@ export function initHud(root) {
   grab('render', './render.js');
   grab('input', './input.js');
   grab('audio', './audio.js');
+  grab('sig', './signature.js');
 
   S.last = performance.now();
   const watchdog = () => {
@@ -1430,6 +1940,7 @@ function syncTouch() {
   D.prompt.classList.toggle('is-on', !!S.prompt && !t);
   if (S.term) paintTerminalHint();
   if (S.clip) paintClippingHint();
+  updateItemsW();
 }
 
 function onState({ state, prev }) {
@@ -1443,8 +1954,19 @@ function onState({ state, prev }) {
 }
 function onResize() {
   for (const s of stack) if (s.scroller) s.scroller.refresh();
+  updateItemsW();
   S.wpMode = '';
   if (S.term) measureTerminal();
+}
+
+/** Desktop: the mouse is not captured during play (the browser refused for a moment): say how to get it back. */
+function updateLockHint(dt) {
+  const inp = mods.input && mods.input.input;
+  const want = !!inp && !G.isTouch && G.state === 'playing' && !stack.length && !S.bell && S.visible &&
+    inp.mode === 'mouse' && !inp.locked && !inp.fallback;
+  S.lockHintT = want ? S.lockHintT + dt : 0;
+  const on = S.lockHintT > 0.9;
+  if (on !== !!S.lockHintOn) { S.lockHintOn = on; D.lockHint.classList.toggle('is-on', on); }
 }
 
 function tick() {
@@ -1461,6 +1983,8 @@ function tick() {
   syncTouch();
   updateStamina(dt);
   updateWaypoint();
+  if (S.pings.length) updatePings(dt);
+  updateLockHint(dt);
   if (stack.length) pollPad(dt);
   else if (S.bell) pollBell();
   if (G.isTouch && G.state === 'playing' && S.rotateT < 8) {
@@ -1494,9 +2018,11 @@ function showMenu({ canContinue = false, endings = [], night = 0 } = {}) {
   if (isOpen(scr.confirm)) confirmDone(false);
   closeScreen(scr.settings);
   closeScreen(scr.how);
+  closeDuo();
   closeScreen(scr.pause);
   dropNote();
   hideEnding(true);
+  if (DUO.phase === 'starting') { DUO.watch = cancel(DUO.watch); DUO.phase = DUO.view = (G.net && G.net.duo) ? 'lobby' : 'idle'; }
   if (S.credits) creditsDone(true);
   reset();
 
@@ -1537,6 +2063,7 @@ function hideMenu() {
     if (isOpen(scr.confirm)) confirmDone(false);
     closeScreen(scr.settings);
     closeScreen(scr.how);
+    closeDuo();
     if (S.credits) creditsDone(true);
     closeScreen(scr.menu);
   }
@@ -2018,6 +2545,19 @@ function setItems(items) {
   }
   S.itemKeys = keys;
   D.items.classList.toggle('is-on', list.length > 0);
+  updateItemsW();
+}
+/** Desktop: subtitles keep clear of the held-item column bottom-left (css: .has-items, --items-w). */
+function updateItemsW() {
+  if (!R) return;
+  const on = D.items.classList.contains('is-on') && !S.touch;
+  R.classList.toggle('has-items', on);
+  if (on) R.style.setProperty('--items-w', Math.ceil(D.items.getBoundingClientRect().width) + 'px');
+  // desktop call bell (bottom-right): how far in from the right edge it reaches (css: .has-bell, --bell-x)
+  if (S.bell && !S.touch) {
+    const r = D.bell.getBoundingClientRect();
+    if (r.width) R.style.setProperty('--bell-x', Math.ceil(window.innerWidth - r.left) + 'px');
+  }
 }
 
 /** World → screen. Order: injected projector, render.worldToScreen, own projection through G.camera. */
@@ -2044,8 +2584,66 @@ function setWaypoint(target, label) {
   if (text !== S.wpLabel) { S.wpLabel = text; D.wayLabel.textContent = text; D.wayLabel.hidden = !text; }
   if (!target) { S.wpMode = ''; D.way.className = 'dg-way'; }
 }
+/* Edge markers (objective waypoint, duo pings) keep off what the player needs to read or press: the subtitle lines
+   on screen, the touch buttons and joystick, and each other. Rectangles are re-read about five times a second. */
+function keepOuts() {
+  const now = performance.now();
+  if (now - S.koAt < 180) return S.ko;
+  S.koAt = now;
+  const out = S.ko;
+  out.length = 0;
+  const grab = (el, pad) => {
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    out.push({ l: r.left - pad, t: r.top - pad, r: r.right + pad, b: r.bottom + pad });
+  };
+  if (!R.classList.contains('has-panel')) for (const slot of [S.sub, S.thought]) if (slot && slot.el.classList.contains('is-on')) grab(slot.el, 8);
+  if (S.touch) {
+    const tc = typeof document !== 'undefined' ? document.getElementById('touch') : null;
+    if (tc && tc.classList.contains('is-on')) for (const el of tc.querySelectorAll('.tc-btn:not(.is-gone), .tc-stick-rest, .tc-prompt')) grab(el, 6);
+  }
+  // the waypoint's label block, for its footprint
+  if (D.wayText) { S.wpTW = D.wayText.offsetWidth; S.wpTH = D.wayText.offsetHeight; }
+  for (const pg of S.pings) { const tb = pg.el.lastChild; pg.tw = tb.offsetWidth; pg.th = tb.offsetHeight; }
+  return out;
+}
+function hits(x, y, f, k) { return x + f.r > k.l && x + f.l < k.r && y + f.b > k.t && y + f.t < k.b; }
+/**
+ * Move a marker at (x, y) with footprint f ({l,t,r,b} offsets around the point) the least distance that takes it
+ * off every rectangle in `lists`, staying inside the screen and below `minY`. Returns [x, y]. A list marked
+ * `.vert` (other markers) is only stepped over up or down, so two markers' labels never read as one line.
+ */
+function steerClear(x, y, f, lists, W, H, minY) {
+  const firstHit = (px, py) => {
+    for (const list of lists) for (const k of list) if (k && hits(px, py, f, k)) return { k, vert: !!list.vert };
+    return null;
+  };
+  const inside = (px, py) => px + f.l >= 2 && px + f.r <= W - 2 && py >= minY && py + f.b <= H - 2;
+  const around = (px, py, hit) => {
+    const k = hit.k, c = [[px, k.t - f.b - 1], [px, k.b - f.t + 1]];
+    if (!hit.vert) c.push([k.l - f.r - 1, py], [k.r - f.l + 1, py]);
+    return c.filter(([cx, cy]) => inside(cx, cy));
+  };
+  const h0 = firstHit(x, y);
+  if (!h0) return [x, y];
+  // the nearest spot clear of everything: step around what is hit, then around what that lands on (3 levels deep)
+  let frontier = around(x, y, h0), best = null, bestD = Infinity;
+  for (let depth = 0; depth < 3 && frontier.length && !best; depth++) {
+    const next = [];
+    for (const [cx, cy] of frontier) {
+      const d = Math.abs(cx - x) + Math.abs(cy - y);
+      if (d >= bestD) continue;
+      const hh = firstHit(cx, cy);
+      if (!hh) { best = [cx, cy]; bestD = d; } else next.push(...around(cx, cy, hh));
+    }
+    frontier = next;
+  }
+  return best || [x, y];
+}
 function updateWaypoint() {
   const t = S.waypoint;
+  S.wpBox = null;
   if (!t || !D.way) return;
   if (G.settings.waypoints === false) {                 // "Waypoint diamonds" switched off
     if (S.wpMode !== '') { S.wpMode = ''; D.way.className = 'dg-way'; }
@@ -2063,21 +2661,37 @@ function updateWaypoint() {
   const cx = W / 2, cy = H / 2;
   let x = p.x, y = p.y;
   let mode = 'seen';
-  if (p.behind || x < mx || x > W - mx || y < top || y > H - bot) {
+  let ang = 0;
+  if (p.behind) {
+    // behind you: on the side to turn towards, a little below the middle — never down on the subtitles
     mode = 'edge';
-    let dx = x - cx, dy = y - cy;
-    if (p.behind) { dx = -dx; dy = -dy; if (Math.abs(dx) < 1 && Math.abs(dy) < 1) dy = 1; }
-    // push the point out to the inset rectangle along the direction from the screen centre
-    const hx = cx - mx, hyT = cy - top, hyB = cy - bot;
-    const sx = dx !== 0 ? hx / Math.abs(dx) : Infinity;
-    const sy = dy !== 0 ? (dy < 0 ? hyT : hyB) / Math.abs(dy) : Infinity;
-    let k = Math.min(sx, sy);
-    if (p.behind && k < 1) k = Math.min(sx, sy);   // behind: always on the rim
-    if (!p.behind) k = Math.min(k, 1);
+    const left = x > cx;                              // projected through the camera, a point behind-right lands left
+    x = left ? mx : W - mx;
+    y = clamp(cy + (y - cy) * 0.15, top, H - bot);
+    ang = left ? Math.PI : 0;
+  } else if (x < mx || x > W - mx || y < top || y > H - bot) {
+    mode = 'edge';
+    const dx = x - cx, dy = y - cy;
+    // pull the point in to the inset rectangle along the direction from the screen centre
+    const sx = dx !== 0 ? (cx - mx) / Math.abs(dx) : Infinity;
+    const sy = dy !== 0 ? (dy < 0 ? cy - top : cy - bot) / Math.abs(dy) : Infinity;
+    const k = Math.min(sx, sy, 1);
     x = cx + dx * k;
     y = cy + dy * k;
-    D.wayArrow.style.transform = 'rotate(' + Math.atan2(dy, dx).toFixed(3) + 'rad)';
+    ang = Math.atan2(dy, dx);
   }
+  const ko = keepOuts();
+  const hw = Math.max(mode === 'edge' ? 17 : 7, S.wpTW / 2);
+  const f = mode === 'edge'
+    ? { l: -hw, t: -17, r: hw, b: 20 + S.wpTH }
+    : { l: -hw, t: -7, r: hw, b: 14 + S.wpTH };
+  // only a marker pinned to the edge moves; one drawn on its target stays on it
+  if (mode === 'edge' && ko.length) [x, y] = steerClear(x, y, f, [ko], W, H, Math.min(top, H * 0.3));
+  if (mode === 'edge') {
+    const a = ang.toFixed(3);
+    if (a !== S.wpAng) { S.wpAng = a; D.wayArrow.style.transform = 'rotate(' + a + 'rad)'; }
+  }
+  S.wpBox = { l: x + f.l, t: y + f.t, r: x + f.r, b: y + f.b };
   if (Math.abs(x - S.wpX) > 0.2 || Math.abs(y - S.wpY) > 0.2) {
     S.wpX = x; S.wpY = y;
     D.way.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)';
@@ -2236,6 +2850,8 @@ function showEnding({ id = null, title = '', lines = [], sub = '', buttons = nul
   D.endTitle.classList.remove('is-on');
   D.endLines.textContent = '';
   D.endBtns.textContent = '';
+  D.endSig.textContent = '';
+  D.endSig.appendChild(sigBadge());
   const list = Array.isArray(lines) ? lines : [lines];
   const btns = buttons && buttons.length ? buttons
     : night >= 1 ? [{ label: 'Retry Night ' + (night | 0), action: 'retry' }, { label: 'Title', action: 'title' }]
@@ -2289,7 +2905,9 @@ function hideEnding(instant) {
 const DEFAULT_CREDITS = [
   { big: TITLE },
   '',
-  'A night shift for one.',
+  'A night shift for one. Or two.',
+  '',
+  { sig: true },
   '',
   { small: 'Made with' },
   'three.js',
@@ -2312,8 +2930,14 @@ function showCredits({ lines = null } = {}) {
   hideEnding(true);
   const roll = D.creditsRoll;
   roll.textContent = '';
-  for (const line of (Array.isArray(lines) && lines.length ? lines : DEFAULT_CREDITS)) {
-    if (line && typeof line === 'object') {
+  const list = Array.isArray(lines) && lines.length ? lines.slice() : DEFAULT_CREDITS;
+  // the makers' signature is always in the credits
+  const signed = list.some((l) => (l && typeof l === 'object' && l.sig) || /TENDHA/i.test(String(l && typeof l === 'object' ? (l.big || l.small || l.text || '') : l)));
+  if (!signed) list.splice(Math.min(2, list.length), 0, '', { sig: true }, '');
+  for (const line of list) {
+    if (line && typeof line === 'object' && line.sig) {
+      roll.appendChild(add(h('div', 'dg-credits__sig'), sigBadge()));
+    } else if (line && typeof line === 'object') {
       roll.appendChild(h('p', line.big ? 'dg-credits__big' : 'dg-credits__small', String(line.big || line.small || line.text || '')));
     } else if (line === '' || line == null) {
       roll.appendChild(h('p', 'dg-credits__gap'));
@@ -2618,6 +3242,7 @@ function showCallBell(onPress) {
   D.bell.classList.toggle('is-on', on);
   R.classList.toggle('has-bell', on);
   if (!on) D.bell.classList.remove('is-lit');
+  updateItemsW();   // measures the bell for the subtitle reserve
   try { mods.input?.setTouchLayout?.(on ? 'look' : 'full'); } catch { /* input is optional */ }
 }
 function pressBell() {
@@ -2681,6 +3306,7 @@ function setSlats(on) {
   if (on === S.slats) return;
   S.slats = on;
   D.slats.classList.toggle('is-on', on);
+  R.classList.toggle('has-slats', on);       // css: the "Come out" prompt drops out of the middle of the louvres
 }
 
 // The spec's first-time cards are written for a phone. With a keyboard or a pad in the hand they name its controls.
@@ -2699,6 +3325,8 @@ function renderTutorial(text) {
   const el = D.tutText;
   el.textContent = '';
   const mode = inputMode();
+  // Settings → Left-handed touch puts the joystick on the right and the look area on the left
+  if (mode === 'touch' && G.settings && G.settings.leftHanded && text.trim().toLowerCase() === 'left thumb: move. right thumb: look.') text = 'Right thumb: move. Left thumb: look.';
   const variant = TUTORIAL_KEYS[text.trim().toLowerCase()];
   const parts = variant && variant[mode];
   if (parts) {
@@ -2740,6 +3368,7 @@ function nextTutorial() {
     D.tut.classList.remove('is-on');
     item.timer = after(0.6, () => { item.resolve(); nextTutorial(); });
   });
+  item.timer.hold = holdsTut;      // under a menu (duo pause: the night goes on) the card keeps its time for later
 }
 function clearTutorials() {
   if (S.tut) cancel(S.tut.timer);
@@ -2749,14 +3378,175 @@ function clearTutorials() {
 }
 
 /** Hold ring around the reticle (and on the touch interact button): 0..1, or null / 0 to hide. */
-function setHold(v) {
+/**
+ * Hold ring around the reticle (and on the touch interact button): 0..1, or null / 0 to hide.
+ * { idle: true } = progress kept on a hold the player is looking at but not holding: drawn dimmer, no pulse.
+ */
+function setHold(v, opts) {
   if (!R) return;
   v = v == null ? 0 : clamp01(Number(v) || 0);
-  if (Math.abs(v - S.hold) < 0.008 && (v > 0) === (S.hold > 0)) return;
+  const idle = v > 0 && !!(opts && opts.idle);
+  if (Math.abs(v - S.hold) < 0.008 && (v > 0) === (S.hold > 0) && idle === S.holdIdle) return;
   S.hold = v;
+  S.holdIdle = idle;
   D.reticle.style.setProperty('--hold', v.toFixed(3));
   D.reticle.classList.toggle('is-holding', v > 0);
-  try { mods.input?.setInteractHold?.(v); } catch { /* input is optional */ }
+  D.reticle.classList.toggle('is-idle', idle);
+  try { mods.input?.setInteractHold?.(v, idle); } catch { /* input is optional */ }
+}
+
+/* ---------------------------------------------------------- api: duo + misc */
+
+/** Duo: the partner's name, small, beside the clock. { name, connected } or null to remove. */
+function setPartner(p) {
+  if (!R) return;
+  if (!p) {
+    S.partner = null;
+    D.partner.classList.remove('is-on');
+    return;
+  }
+  const name = nameOf(typeof p === 'string' ? p : p.name) || 'Partner';
+  const connected = typeof p === 'object' ? p.connected !== false : true;
+  S.partner = { name, connected };
+  D.partnerName.textContent = name;
+  D.partnerState.textContent = connected ? '' : 'connection lost';
+  D.partner.classList.toggle('is-lost', !connected);
+  D.partner.classList.add('is-on');
+}
+
+/**
+ * Duo: a diamond on a point in the world for `seconds` (default 3), tracked on screen and clamped to the edge
+ * with an arrow when it is off screen. Options: { label (default: the partner's name), mine (own ping: no label,
+ * drawn smaller), silent }.
+ */
+function ping(world, seconds = 3, opts = {}) {
+  if (!R || !world) return;
+  const pos = new THREE.Vector3();
+  if (world.isObject3D) world.getWorldPosition(pos); else pos.set(Number(world.x) || 0, Number(world.y) || 0, Number(world.z) || 0);
+  if (!Number.isFinite(pos.x + pos.y + pos.z)) return;
+  opts = opts || {};
+  while (S.pings.length >= 4) dropPing(S.pings[0], true);
+  const mine = !!opts.mine;
+  const label = opts.label != null ? String(opts.label) : (mine ? '' : (S.partner ? S.partner.name : ''));
+  const el = h('div', 'dg-ping' + (mine ? ' is-mine' : ''));
+  const lab = h('span', 'dg-ping__label', label);
+  lab.hidden = !label;
+  const dist = h('span', 'dg-ping__dist');
+  add(el, h('i', 'dg-ping__arrow'), h('i', 'dg-ping__ring'), h('i', 'dg-ping__mark'), add(h('div', 'dg-ping__text'), lab, dist));
+  D.pings.appendChild(el);
+  const pg = { el, dist, pos, t: Math.max(0.5, Number(seconds) || 3), mode: '', d: -1, x: -1e9, y: -1e9, out: { x: 0, y: 0, behind: false, dist: 0 } };
+  S.pings.push(pg);
+  if (!opts.silent) sfx('ui_hover', 0.8);
+  const tb = el.lastChild;
+  pg.tw = tb.offsetWidth; pg.th = tb.offsetHeight;
+  placePing(pg);
+  void el.offsetWidth;
+  el.classList.add('is-on');
+}
+function dropPing(pg, now) {
+  const i = S.pings.indexOf(pg);
+  if (i >= 0) S.pings.splice(i, 1);
+  if (now) { pg.el.remove(); return; }
+  pg.el.classList.remove('is-on');
+  pg.el.classList.add('is-out');
+  afterReal(0.4, () => pg.el.remove());
+}
+function placePing(pg) {
+  let p = null;
+  try { p = project(pg.pos, pg.out); } catch { p = null; }
+  if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) { pg.el.style.visibility = 'hidden'; return; }
+  pg.el.style.visibility = '';
+  const W = window.innerWidth, H = window.innerHeight;
+  const mx = Math.min(56, W * 0.08), top = Math.min(64, H * 0.17), bot = Math.min(90, H * 0.22);
+  const cx = W / 2, cy = H / 2;
+  let x = p.x, y = p.y, mode = 'seen';
+  if (p.behind) {
+    // behind you: on the side to turn towards, a little below the middle (never down on the subtitles)
+    mode = 'edge';
+    const left = x > cx;                            // projected through the camera, a point behind-right lands left
+    x = left ? mx : W - mx;
+    y = clamp(cy + (y - cy) * 0.15, top, H - bot);
+    pg.el.style.setProperty('--a', (left ? Math.PI : 0) + 'rad');
+  } else if (x < mx || x > W - mx || y < top || y > H - bot) {
+    mode = 'edge';
+    const dx = x - cx, dy = y - cy;
+    const sx = dx !== 0 ? (cx - mx) / Math.abs(dx) : Infinity;
+    const sy = dy !== 0 ? (dy < 0 ? cy - top : cy - bot) / Math.abs(dy) : Infinity;
+    const k = Math.min(sx, sy, 1);
+    x = cx + dx * k; y = cy + dy * k;
+    pg.el.style.setProperty('--a', Math.atan2(dy, dx).toFixed(3) + 'rad');
+  }
+  // pinned to the edge: keep off the subtitles, the touch buttons, the objective marker and the pings drawn before
+  const tw = pg.tw || 40;
+  const f = { l: -Math.max(22, tw / 2), t: -22, r: Math.max(22, tw / 2), b: 24 + Math.max(pg.th || 0, 28) };
+  if (mode === 'edge') {
+    const others = [];                                // with a small gap, so two markers never touch
+    others.vert = true;
+    const gap = (b) => ({ l: b.l - 6, t: b.t - 6, r: b.r + 6, b: b.b + 6 });
+    if (S.wpBox) others.push(gap(S.wpBox));
+    for (const o of S.pings) { if (o === pg) break; if (o.box) others.push(gap(o.box)); }
+    [x, y] = steerClear(x, y, f, [keepOuts(), others], W, H, Math.min(top, H * 0.3));
+  }
+  pg.box = { l: x + f.l, t: y + f.t, r: x + f.r, b: y + f.b };
+  // straight ahead the label would sit on the prompt: the diamond is enough
+  const centre = mode === 'seen' && Math.abs(x - cx) < 130 && y - cy > -60 && y - cy < 100;
+  if (centre !== pg.centre) { pg.centre = centre; pg.el.classList.toggle('is-centre', centre); }
+  if (Math.abs(x - pg.x) > 0.2 || Math.abs(y - pg.y) > 0.2) {
+    pg.x = x; pg.y = y;
+    pg.el.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)';
+  }
+  if (mode !== pg.mode) { pg.mode = mode; pg.el.classList.toggle('is-edge', mode === 'edge'); }
+  const d = Math.round(p.dist);
+  if (d !== pg.d) { pg.d = d; pg.dist.textContent = d + ' m'; }
+}
+function updatePings(dt) {
+  for (let i = S.pings.length - 1; i >= 0; i--) {
+    const pg = S.pings[i];
+    pg.t -= dt;
+    if (pg.t <= 0) { dropPing(pg); continue; }
+    placePing(pg);
+  }
+}
+function clearPings() { while (S.pings.length) dropPing(S.pings[0], true); }
+
+/**
+ * Pause-menu rules for duo: { duo, isGuest }. Duo: the night goes on behind the menu (a note says so, the title
+ * reads "On break", quitting asks "Leave the ward?"); guest: "Restart night" greyed, "Only the host can restart".
+ */
+function setPauseMode(m) {
+  const duo = !!(m && m.duo);
+  const guest = duo && !!m.isGuest;
+  S.pauseMode = { duo, isGuest: guest };
+  if (!R) return;
+  D.pause.classList.toggle('is-duo', duo);
+  D.pauseTitle.textContent = duo ? 'On break' : 'Paused';
+  D.pauseNote.textContent = duo ? 'The ward doesn\u2019t stop for you.' : '';
+  D.pauseNote.hidden = !duo;
+  D.piRestart.classList.toggle('is-disabled', guest);
+  D.piRestart.setAttribute('aria-disabled', String(guest));
+  D.piRestartNote.textContent = guest ? 'Only the host can restart' : '';
+  D.piQuit.querySelector('.dg-item__label').textContent = duo ? 'Leave the ward' : 'Quit to menu';
+  if (guest && isOpen(scr.pause) && scr.pause.sel === D.piRestart) select(scr.pause, D.piResume, true);
+}
+
+/** The line under the title on the title screen; null puts the usual one back (legacy.js: 03:07). */
+function setTagline(text) {
+  if (!R) return;
+  const t = text == null || text === '' ? null : String(text);
+  if ((D.tagline.dataset.alt || null) === t) return;
+  if (t) D.tagline.dataset.alt = t; else delete D.tagline.dataset.alt;
+  D.tagline.textContent = t || TAGLINE;
+  D.tagline.classList.toggle('is-alt', !!t);
+  D.tagline.classList.toggle('is-0307', !!t);
+}
+
+/** The makers' signature as a DOM badge (signature.js), or its text if that module is not there. */
+function sigBadge() {
+  try {
+    const fn = mods.sig && mods.sig.signatureBadge;
+    if (typeof fn === 'function') return fn();
+  } catch { /* fall through */ }
+  return h('div', 'dg-sigtext', SIGN_TEXT);
 }
 
 /* ------------------------------------------------------------- api: extras */
@@ -2785,6 +3575,7 @@ function reset() {
   setThreat(null);
   setSlats(false);
   clearTutorials();
+  clearPings();
 }
 
 export const hud = {
@@ -2810,13 +3601,34 @@ export const hud = {
   setHoldProgress: setHold,
   showTerminal, showClipping, showCallBell, setThreat, setSlats, tutorial, setSpeakers,
 
+  // --- contract addendum 4 (wave 3) ---
+  /** "Clock in together" panel. Emits ui duo:host {name} / duo:join {code, name} / duo:start {cont} / duo:leave. */
+  duo: {
+    open: () => openDuo(),
+    close: () => { if (R) closeDuo(); },
+    /** { phase: 'idle'|'hosting'|'joining'|'lobby'|'starting'|'error', code, me, peer, isHost, error, canContinue, continueNight, notice,
+     *    retry } — retry: false with phase 'error' when repeating the last host / join cannot help (its button reads "Start again") */
+    set: (o) => duoSet(o),
+    get isOpen() { return isOpen(scr.duo); },
+    get phase() { return DUO.phase; },
+    /** The name in the field (what duo:host / duo:join send). */
+    get name() { return D.duoName ? (cleanName(D.duoName.value).trim() || NAME_DEFAULT) : NAME_DEFAULT; },
+  },
+  setPartner, ping, setPauseMode, setTagline,
+
   // --- extras ---
   /** Close the open document (resolves showNote's promise). */
   closeNote,
   /** Remove the ending screen without a choice (showMenu and a button press do this themselves). */
   hideEnding: () => hideEnding(false),
+  /** End rolling credits now (resolves showCredits' promise); main.js uses it when a duo night begins under them. */
+  skipCredits: () => { if (S.credits) creditsDone(true); },
   /** Open the how-to-play screen on top of whatever is showing. */
   showHowTo: () => { if (R) openHowTo(); },
+  /** The top-right corner's box for one small control (e.g. the ending's Skip chip): append to it and it sits under
+   *  the clock (touch: beside it, left of the pause button), takes clicks/taps, and hides with the game HUD (pause,
+   *  menu). The caller removes what it put there. null before init. */
+  cornerSlot: () => D.trSlot || null,
   /** Give a speaker id a display name and a colour: { name, color, italic, system }. Ids are case-insensitive. */
   registerSpeaker(id, { name, color, italic, system } = {}) {
     const key = speakerKey(id);

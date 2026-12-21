@@ -99,6 +99,9 @@ let labelText = null;
 let runToggleMode = false;     // false: RUN is held; true (the chase): RUN is a tap-to-toggle latch
 let runLatch = false;
 let holdValue = 0;             // 0..1 ring on the interact button
+let holdIdle = false;          // the ring shows kept progress on a hold that is not being held right now
+let lastHasTorch = null;       // G.player.hasFlashlight / flashlight as last drawn on the TORCH button
+let lastTorchOn = null;
 let touchLayout = 'full';      // 'full' | 'look'
 const touches = new Map();     // identifier → record
 const stick = { id: null, x: 0, y: 0, run: false, bx: 0, by: 0, R: 56 };
@@ -603,6 +606,7 @@ function applyHold() {
   if (!touchBuilt || !els.btn.interact) return;
   els.btn.interact.style.setProperty('--hold', holdValue.toFixed(3));
   els.btn.interact.classList.toggle('is-holding', holdValue > 0);
+  els.btn.interact.classList.toggle('is-idle', holdIdle);
 }
 
 function touchShouldShow() {
@@ -945,7 +949,16 @@ export function held(action) {
 export function endFrame() {
   clearEdges();
   if (pad.count > 0) samplePad();
-  if (touchBuilt && (++frameNo & 15) === 0) applyButtons();
+  if (touchBuilt) {
+    // the TORCH button follows the moment the story hands the torch over (not up to 16 frames later)
+    const p = G.player;
+    const has = p ? p.hasFlashlight !== false : true;
+    const on = !!(p && p.flashlight);
+    if (has !== lastHasTorch || on !== lastTorchOn || (++frameNo & 15) === 0) {
+      lastHasTorch = has; lastTorchOn = on;
+      applyButtons();
+    }
+  }
 }
 
 /** Optional: sample polled devices now (endFrame already does this once per frame). */
@@ -995,10 +1008,12 @@ export function setRunToggle(on) {
 }
 
 /** Extra: progress ring on the touch interact button for hold interactions (0..1; null / 0 hides it). */
-export function setInteractHold(v) {
+export function setInteractHold(v, idle = false) {
   v = v == null ? 0 : Math.min(1, Math.max(0, Number(v) || 0));
-  if (Math.abs(v - holdValue) < 0.008 && (v > 0) === (holdValue > 0)) return;
+  idle = v > 0 && !!idle;
+  if (Math.abs(v - holdValue) < 0.008 && (v > 0) === (holdValue > 0) && idle === holdIdle) return;
   holdValue = v;
+  holdIdle = idle;
   applyHold();
 }
 

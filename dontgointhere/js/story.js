@@ -21,7 +21,7 @@
 //   ctx.night  ctx.scope  ctx.text (text.js)  ctx.level  ctx.player  ctx.skipping
 //   time      sleep(s)  until(fn, timeout)  after(s, fn)  every(s, fn)  event(name, filter)  on(name, fn)
 //             wait(promise, timeout?)   ← wrap EVERY promise that does not come from ctx (actor.goTo, hud.*, audio.*)
-//   speech    say(id | [ids] | { who, text }, { actor, mode, wait = true, seconds })   think(id)   pa(id)   look(text)
+//   speech    say(id | [ids] | { who, text }, { actor, mode, wait = true, seconds, now })   think(id)   pa(id)   look(text)
 //   goals     objective(text | null, target?)   waypoint(place | null, label?)   waypoints([places], label?) (nearest wins)
 //             tap({ id, at, prompt, hold, radius, priority = 5, lamp, once = true, enabled, y, angle, los, onUse })
 //                → Promise (with .handle, .cancel(), .done)        lamp(id, 'off' | 'amber' | 'red')
@@ -130,7 +130,7 @@ export function initStory() {
     bubble: 0, bubbleForce: null, listenLoop: null,
     hall: { dead: 0, flicker: 0, mode: 'eve' },
     fade: null,
-    marks: [], mark: null, skipTarget: null, skipping: false,
+    marks: [], mark: null, skipTarget: null, skipping: false, mute: 0,
     sayChain: Promise.resolve(),
     startFlags: null, touched: new Map(), lamps: new Map(), loops: new Set(), props: new Set(), actors: new Set(), taps: new Set(),
     chair: null, poseT: 0, okoroLook: false,
@@ -138,6 +138,8 @@ export function initStory() {
   };
 
   const hud = () => G.hud || null;
+  /** Nothing said or shown: fast-forwarding, or a timer that was scheduled during the fast-forward (ctx.after). */
+  const quiet = () => S.skipping || S.mute > 0;
   const level = () => G.level || null;
   const player = () => G.player || null;
 
@@ -212,6 +214,50 @@ export function initStory() {
     return null;
   }
   const distToPlayer = (p) => { const pl = player(); return pl && p ? Math.hypot(pl.pos.x - p.x, pl.pos.z - p.z) : Infinity; };
+
+  /* ------------------------------------------------- duo (js/remote.js) */
+  // Solo never takes these paths: every helper checks duoOn() first and otherwise runs exactly as before.
+  const duoOn = () => !!(G.net && G.net.duo && Array.isArray(G.players) && G.players.length > 1 && G.players[1] && G.players[1].pos);
+  const _v2s = new THREE.Vector3();
+  /** Duo guest: the second seat, 0.7 m to the side of the host's (CONTRACT3 "Seats"); Bed 9 is the same bed. */
+  function guestSeat(spot) {
+    const w = G.world, yaw = spot.yaw || 0;
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw);                   // the seat's right hand
+    const pos = spot.pos && spot.pos.isVector3 ? spot.pos : null;
+    if (!pos) return;
+    for (const k of [0.7, -0.7, 0.55, -0.55]) {
+      const x = pos.x + rx * k, z = pos.z + rz * k;
+      const free = !w || ((!w.circleFree || w.circleFree(x, z, 0.22)) && (!w.segmentClear || w.segmentClear(pos.x, pos.z, x, z)));
+      if (!free) continue;
+      spot.pos = new THREE.Vector3(x, pos.y || 0, z);
+      if (spot.exitTo && spot.exitTo.isVector3) spot.exitTo = spot.exitTo.clone().add(new THREE.Vector3(rx * k, 0, rz * k));
+      spot.guestOffset = k;
+      return;
+    }
+  }
+  /** Duo: a stand point not inside the partner (skipTo / catch-up lands both on the same mark spot). */
+  function clearOfPartner(x, z) {
+    const r = G.players && G.players[1], w = G.world;
+    if (!r || !r.pos || Math.hypot(r.pos.x - x, r.pos.z - z) > 0.6) return { x, z };
+    for (const [dx, dz] of [[0.75, 0], [-0.75, 0], [0, 0.75], [0, -0.75]]) {
+      const nx = x + dx, nz = z + dz;
+      if (!w || ((!w.circleFree || w.circleFree(nx, nz, 0.25)) && (!w.segmentClear || w.segmentClear(x, z, nx, nz)))) return { x: nx, z: nz };
+    }
+    return { x, z };
+  }
+  /** A position test over everyone: any player — or, with all, every player (or any one of them for 20 s). */
+  function allTest(all, test) {
+    const views = () => G.players.filter((q) => q && q.pos);
+    if (!all) return () => views().some((q) => safe(() => test(q), false));
+    let since = -1;
+    return () => {
+      const v = views();
+      if (v.every((q) => safe(() => test(q), false))) return true;
+      if (v.some((q) => safe(() => test(q), false))) { if (since < 0) since = G.time; return G.time - since >= 20; }
+      since = -1;
+      return false;
+    };
+  }
 
   /* -------------------------------------------------------------- clock */
 
@@ -615,7 +661,7 @@ export function initStory() {
 
   /** One line: subtitle + murmur. Resolves after the line's time (game seconds). */
   function speak(who, text, { actor = null, mode = null, seconds = 0, thought = false, pad = false, style = null } = {}) {
-    if (!text || S.skipping) return Promise.resolve();
+    if (!text || quiet()) return Promise.resolve();
     const scope = S.scope;
     const secs = seconds > 0 ? seconds : Math.max(lineSeconds(text), pad ? 3.0 : 0);
     const h = hud();
@@ -651,16 +697,18 @@ export function initStory() {
     return speak(e.who || opts.who || '', e.text, { actor: opts.actor, mode, seconds: opts.seconds, thought: note === 'thought' || opts.thought, pad: note === 'pad', style: opts.style });
   }
   function say(ids, opts = {}) {
-    if (S.skipping) return Promise.resolve();
+    if (quiet()) return Promise.resolve();
     const list = Array.isArray(ids) ? ids : [ids];
     const scope = S.scope;
     const run = async () => { for (const id of list) { if (scope && scope.cancelled) return; await sayOne(id, opts); } };
+    // { now: true }: barge in at once instead of queuing behind the lines/PA already waiting (a grab, a scream)
+    if (opts.now) { const q = run(); return opts.wait === false ? Promise.resolve() : guard(q); }
     const p = (S.sayChain = S.sayChain.then(run, run));
     return opts.wait === false ? Promise.resolve() : guard(p);
   }
   async function announce(id, opts = {}) {
     const e = typeof id === 'string' ? TEXT.line(id) : id;
-    if (!e || S.skipping) return;
+    if (!e || quiet()) return;
     const run = async () => {
       safe(() => audio.play('pa_chime', { volume: 0.7 }));
       await S.scope.sleep(1.3);
@@ -727,7 +775,12 @@ export function initStory() {
       /* ---- time ---- */
       sleep(s) { return skipNow() ? Promise.resolve() : scope.sleep(s); },
       until(fn, timeout) { return skipNow() ? Promise.resolve(safe(fn, false) || true) : scope.until(fn, timeout); },
-      after(s, fn) { return scope.after(skipNow() ? 0 : s, fn); },
+      // fast-forward: the time has already passed — the callback runs on the next tick (the world changes it makes
+      // still happen) but quietly: no lines, PA, cards, toasts, tutorials or sounds after the skip has landed
+      after(s, fn) {
+        if (!skipNow()) return scope.after(s, fn);
+        return scope.after(0, () => { S.mute++; try { return fn(); } finally { S.mute--; } });
+      },
       every(s, fn) { return scope.every(s, fn); },
       event(name, filter) { return skipNow() ? Promise.resolve(null) : scope.event(name, filter); },
       on(name, fn) { return scope.on(name, fn); },
@@ -741,7 +794,7 @@ export function initStory() {
       pa(id, opts) { return announce(id, opts); },
       /** Look text: a small centred thought. */
       look(text, seconds) {
-        if (!text || S.skipping) return Promise.resolve();
+        if (!text || quiet()) return Promise.resolve();
         const secs = seconds || lineSeconds(text);
         const h = hud();
         if (h && h.thought) h.thought(text, { seconds: secs });
@@ -760,7 +813,7 @@ export function initStory() {
        * a Vector3, an actor or an Object3D (followed live). `lamp`: a call lamp lit amber while the task is open.
        */
       tap({ id = 'task', at, prompt = 'Use', hold = 0, radius = 2.5, priority = 5, lamp = null, once = true, enabled = true,
-            y, angle = 0.6, los = true, onUse = null, timeout = 0 } = {}) {
+            y, angle = 0.6, los = true, onUse = null, timeout = 0, remoteOk = null } = {}) {
         let handle = null, finished = false, resolveFn = null;
         const live = at && (at.isObject3D || (at.character && at.character.group)) ? at : null;
         const fixed = live ? null : posOf(at, y);
@@ -800,29 +853,40 @@ export function initStory() {
             if (once) end(true);
           },
         });
+        // duo (remote.js): a task is shared by its id — the partner completing it completes it here, whatever the
+        // local player's distance / line of sight (standing prompts, once: false, are never shared)
+        handle.share = !!once;
+        // remoteOk (optional fn): when the partner's completion may land here — for a task whose `enabled` holds a
+        // local-only step (Room 9: "you pressed the door once"), so the partner's use applies now, not at your press
+        handle.canRemote = () => !finished && (typeof remoteOk === 'function' ? !!safe(remoteOk, false)
+          : typeof enabled === 'function' ? !!safe(enabled, false) : !!enabled);
         S.taps.add(handle);
         promise.handle = handle;
         if (lamp) setLamp(lamp, 'amber');
         if (timeout > 0) scope.after(timeout, () => end(false));
         return promise;
       },
-      near(at, dist = 2, { timeout } = {}) {
+      /** Either player within dist (duo); { all: true }: every player — or one of them for 20 s (CONTRACT3). */
+      near(at, dist = 2, { timeout, all = false } = {}) {
         if (skipNow()) return Promise.resolve(true);
         const live = at && at.pos && at.pos.isVector3 ? at : null;
         const p = live ? null : standOf(at) || posOf(at);
         if (!live && !p) return Promise.resolve(false);
-        return scope.until(() => distToPlayer(live ? live.pos : p) <= dist, timeout);
+        if (!duoOn()) return scope.until(() => distToPlayer(live ? live.pos : p) <= dist, timeout);
+        return scope.until(allTest(all, (q) => Math.hypot(q.pos.x - (live ? live.pos : p).x, q.pos.z - (live ? live.pos : p).z) <= dist), timeout);
       },
-      inRoom(id, { timeout } = {}) {
+      inRoom(id, { timeout, all = false } = {}) {
         if (skipNow()) return Promise.resolve(true);
         const ids = Array.isArray(id) ? id : [id];
-        return scope.until(() => { const p = player(); return !!p && ids.includes(p.room); }, timeout);
+        if (!duoOn()) return scope.until(() => { const p = player(); return !!p && ids.includes(p.room); }, timeout);
+        return scope.until(allTest(all, (q) => ids.includes(q.room)), timeout);
       },
-      inZone(id, { timeout } = {}) {
+      inZone(id, { timeout, all = false } = {}) {
         if (skipNow()) return Promise.resolve(true);
-        return scope.until(() => { const p = player(), l = level(); return !!(p && l && l.zoneContains(id, p.pos.x, p.pos.z)); }, timeout);
+        if (!duoOn()) return scope.until(() => { const p = player(), l = level(); return !!(p && l && l.zoneContains(id, p.pos.x, p.pos.z)); }, timeout);
+        return scope.until(allTest(all, (q) => { const l = level(); return !!(l && l.zoneContains(id, q.pos.x, q.pos.z)); }), timeout);
       },
-      /** LOOK(target): true once the player looks at it, false when `fallback` seconds pass first. */
+      /** LOOK(target): true once the player (duo: either player) looks at it, false when `fallback` seconds pass first. */
       lookAt(target, { angle = 0.35, dist = 30, fallback = 8 } = {}) {
         if (skipNow()) return Promise.resolve(false);
         const live = target && target.character ? target : null;
@@ -832,9 +896,17 @@ export function initStory() {
           const p = player();
           if (!p || !p.isLookingAt) return false;
           const aim = live ? _v.set(live.pos.x, 1.3, live.pos.z) : t;
-          return safe(() => p.isLookingAt(aim, angle, dist), false);
+          if (safe(() => p.isLookingAt(aim, angle, dist), false)) return true;
+          if (!duoOn() || !G.remote || !G.remote.remoteLooksAt) return false;
+          const r = G.players[1];
+          if (!aim.isVector3) { aim.getWorldPosition(_v2s); return safe(() => G.remote.remoteLooksAt(r, _v2s, angle, dist), false); }
+          return safe(() => G.remote.remoteLooksAt(r, aim, angle, dist), false);
         }, fallback).then((v) => !!v);
       },
+      /** Duo: true while two people are on the shift (CONTRACT3). Solo: false. */
+      get duo() { return duoOn(); },
+      /** Everyone on the shift: solo [G.player]; duo [{ local, pos, yaw, room, name, torch, hidden, seated, canSee … }, …]. */
+      get players() { return G.remote && G.remote.players ? G.remote.players() : (player() ? [player()] : []); },
 
       /* ---- clock ---- */
       /** Snap the clock (digits roll). tick: one loud tick. gate: the time the creep must not reach before the next snap. */
@@ -897,7 +969,7 @@ export function initStory() {
       },
       /** One-shot sound; `at` (or opts.pos) makes it spatial. Silent while fast-forwarding. */
       sound(name, o = {}) {
-        if (S.skipping) return null;
+        if (quiet()) return null;
         const { at, ...rest } = o;
         if (at != null && !rest.pos) rest.pos = posOf(at, o.y ?? 1.2) || undefined;
         return safe(() => audio.play(name, rest), null);
@@ -985,6 +1057,7 @@ export function initStory() {
           eyeY: 1.2, lookLimit: { yaw: 1.2, pitch: 0.6 }, canExit: false, ...o,
         };
         if (o.exitTo && !o.exitTo.isVector3) { const e = standOf(o.exitTo); spot.exitTo = e ? new THREE.Vector3(e.x, 0, e.z) : undefined; }
+        if (G.net && G.net.isGuest && spot.id !== 'bed9' && !o.shared) guestSeat(spot);
         p.sit(spot);
         return spot;
       },
@@ -993,7 +1066,7 @@ export function initStory() {
       fade(to, seconds = 1) { return fadeTo(to, seconds); },
       /** A title card on black ("MONDAY"). Resolves when it has gone. */
       card(text, { small = '', seconds = 3.2, style = 'night' } = {}) {
-        if (S.skipping) return Promise.resolve();
+        if (quiet()) return Promise.resolve();
         const h = hud();
         if (h && h.titleCard) h.titleCard({ big: text, small, seconds, style });
         return scope.sleep(seconds + 0.35);
@@ -1016,14 +1089,14 @@ export function initStory() {
       },
       /** First-time tutorial card: 'move' | 'torch' | 'lamps' | 'run' (once per save). */
       tutorial(key, seconds) {
-        if (S.skipping || G.flags['tut_' + key]) return;
+        if (quiet() || G.flags['tut_' + key]) return;
         G.flags['tut_' + key] = true;
         const h = hud();
         if (h && h.tutorial && TEXT.TUTORIAL[key]) h.tutorial(TEXT.TUTORIAL[key], seconds);
       },
-      toast(text, seconds) { const h = hud(); if (h && h.toast && !S.skipping) h.toast(text, seconds); },
+      toast(text, seconds) { const h = hud(); if (h && h.toast && !quiet()) h.toast(text, seconds); },
       ending(id, opts) { return runEnding(id, opts || {}); },
-      checkpoint(tag) { if (tag !== undefined) G.flags.checkpoint = tag; safe(() => writeSave()); },
+      checkpoint(tag) { if (tag !== undefined) G.flags.checkpoint = tag; if (!(G.net && G.net.isGuest)) safe(() => writeSave()); },   // duo: only the host saves
 
       /* ---- systems ---- */
       /** A scripted spike: dread jumps to at least v, then decays at 0.05/s (still under the night's cap). */
@@ -1047,14 +1120,18 @@ export function initStory() {
         if (S.skipping && S.skipTarget === label) {
           S.skipping = false; S.skipTarget = null;
           const p = player();
-          if (at != null && p) { const s = standOf(at); if (s) p.teleport({ x: s.x, z: s.z }, yaw ?? s.yaw); }
+          if (at != null && p) { const s = standOf(at); if (s) { const g = duoOn() ? clearOfPartner(s.x, s.z) : s; p.teleport({ x: g.x, z: g.z }, yaw ?? s.yaw); } }
           fx.fade = 0;
           safe(() => fixtureApi.snap && fixtureApi.snap());
           showClock(true); paintItems();
           if (hud() && hud().setObjective) hud().setObjective(S.objective);
         }
+        // duo: the host's beats keep the guest's night with it (remote.js; a guest that falls behind catches up)
+        if (!S.skipping && G.net && G.net.isHost && G.remote && G.remote.mark) safe(() => G.remote.mark(label, night, S.marks.length));
       },
       onCleanup(fn) { S.cleanup.push(fn); },
+      /** The Scare Director's window (js/scares.js): false before an authored set-piece, true after. Open by default. */
+      scares(open = true) { if (G.scares && G.scares.setWindow) safe(() => G.scares.setWindow(open !== false)); },
     };
     return ctx;
   }
@@ -1109,6 +1186,7 @@ export function initStory() {
 
   function stop() {
     S.gen++;
+    S.endingId = null;
     const was = S.running;
     S.running = false;
     if (S.scope) { S.scope.cancel(); S.scope = null; }
@@ -1133,7 +1211,7 @@ export function initStory() {
     S.skipping = !!S.skipTarget;
     ctx.skipIntro = !!opts.skipIntro || S.skipping;
     if (!opts.adhoc) S.startFlags = { night, flags: { ...G.flags } };
-    if (opts.save !== false && !opts.adhoc) safe(() => writeSave({ night }));
+    if (opts.save !== false && !opts.adhoc && !(G.net && G.net.isGuest)) safe(() => writeSave({ night }));   // duo: the guest's save is never touched
     fx.fade = 1;
     lightsApi.eve({ instant: true });
     armRoom9Door(ctx);
@@ -1170,6 +1248,14 @@ export function initStory() {
       events.emit('night:end', { night });
       await fadeTo(1, 1.2);
       if (gen !== S.gen) return;
+      if (night < 5 && G.net && G.net.duo) {
+        // duo: the host starts the next night for both; the guest waits for it (alone again → on by itself)
+        if (G.net.isHost) G.net.startNight(night + 1, { ...G.flags });
+        else {
+          await scope.until(() => !(G.net && G.net.isGuest), 45);
+          if (gen !== S.gen) return;
+        }
+      }
       if (night < 5) begin(night + 1); else runEnding('bed9', {});
     })();
   }
@@ -1184,7 +1270,14 @@ export function initStory() {
   }
 
   /** Hand over to nights/ending.js: the night's script stops, the world stays as it is. */
-  async function runEnding(id, opts) {
+  async function runEnding(id, opts, fromRemote = false) {
+    // duo: endings are shared — whoever reaches one first tells the other (remote.js), who runs the same one once
+    if (G.net && G.net.duo) {
+      if (fromRemote && S.endingId === id && S.running) return;
+      if (!fromRemote && G.remote && G.remote.sendEnding) safe(() => G.remote.sendEnding(id, { night: G.night, ...opts }));
+    }
+    S.endingId = id;
+    if (G.scares && G.scares.setWindow) safe(() => G.scares.setWindow(false));      // endings are authored: no random scares
     const old = S.scope;
     const gen = ++S.gen;
     if (old) old.cancel();
@@ -1192,6 +1285,9 @@ export function initStory() {
     const ctx = S.ctx = story.ctx = Object.assign(makeCtx(G.night, scope), { cast: (story.ctx && story.ctx.cast) || {} });
     S.sayChain = Promise.resolve();
     S.running = true;
+    S.skipping = false; S.skipTarget = null;
+    // endings: put the ward back to the level's defaults (the night's actors, props, loops, doors, lights, HUD) mid-ending
+    ctx.resetWorld = () => { cleanupNight(); ctx.cast = {}; };
     const mod = await loadNight('ending');
     if (gen !== S.gen) return;
     if (!mod || typeof mod.run !== 'function') { await toBeContinued(ctx, ''); return; }
@@ -1199,6 +1295,18 @@ export function initStory() {
       console.error('[story] ending failed', err);
       if (gen === S.gen) events.emit('ui', { action: 'title' });
     }
+  }
+
+  /**
+   * Put G.flags back to how the night started (restart / skipTo / duo catch-up) — except the first-time tutorial
+   * cards (tut_*): a card the player has seen stays seen, whatever happens to the night.
+   */
+  function restoreStartFlags(night) {
+    if (!S.startFlags || S.startFlags.night !== night) return;
+    const seen = {};
+    for (const k of Object.keys(G.flags)) if (k.startsWith('tut_') && G.flags[k]) seen[k] = G.flags[k];
+    for (const k of Object.keys(G.flags)) delete G.flags[k];
+    Object.assign(G.flags, S.startFlags.flags, seen);
   }
 
   /* ------------------------------------------------------------- update */
@@ -1236,14 +1344,14 @@ export function initStory() {
     /** The night again from its card, with the flags it started with (what the night granted is taken back). */
     restartNight() {
       const n = G.night || 1;
-      if (S.startFlags && S.startFlags.night === n) { for (const k of Object.keys(G.flags)) delete G.flags[k]; Object.assign(G.flags, S.startFlags.flags); }
+      restoreStartFlags(n);
       begin(n, null, {});
     },
     update,
     /** Restart the current night fast-forwarded to a mark. Returns false when no night was ever started. */
     skipTo(label, night = G.night || 1) {
       if (!label) return false;
-      if (S.startFlags && S.startFlags.night === night) { for (const k of Object.keys(G.flags)) delete G.flags[k]; Object.assign(G.flags, S.startFlags.flags); }
+      restoreStartFlags(night);
       begin(night, null, { skipTo: String(label) });
       return true;
     },
@@ -1262,6 +1370,25 @@ export function initStory() {
     },
     sayText(who, text, opts = {}) { return say({ who: String(who || '').toUpperCase(), text }, opts); },
     lineSeconds,
+    /* ---- duo (js/remote.js) ---- */
+    /** The partner reached an ending: run the same one here (once). */
+    remoteEnding(id, opts = {}) {
+      if (S.endingId === id && S.running) return false;
+      if (!S.running && G.state === 'menu') return false;
+      runEnding(id, opts, true);
+      return true;
+    },
+    /** The ending running now ('bed9', 'early', …) or null. */
+    get endingId() { return S.endingId || null; },
+    /** The clock on the shift's own minute line (03:07 → 1627). */
+    get clockMinutes() { return S.running ? S.t : null; },
+    /** Guest: snap to the host's clock when it is 2 or more minutes off. */
+    syncClock(m) {
+      if (!S.running || S.skipping || !(m > 0) || Math.abs(m - S.t) < 2) return false;
+      S.t = m; if (m > S.lastSnap) S.lastSnap = m;
+      showClock(true);
+      return true;
+    },
   };
   G.story = story;
   // warm the module cache so the first night does not wait on the network

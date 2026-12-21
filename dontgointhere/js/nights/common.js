@@ -314,7 +314,17 @@ export function placeMint(ctx, bed, kind = 'mint') {
   const p = lockerTop(ctx, bed);
   if (!p) return null;
   const g = ctx.prop('mint', { at: { x: p.x - 0.08, z: p.z + 0.06 }, y: p.y, rot: 0.6, opts: { humbug: kind === 'humbug', wrapper: kind === 'wrapper' } });
-  ctx.tap({ id: 'mint_bed' + bed, at: new THREE.Vector3(p.x - 0.08, p.y + 0.06, p.z + 0.06), prompt: LOOKS.mint, priority: 1, radius: 1.7, angle: 0.3, once: false });
+  const at = new THREE.Vector3(p.x - 0.08, p.y + 0.06, p.z + 0.06);
+  let busy = false;
+  ctx.tap({
+    id: 'mint_bed' + bed, at, prompt: LOOKS.mint, priority: 1, radius: 1.7, angle: 0.3, once: false, enabled: () => !busy,
+    onUse: () => {                     // a hand goes out, the wrapper crinkles, and it is put back a little crooked
+      busy = true;
+      ctx.sound('wrapper', { pos: at, volume: 0.6 });
+      if (g) { ctx.touch(g); g.rotation.y += 0.5; }
+      ctx.look(LOOKS.mint, 2.2).then(() => { busy = false; });
+    },
+  });
   return g;
 }
 
@@ -385,6 +395,14 @@ export async function arrive(ctx, { wave = true, lines = [], variant = null, sta
   const st = state ? applyNightState(ctx) : ctx.state;
   const p = ctx.player;
   p.teleport('spawn');
+  // duo: the guest steps in beside the host, not inside them (remote.js / CONTRACT3)
+  if (ctx.duo && G.net && G.net.isGuest) {
+    const w = G.world, x0 = p.pos.x, z0 = p.pos.z;
+    for (const [dx, dz] of [[0.6, 0.9], [0.6, -0.9], [1.0, 0]]) {
+      const x = x0 + dx, z = z0 + dz;
+      if (!w || ((!w.circleFree || w.circleFree(x, z, 0.3)) && (!w.segmentClear || w.segmentClear(x0, z0, x, z)))) { p.teleport({ x, z }, p.yaw); break; }
+    }
+  }
   const dani = ctx.spawn('dani', variant, SPOTS.daniPorthole);
   if (dani) dani.teleport(SPOTS.daniPorthole, W);
   ctx.door('d_ward', { locked: false, open: false, instant: true });
@@ -447,7 +465,8 @@ export async function handover(ctx, { lines = [], before = null } = {}) {
   ctx.objective(OBJ.meetDani, ['whiteboard', 'board_view']);
   daniTo(ctx, 'dani_board');
   // she starts as soon as you are in the station with her (no need to stand on a spot)
-  await ctx.until(() => ctx.player.room === 'nurses_station' && ctx.player.pos.z < 11.3);
+  // duo: either of you (both sims see the same partner, so both pass this together; catch-up stays a fallback)
+  await ctx.until(() => ctx.players.some((q) => q && q.pos && q.room === 'nurses_station' && q.pos.z < 11.3));
   ctx.objective(OBJ.meetDani, null);
   ctx.waypoint(null);
   if (before) await before(ctx);
@@ -488,7 +507,8 @@ export async function obsRound(ctx, beds, perBedHook = null, { from = '21:00', t
     ctx.lamp('bed' + b, 'off');
     targets.delete(b);
     left--;
-    if (left > 0) { refresh(); ctx.clock(Math.round(t0 + (t1 - t0) * (beds.length - left) / beds.length), { gate: t1 + 1 }); }
+    // (never backwards: a slow first bed lets the creep run past this bed's share of the round)
+    if (left > 0) { refresh(); ctx.clock(Math.max(Math.floor(ctx.minutes || 0), Math.round(t0 + (t1 - t0) * (beds.length - left) / beds.length)), { gate: t1 + 1 }); }
     if (perBedHook) perBedHook(b, 'signed', ctx);
     const pt = ctx.ward && ctx.ward.byBed && ctx.ward.byBed[b];
     if (pt && pt.repose === false) pt.repose = true;
@@ -674,9 +694,14 @@ export async function mortuaryRun(ctx, hooks = {}, { holdSeconds = 2 } = {}) {
   ctx.door('d_lift_b', { locked: false, open: true });
   await ctx.tap({ id: 'lift_4', at: SPOTS.liftButtonsB, prompt: PROMPTS.lift4, enabled: () => p.room === 'b_lift_car', radius: 2.2, los: false });
   await ride(false);
-  ctx.objective(null);
+  // back on 4: say where to go (an empty objective invites standing in the car and waiting)
+  ctx.objective(OBJ.backToStation || null, ['call_panel']);
   await ctx.inZone('lift_out_4', { timeout: 30 });
-  refuse(ctx, 'd_lift', SPECIAL.liftNotTasked);
+  // the car shuts and refuses only once nobody is left in it — never lock a player inside (spec I rules 6, 8)
+  const inCar = () => ctx.players.some((q) => q && q.room === 'lift_car');
+  const shutCar = () => refuse(ctx, 'd_lift', SPECIAL.liftNotTasked);
+  if (!inCar()) shutCar();
+  else ctx.when(() => !inCar(), 3600).then((ok) => { if (ok) shutCar(); });
   ctx.door('d_lift_b', { open: false, locked: true, instant: true });
   if (hooks.onReturn) await hooks.onReturn(ctx);
 }
@@ -745,12 +770,21 @@ export async function teaAtThree(ctx, o = {}) {
   await ctx.wait(daniSits, 14);
   if (afterLines) await afterLines(ctx, { dani, spot, seatedAt });
   if (minSeat > 0) await ctx.until(() => G.time - seatedAt >= minSeat);
-  if (releaseClock) ctx.clock(releaseClock);
+  // the clock holds at the release time while the seat waits (no 03:20 → 06:49 creep on a player who stays put)
+  if (releaseClock) ctx.clock(releaseClock, { gate: (typeof releaseClock === 'number' ? releaseClock : toMin(releaseClock)) + 1 });
   if (spot) {
     spot.canExit = true;
-    if (!ctx.skipping) await ctx.until(() => !ctx.player.seated);
-    else ctx.unseat();
+    if (!ctx.skipping) {
+      // the seat releases on a timer (spec I rules 3, 6): say so after a moment, then she stands you up herself
+      const up = await ctx.until(() => !ctx.player.seated, 8);
+      if (!up) {
+        ctx.objective(OBJ.standUp || null);
+        if (!(await ctx.until(() => !ctx.player.seated, 18))) ctx.unseat();
+        ctx.objective(null);
+      }
+    } else ctx.unseat();
   }
+  if (releaseClock) ctx.clock(releaseClock);               // the creep resumes toward the next task
   if (dani && daniSeat) dani.solid = true;
   return { dani, spot };
 }
@@ -810,7 +844,9 @@ export async function goHome(ctx, { wave = true, onShut = null, hold = 3.2 } = {
     locked: false, canOpen: null, prompt: () => (used ? null : PROMPTS.goHome),
     onUse: (d) => { if (used) return false; used = true; d.open('player'); return true; },
   });
-  await ctx.until(() => p.room === 'lift_lobby' && p.pos.x < 7.3);
+  // duo (CONTRACT3): the doors shut when you are both out — or when one of you has waited out there for 20 s
+  if (ctx.duo) await ctx.inRoom('lift_lobby', { all: true });
+  else await ctx.until(() => p.room === 'lift_lobby' && p.pos.x < 7.3);
   ctx.objective(null);
   ctx.door('d_ward', { prompt: TEXT.wardDoorText(ctx.night), onUse: () => true });
   if (dani) {
@@ -844,6 +880,13 @@ export async function goHome(ctx, { wave = true, onShut = null, hold = 3.2 } = {
  * Returns close(): relock and put "Locked. (Good.)" back (call it when the window ends; safe to call twice).
  */
 export function room9Window(ctx, { ajar = 0, onOuter = null, onInner = null } = {}) {
+  // fast-forward (skipTo): taps complete themselves, which would open both doors and run the early ending.
+  // Arm the window once the skip has landed instead (unless it was closed before that).
+  if (ctx.skipping && ctx.scope) {
+    let real = null, dead = false;
+    ctx.scope.until(() => !ctx.skipping).then(() => { if (!dead) real = room9Window(ctx, { ajar, onOuter, onInner }); });
+    return () => { dead = true; if (real) real(); };
+  }
   const outer = ctx.door('d_9_outer', null), inner = ctx.door('d_9_inner', null);
   if (!outer) return () => {};
   const saved = { prompt: outer.promptOverride, onUse: outer.onPlayerUse };
@@ -851,10 +894,11 @@ export function room9Window(ctx, { ajar = 0, onOuter = null, onInner = null } = 
   const handles = [];
   ctx.door('d_9_outer', { locked: false, ajar: ajar || undefined, prompt: () => (opened ? null : warnedOnce ? '' : SPECIAL.r9OuterWindow), onUse: () => { if (opened) return false; warnedOnce = true; return true; } });
   const at = new THREE.Vector3(47.86, 1.25, 13.5);
-  const holdOuter = ctx.tap({ id: 'r9_open_anyway', at, prompt: SPECIAL.r9OuterOpenAnyway, hold: 1.5, enabled: () => warnedOnce && !opened && !closed, radius: 2.2, los: false, priority: 6 });
+  // duo: the partner opening it opens it here too, at once (warnedOnce is this player's own first press)
+  const holdOuter = ctx.tap({ id: 'r9_open_anyway', at, prompt: SPECIAL.r9OuterOpenAnyway, hold: 1.5, enabled: () => warnedOnce && !opened && !closed, remoteOk: () => !opened && !closed, radius: 2.2, los: false, priority: 6 });
   handles.push(holdOuter);
   holdOuter.then((ok) => {
-    if (!ok || closed) return;
+    if (!ok || closed || ctx.skipping) return;              // fast-forward completes taps by itself: never "open" it then
     opened = true;
     ctx.door('d_9_outer', { open: true, by: 'player' });
     if (onOuter) onOuter(ctx);
@@ -862,17 +906,44 @@ export function room9Window(ctx, { ajar = 0, onOuter = null, onInner = null } = 
       ctx.door('d_9_inner', { locked: true, prompt: '', onUse: () => true });
       const h = ctx.tap({ id: 'r9_inner', at: new THREE.Vector3(50.86, 1.25, 13.5), prompt: SPECIAL.r9InnerEarly, hold: 1.5, enabled: () => !closed, radius: 2.2, los: false, priority: 6 });
       handles.push(h);
-      h.then((ok2) => { if (ok2 && !closed && onInner) onInner(ctx); });
+      h.then((ok2) => { if (ok2 && !closed && !ctx.skipping && onInner) onInner(ctx); });
     }
   });
   return function close() {
     if (closed) return;
     closed = true;
     for (const h of handles) h.cancel();
-    // never shut the player in the airlock: if they are inside, the door waits for them (spec I, rule 6)
-    ctx.until(() => ctx.player.room !== 'room9_lobby', 90).then(() => {
-      ctx.door('d_9_outer', { open: false, locked: true, prompt: saved.prompt, onUse: saved.onUse });
-      if (inner) ctx.door('d_9_inner', { open: false, prompt: null, onUse: null, locked: false });
+    // Never shut anyone in (spec I, rule 6). While a player (duo: either) is in the airlock or the room itself, the
+    // doors are plain doors from the inside — "Open" works — and stay as they were from the hall; after 90 s the
+    // airlock opens itself. The doors lock only once everybody is out.
+    const R9 = ['room9_lobby', 'side_room_9'];
+    const inside = (q) => !!(q && R9.includes(q.room));
+    const someoneIn = () => (Array.isArray(ctx.players) ? ctx.players : [ctx.player]).some(inside);
+    const meIn = () => inside(ctx.player);
+    const lock = () => {
+      ctx.door('d_9_outer', { open: false, locked: true, canOpen: null, prompt: saved.prompt, onUse: saved.onUse });
+      if (inner) ctx.door('d_9_inner', { open: false, prompt: null, onUse: null, canOpen: null, locked: false });
+    };
+    if (!someoneIn()) { lock(); return; }
+    const hallPrompt = (d) => (typeof saved.prompt === 'function' ? saved.prompt(d) : saved.prompt);
+    ctx.door('d_9_outer', {
+      locked: false, canOpen: null,
+      prompt: (d) => (meIn() ? null : hallPrompt(d)),
+      onUse: (d) => (meIn() ? false : saved.onUse ? saved.onUse(d) : false),
+    });
+    // the room's own door opens only from the room side (someone shut in there gets out; from the airlock it stays
+    // what it was — the way in is still "Dont." and nothing else)
+    const meInRoom = () => !!(ctx.player && ctx.player.room === 'side_room_9');
+    if (inner && (Array.isArray(ctx.players) ? ctx.players : [ctx.player]).some((q) => q && q.room === 'side_room_9')) {
+      ctx.door('d_9_inner', { locked: false, canOpen: null, prompt: () => (meInRoom() ? null : ''), onUse: () => !meInRoom() });
+    }
+    ctx.until(() => !someoneIn(), 90).then((out) => {
+      if (out) { lock(); return; }
+      // still in there after 90 s: the airlock (and the room's door) open by themselves; lock once they are out
+      ctx.door('d_9_outer', { open: true, by: 'script' });
+      const inRoom = (Array.isArray(ctx.players) ? ctx.players : [ctx.player]).some((q) => q && q.room === 'side_room_9');
+      if (inner && inRoom) ctx.door('d_9_inner', { open: true, by: 'script' });      // (only for someone shut in the room itself)
+      ctx.until(() => !someoneIn()).then(lock);
     });
   };
 }

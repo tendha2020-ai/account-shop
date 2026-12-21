@@ -83,6 +83,8 @@ export const G = {
   player: null,     // first-person player          (player.js)
   actors: null,     // NPC registry                 (actors.js)
   story: null,      // night director               (story.js)
+  net: null,        // playing together; inert solo (net.js)
+  players: [],      // [localView, remoteView?]     (net.js, refreshed every frame)
 };
 
 export function setState(next) {
@@ -226,7 +228,10 @@ export function createScope(parent = null) {
     },
     every(seconds, fn) {
       if (scope.cancelled) return () => {};
-      const w = add({ t: seconds, period: seconds, done: () => fn() });
+      // `repeat` (not `period`) marks a repeating timer, so every(0, fn) runs fn once per tick
+      // instead of once and never again.
+      const period = Math.max(0, Number(seconds) || 0);
+      const w = add({ t: period, period, repeat: true, done: () => fn() });
       return () => remove(w);
     },
     event(name, filter) {
@@ -282,8 +287,9 @@ export function tickTimers(dt) {
     }
     w.t -= dt;
     if (w.t <= 0) {
-      if (w.period) {
-        w.t += w.period;
+      if (w.repeat) {
+        // a period-0 (per-tick) timer restarts at 0; a long frame never queues a burst of calls
+        w.t = w.period > 0 ? Math.max(w.t + w.period, 0) : 0;
         try { w.done(); } catch (err) { console.error('[every]', err); }
       } else {
         finish(w);

@@ -155,6 +155,8 @@
   pointer-events: none;
 }
 .tc-interact.is-holding .tc-hold { opacity: 1; }
+/* progress kept on a hold the player is looking at but not holding (hud.setHold(v, { idle: true })) */
+.tc-interact.is-holding.is-idle .tc-hold { opacity: .5; filter: none; }
 .tc.has-prompt .tc-interact.is-holding .tc-pulse { animation: none; opacity: 0; }
 
 .tc-pulse {
@@ -423,6 +425,12 @@
   .tc-prompt { letter-spacing: .1em; gap: calc(6 * var(--u)); }
   .tc-prompt span { -webkit-line-clamp: 3; }
   .tc-prompt::after { width: calc(8 * var(--u)); }
+}
+/* short landscape phones: a narrower label (up to three short lines) leaves
+   the subtitles a usable band between the joystick and the buttons */
+@media (orientation: landscape) and (max-width: 760px) {
+  .tc-prompt { max-width: calc(118 * var(--u)); letter-spacing: .1em; line-height: 1.25; }
+  .tc-prompt span { -webkit-line-clamp: 3; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tc.has-prompt .tc-interact .tc-pulse,

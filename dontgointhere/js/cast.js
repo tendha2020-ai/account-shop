@@ -83,6 +83,14 @@ export const CAST = {
     apron: true, apronColor: 0xe6e9e4, gloves: true, gloveColor: 0x9fcbe6,
     meta: { base: 'gideon', speaker: 'GIDEON', keys: 'gideon', limp: true, walkSpeed: 1.1, extras: ['cap', 'glasses', 'gloveglow'] },
   },
+  // js/scares.js only: the figure of the random jumpscares. Same man, mask up, pale gloves — but its own actor id
+  // ('gideon_scare'), so it never replaces or moves the story's Gideon. No keys, no limp: it makes no sound of its own.
+  gideon_scare: {
+    role: 'doctor', height: 1.95, build: 0.9, posture: 'hunched', armScale: 1.1, top: COAT, scrubs: 0x4a4740, pants: 0x34353a,
+    shoes: 0x111113, hair: 'short', hairColor: GREY_HAIR, skin: 0xb9967f, mask: true, maskColor: 0x8b9c9f, badge: false,
+    gloves: true, gloveColor: 0x9fcbe6,
+    meta: { base: 'gideon_scare', speaker: 'GIDEON', walkSpeed: 1.1, extras: ['cap', 'sockets', 'glasses'] },
+  },
   // Bed 1. Bald, big ears, propped up, waves. Striped pyjama jacket.
   pym: {
     role: 'patient', height: 1.68, build: 0.9, hair: 'bald', scrubs: 0xb9c2c9,
@@ -119,6 +127,14 @@ export const CAST = {
     role: 'doctor', height: 1.72, build: 1.0, top: 0x17191e, scrubs: 0x2a2d33, pants: 0x1b1d23, shoes: 0x101012,
     hair: 'short', hairColor: 0x3a2c22, mask: false, badge: false,
     meta: { base: 'new_starter', speaker: 'NEW STARTER', walkSpeed: 1.3, handsInPockets: true, extras: ['rucksack'] },
+  },
+  // Duo only (js/remote.js): how your partner looks to you — the other new healthcare assistant. Pale-green HCA
+  // tunic, dark trousers, white clogs, ID badge, no mask; a torch in the right hand (remote.js adds it). Never spawned
+  // as an actor: remote.js builds it with makeCastCharacter('casey').
+  casey: {
+    role: 'orderly', height: 1.72, build: 0.98, scrubs: 0x9fcdab, pants: 0x2c3438, shoes: 0xd6d8d0,
+    hair: 'short', hairColor: 0x2b211a, mask: false, badge: true, sleeves: 'short',
+    meta: { base: 'casey', speaker: 'CASEY', walkSpeed: 1.3, extras: [] },
   },
 };
 
@@ -206,7 +222,7 @@ function texturedMat(ch, key, draw, repeatX = 1, repeatY = 1, size = 64, opts = 
   mats.set(k, m);
   return m;
 }
-let glintMat = null;
+let glintMat = null, socketMat = null;
 function glintMaterial() {
   if (!glintMat) {
     // unlit and fog-free: two pale discs are the first thing seen of him in the dark
@@ -363,6 +379,28 @@ const EXTRAS = {
     const lens = geo('glints', () => merge([-1, 1].map((s) => moved(new THREE.CircleGeometry(R, 12), s * EX, EY, EZ - 0.004, 0, PI, 0))));
     items.glints = onHead(ch, lens, glintMaterial(), 'glints');
     items.glints.castShadow = false;
+  },
+
+  /** scares.js figure: deep shadow round the eyes (soft dark ovals on the face behind the lenses), so up close the
+   *  face reads as sunken sockets with the glints in them, not a pale blank. Transparent: actors' far light skips it. */
+  sockets(ch, items) {
+    const EX = 0.148, EY = HY(0.498) + 0.004, EZ = -0.448;
+    const g = geo('sockets', () => merge([-1, 1].map((s) => moved(new THREE.PlaneGeometry(0.30, 0.23), s * EX, EY + 0.008, EZ, 0, PI, s * 0.12))));
+    if (!socketMat) {
+      let tex = null;
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 64;
+        const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+        gr.addColorStop(0, 'rgba(255,255,255,0.97)'); gr.addColorStop(0.55, 'rgba(255,255,255,0.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+        tex = new THREE.CanvasTexture(c);
+      } catch (e) { /* no canvas: a flat oval is still better than nothing */ }
+      socketMat = new THREE.MeshBasicMaterial({ color: 0x050403, alphaMap: tex, transparent: true, opacity: tex ? 1 : 0.7, depthWrite: false });
+      socketMat.name = 'cast_sockets';
+    }
+    items.sockets = onHead(ch, g, socketMat, 'sockets');
+    items.sockets.castShadow = false;
+    items.sockets.renderOrder = 1;
   },
 
   /** Aggie's reading glasses on a chain (no glint). */
@@ -720,6 +758,7 @@ function makePoser(actor) {
       b.neck.quaternion.multiply(qa.setFromAxisAngle(AY, st.head * 0.45));
       b.head.quaternion.multiply(qa.setFromAxisAngle(AY, st.head * 0.55));
     }
+    if (actor.headRoll) b.head.quaternion.multiply(qa.setFromAxisAngle(AZ, actor.headRoll));   // scares.js: a cocked head
 
     /* ---- standing quirks ---- */
     const walking = ch.anim === 'walk' || ch.anim === 'creep';

@@ -30,11 +30,15 @@ const CSS = `
 #sigDock.on { opacity: 1; }
 #sigDock.mode-play { left: 50%; bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 6px); transform: translateX(-50%); }
 #sigDock.mode-play.on { opacity: .34; }
-#sigDock.mode-play .sig { font-size: 8px; gap: .6em; }
+#sigDock.mode-play .sig { font-size: 8px; gap: .6em; transition: font-size .5s ease; }
 #sigDock.mode-play .sig-text small { display: none; }
+/* looking at the makers' portraits on a ward wall: their faint mark at the top reads clearly for a moment */
+#sigDock.mode-play.on.look { opacity: .92; }
+#sigDock.mode-play.look .sig { font-size: 10px; }
+#sigDock.mode-play.look .sig-text small { display: block; }
 #sigDock.mode-pause { left: 50%; transform: translateX(-50%); }
 #sigDock.mode-end { left: 50%; transform: translateX(-50%); }
-@media (max-height: 430px) { #sigDock .sig { font-size: 10px; } #sigDock.mode-play .sig { font-size: 7px; } }
+@media (max-height: 430px) { #sigDock .sig { font-size: 10px; } #sigDock.mode-play .sig { font-size: 7px; } #sigDock.mode-play.look .sig { font-size: 9px; } }
 #boot .sig { margin-top: 18px; font-size: 11px; opacity: .9; }
 `;
 
@@ -89,8 +93,9 @@ export function mountSignature() {
   const apply = () => {
     const s = G.state;
     const mode = s === 'menu' ? 'menu' : s === 'paused' ? 'pause' : s === 'ending' ? 'end' : s === 'boot' ? 'off' : 'play';
-    dock.className = (mode === 'off' ? '' : 'on ') + 'mode-' + mode;
+    dock.className = (mode === 'off' ? '' : 'on ') + 'mode-' + mode + (mode === 'play' && looking ? ' look' : '');
   };
+  dockApply = apply;
   events.on('state', apply);
   apply();
 }
@@ -113,25 +118,30 @@ export const WORLD_SIGNATURES = [
 
 const FACE_YAW = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 };   // PlaneGeometry faces +z at yaw 0
 
+// The brass plate: big engraved letters that fill it (they have to read from a few metres on a phone screen).
 let plaqueTex = null;
 function plaqueTexture() {
   if (plaqueTex) return plaqueTex;
+  const W = 1024, H = 200;
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 96;
+  c.width = W; c.height = H;
   const g = c.getContext('2d');
-  const grad = g.createLinearGradient(0, 0, 0, 96);
-  grad.addColorStop(0, '#b9a56a'); grad.addColorStop(0.5, '#8f7c46'); grad.addColorStop(1, '#6a5a30');
-  g.fillStyle = grad; g.fillRect(0, 0, 512, 96);
-  g.strokeStyle = 'rgba(30,24,8,.7)'; g.lineWidth = 4; g.strokeRect(5, 5, 502, 86);
-  g.fillStyle = '#1d1808';
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#a08d58'); grad.addColorStop(0.5, '#7a6a3b'); grad.addColorStop(1, '#584a27');   // dull brass: the letters keep their contrast in the torch beam
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(30,24,8,.75)'; g.lineWidth = 7; g.strokeRect(9, 9, W - 18, H - 18);
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = '600 20px Georgia, "Times New Roman", serif';
-  g.fillText('M A D E   B Y', 256, 30);
-  g.font = '700 34px Georgia, "Times New Roman", serif';
-  g.fillText('TENDHA  &  Lala', 256, 64);
+  const engrave = (text, y, font, spacing) => {
+    g.font = font;
+    try { g.letterSpacing = spacing; } catch { /* older canvas: no spacing */ }
+    g.fillStyle = 'rgba(255,240,190,.35)'; g.fillText(text, W / 2 + 1.5, y + 2);   // the cut's lit lower edge
+    g.fillStyle = '#17130a'; g.fillText(text, W / 2, y);
+  };
+  engrave('MADE BY', 52, '700 40px Georgia, "Times New Roman", serif', '14px');
+  engrave('TENDHA & Lala', 128, '700 86px Georgia, "Times New Roman", serif', '3px');
   plaqueTex = new THREE.CanvasTexture(c);
   plaqueTex.colorSpace = THREE.SRGBColorSpace;
-  plaqueTex.anisotropy = 4;
+  plaqueTex.anisotropy = 8;
   return plaqueTex;
 }
 
@@ -142,17 +152,18 @@ function sharedParts() {
   const photo = (rel) => {
     const t = loader.load(assetUrl(rel));
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, metalness: 0, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.12 });
+    t.anisotropy = 8;
+    // lit like everything else on the ward (no glow of their own): in a dark room you need the torch to see them
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, metalness: 0 });
   };
   shared = {
     frameGeo: new THREE.BoxGeometry(0.44, 0.44, 0.035),
     mountGeo: new THREE.PlaneGeometry(0.39, 0.39),
     photoGeo: new THREE.PlaneGeometry(0.33, 0.33),
-    plaqueGeo: new THREE.PlaneGeometry(0.62, 0.116),
+    plaqueGeo: new THREE.PlaneGeometry(0.66, 0.13),
     frameMat: new THREE.MeshStandardMaterial({ color: 0x2a1c12, roughness: 0.6, metalness: 0.05 }),
     mountMat: new THREE.MeshStandardMaterial({ color: 0xd8d2bd, roughness: 0.95 }),
-    plaqueMat: new THREE.MeshStandardMaterial({ map: plaqueTexture(), roughness: 0.45, metalness: 0.25, emissive: 0xffffff, emissiveMap: plaqueTexture(), emissiveIntensity: 0.22 }),
+    plaqueMat: new THREE.MeshStandardMaterial({ map: plaqueTexture(), roughness: 0.45, metalness: 0.25 }),
     photos: { tendha: photo('assets/tendha.jpg'), lala: photo('assets/lala.jpg') },
   };
   return shared;
@@ -176,7 +187,7 @@ export function makeSignatureFrames() {
     group.add(frame);
   });
   const plaque = new THREE.Mesh(s.plaqueGeo, s.plaqueMat);
-  plaque.position.set(0, -0.32, 0.006);
+  plaque.position.set(0, -0.325, 0.006);
   group.add(plaque);
   group.userData.dynamic = true;
   return group;
@@ -198,7 +209,39 @@ export function placeWorldSignatures() {
       g.applyMatrix4(new THREE.Matrix4().copy(parent.matrixWorld).invert());
     }
     parent.add(g);
+    G.level?.bakeStatic?.(g, w.room);        // perf: drawn by the room batch (7 draw calls → shared bins)
     placed.push(g);
   }
+  startLookWatch();
   return placed;
+}
+
+/* Looking at a portrait (a few metres, in front of it, roughly centred on screen): the faint "Made by" mark at the top
+   of the screen reads clearly — the plate itself is small on a phone. Checked 5 times a second; costs nothing else. */
+let looking = false, dockApply = null, lookTimer = 0;
+const lookCam = new THREE.Vector3(), lookFwd = new THREE.Vector3(), lookTo = new THREE.Vector3();
+function lookingAtPortrait() {
+  const cam = G.camera;
+  if (!cam || G.state !== 'playing') return false;
+  cam.getWorldPosition(lookCam);
+  cam.getWorldDirection(lookFwd);
+  const here = G.level && G.level.cameraRoom;
+  for (const w of WORLD_SIGNATURES) {
+    lookTo.set(w.x - lookCam.x, w.y - 0.08 - lookCam.y, w.z - lookCam.z);
+    const d = lookTo.length();
+    if (d > 4.2 || d < 0.3) continue;
+    if (here && here !== w.room && d > 2.2) continue;                  // not through a wall
+    const yaw = FACE_YAW[w.face] ?? 0;
+    if (-(lookTo.x * Math.sin(yaw) + lookTo.z * Math.cos(yaw)) < 0.35) continue;   // in front of the frames
+    if (lookFwd.dot(lookTo) / d > 0.94) return true;
+  }
+  return false;
+}
+function startLookWatch() {
+  if (lookTimer || typeof setInterval !== 'function') return;
+  lookTimer = setInterval(() => {
+    let on = false;
+    try { on = lookingAtPortrait(); } catch { on = false; }
+    if (on !== looking) { looking = on; if (dockApply) dockApply(); }
+  }, 200);
 }

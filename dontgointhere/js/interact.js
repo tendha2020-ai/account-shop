@@ -101,14 +101,23 @@ export function findBest(camPos, camDir) {
   return best;
 }
 
-/** Fire an interactable as if the player pressed the button on it. */
-export function trigger(handle) {
-  if (!handle || !isEnabled(handle)) return false;
+/**
+ * Fire an interactable as if the player pressed the button on it.
+ * opts.remote (duo, js/remote.js): the partner completed it on their machine — the local player's distance / line of
+ * sight do not matter (handle.canRemote() decides when present) and the 'interact' event carries remote: true so it is
+ * never sent back. Shared handles (handle.share, set by story.js ctx.tap for task interactables) are what remote.js
+ * sends to the partner when they are fired locally.
+ */
+export function trigger(handle, opts) {
+  const remote = !!(opts && opts.remote);
+  if (!handle) return false;
+  // remote: only shared tasks, and only when their canRemote() agrees (never a door / readable / standing prompt)
+  if (remote ? !(handle.share === true && (handle.canRemote ? handle.canRemote() : isEnabled(handle))) : !isEnabled(handle)) return false;
   handle.progress = 0;
   if (handle.onInteract) {
     try { handle.onInteract(handle); } catch (err) { console.error('[interact]', handle.id, err); }
   }
-  events.emit('interact', { id: handle.id, handle });
+  events.emit('interact', remote ? { id: handle.id, handle, remote: true } : { id: handle.id, handle });
   return true;
 }
 
