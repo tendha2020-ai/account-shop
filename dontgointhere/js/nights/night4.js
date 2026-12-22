@@ -699,21 +699,53 @@ export async function run(ctx) {
   // dim), so his apron, the chair and the hand at the mug show in the gaps
   let relit = true;
   ctx.on('hide', (e) => {
-    if (!relit || !e || !e.spot || e.spot.id !== 'locker6') return;
+    if (!relit || !e || !e.spot || !/^locker[3-6]$/.test(e.spot.id)) return;
     ctx.light('SR1', true, e.hidden ? { intensity: 1.3, flicker: 0.08 } : { intensity: 0.75, flicker: 0.25 });
   });
   // (the eye is turned a little west so the mug, the table and the door are all inside the look limit)
   // (and a little down: the table top, the mug and his hands sit in the clear middle band of the louvres)
-  const hideSpot = { id: 'locker6', pos: V(7.2, 0, 16.52), yaw: N + 0.15, pitch: -0.13, eyeY: 1.58, slats: true, hides: true, canExit: true, exitPrompt: PROMPTS.comeOut, lookLimit: { yaw: 0.5, pitch: 0.3 }, exitTo: V(7.15, 0, 15.7) };
-  ctx.tap({
+  const hideSpot = { id: 'locker6', pos: V(7.2, 0, 16.52), yaw: N + 0.15, pitch: -0.13, eyeY: 1.58, slats: true, hides: true, canExit: true, exitPrompt: PROMPTS.comeOut, lookLimit: { yaw: 0.5, pitch: 0.3 }, exitTo: V(7.15, 0, 15.7), takenR: 0.3 };
+  const hideTap = ctx.tap({
     id: 'hide_locker6', at: lockerAt, prompt: PROMPTS.hide, y: 1.2, radius: 2.0, priority: 4, once: false,
     enabled: () => !p.seated && !p.hidden,
     onUse: () => {
+      if (p.hideTaken && p.hideTaken(hideSpot.pos, 0.3)) return;
       if (locker && locker.setOpen) { locker.setOpen(1); ctx.after(0.6, () => locker.setOpen(0)); }
       ctx.sound('locker_open', { at: lockerAt, volume: 0.6 });
       if (p.enterHide) p.enterHide(hideSpot);
     },
   });
+  // co-op (CONTRACT5 "Hiding"): one person per locker. Locker 6 is Casey's; with others on the shift, the next lockers
+  // along the row (5, 4, 3 — 0.45 m apart, so "taken" is judged within 0.3 m) open too, one each, so the whole ward
+  // can be in the lockers when he comes in. Solo: locker 6 alone, exactly as before.
+  if (hideTap && hideTap.handle) { hideTap.handle.hideAt = { x: hideSpot.pos.x, z: hideSpot.pos.z }; hideTap.handle.hideR = 0.3; }
+  if (ctx.duo) {
+    for (const n of [5, 4, 3].slice(0, Math.max(1, (ctx.size | 0) - 1))) {
+      const lk = ctx.api('locker_' + n);
+      const lp = ctx.propGroup('locker_' + n);
+      if (!lp) continue;
+      const dx = (n - 6) * 0.45;
+      const spot = { ...hideSpot, id: 'locker' + n, pos: V(7.2 + dx, 0, 16.52), exitTo: V(7.15 + dx, 0, 15.7) };
+      const at = ['locker_' + n];
+      const t = ctx.tap({
+        id: 'hide_locker' + n, at, prompt: PROMPTS.hide, y: 1.2, radius: 2.0, priority: 4, once: false,
+        enabled: () => !p.seated && !p.hidden,
+        onUse: () => {
+          if (p.hideTaken && p.hideTaken(spot.pos, 0.3)) return;
+          if (lk && lk.setOpen) { lk.setOpen(1); ctx.after(0.6, () => lk.setOpen(0)); }
+          ctx.sound('locker_open', { at, volume: 0.6 });
+          if (p.enterHide) p.enterHide(spot);
+        },
+      });
+      if (t && t.handle) { t.handle.hideAt = { x: spot.pos.x, z: spot.pos.z }; t.handle.hideR = 0.3; }
+      // (its door is sheet steel too: this client stops drawing it while Casey is inside, as for locker 6)
+      const door = lk && lk.door;
+      if (door) {
+        ctx.on('hide', (e) => { if (e && e.spot && e.spot.id === spot.id) door.visible = !e.hidden; });
+        ctx.onCleanup(() => { door.visible = true; });
+      }
+    }
+  }
   await ctx.sleep(Math.max(0, 4 - 3 * 0.4));                        // he stands four seconds from the moment P4 lit
   if (g2) {
     g2.setAnim('idle', { fade: 0.6 });

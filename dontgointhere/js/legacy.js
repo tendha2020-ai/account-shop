@@ -13,7 +13,7 @@
 //
 // API  initLegacy() → G.legacy
 //   runs            completed runs (endings reached), 0..∞          lastEnding   'bed9' | 'early' | … | null
-//   names           names used (duo name field / partner), newest last, ≤ 8      returning   runs ≥ 1
+//   names           names used (name field / everyone on the ward), newest last, ≤ 8      returning   runs ≥ 1
 //   threeAm         live: device local time is 03:00–03:15
 //   record(endingId)  count one finished run (once per night played; a second call in the same night is ignored)
 //   applyTitle()      main.js calls it whenever the menu opens (door ajar per run, 03:07 tagline + lamp)
@@ -191,7 +191,9 @@ export function initLegacy() {
       const seen = [];
       try { seen.push(cleanName(localStorage.getItem(NAME_KEY))); } catch { /* no storage */ }
       if (G.net && G.net.duo) {
-        seen.push(cleanName(G.net.me && G.net.me.name), cleanName(G.net.peer && G.net.peer.name));
+        // every name on the ward (CONTRACT5: 2-4 players), in slot order; older net.js: the one partner
+        const others = Array.isArray(G.net.peers) ? G.net.peers : (G.net.peer ? [G.net.peer] : []);
+        seen.push(cleanName(G.net.me && G.net.me.name), ...others.map((q) => cleanName(q && q.name)));
       }
       for (const n of seen) {
         if (!n) continue;

@@ -200,7 +200,7 @@ function duoPause() {
   input.setEnabled(false);
   input.setTouchVisible(false);
   input.releaseLock();
-  hud.setPauseMode?.({ duo: true, isGuest: !!G.net?.isGuest });
+  hud.setPauseMode?.({ duo: true, isGuest: !!G.net?.isGuest, size: G.net?.size || 2 });   // size: CONTRACT5 pause texts
   hud.showPause();
   try { G.net?.send('pause', { on: true }); } catch { /* ignore */ }
 }
@@ -260,7 +260,6 @@ function tryFullscreen() {
  */
 function duoNotHost(e) {
   if (!G.net?.isGuest) return false;
-  const who = G.net.peer?.name || 'your partner';
   hud.hidePause?.();
   audio.resume?.();
   G.story.stop();
@@ -270,7 +269,15 @@ function duoNotHost(e) {
   // Leave the ward) opens over the menu, so nobody presses a solo Clock in not knowing it drops the partner.
   // (A toast here sat under the menu cover and was never seen.)
   try {
-    hud.duo?.set?.({ phase: 'lobby', me: G.net.me?.name, peer: G.net.peer?.name || null, isHost: false, code: G.net.code || null, canContinue: false, continueNight: 0 });
+    const n = G.net, host = (n.hostId && n.peerById?.(n.hostId)) || n.peer;
+    const o = { phase: 'lobby', me: n.me?.name, peer: host?.name || null, isHost: false, code: n.code || null, canContinue: false, continueNight: 0 };
+    // co-op (CONTRACT5): everyone on the ward, me included, when net.js has a roster
+    if (Array.isArray(n.peers) && n.me) {
+      o.roster = [{ id: n.me.id, name: n.me.name, slot: n.me.slot, color: n.me.color, host: false, you: true },
+        ...n.peers.map((q) => ({ id: q.id, name: q.name, slot: q.slot, color: q.color, host: !!q.host || q.id === n.hostId, you: false }))]
+        .sort((a, b) => (a.slot ?? 9) - (b.slot ?? 9));
+    }
+    hud.duo?.set?.(o);
     hud.duo?.open?.();
   } catch (err) { console.warn('[hud] duo waiting', err); }
   return true;
@@ -279,7 +286,13 @@ function duoNotHost(e) {
 function wireUi() {
   // duo overlay pause: the night may end / quit under it
   events.on('state', (e) => { if (duoPaused && e && (e.state === 'ending' || e.state === 'menu')) duoResume(true); });
-  events.on('net', (e) => { if (duoPaused && e && e.type === 'peer:left') { duoPaused = false; hud.hidePause?.(); pause(); } });
+  // (co-op: only when the last other one has gone — 4 → 3 → 2 keeps the shared pause; at 1 it becomes solo's)
+  events.on('net', (e) => {
+    if (!duoPaused || !e || e.type !== 'peer:left') return;
+    const left = typeof e.size === 'number' ? e.size : (G.net?.duo ? 2 : 1);
+    if (left >= 2) { hud.setPauseMode?.({ duo: true, isGuest: !!G.net?.isGuest, size: left }); return; }
+    duoPaused = false; hud.hidePause?.(); pause();
+  });
   events.on('ui', (e) => {
     if (!e) return;
     switch (e.action) {

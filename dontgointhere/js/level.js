@@ -8,7 +8,7 @@
 // level.doors      Map id → door:
 //     id, kind, data, a, b, axis, x, z, w, pos (Vector3 at handle height), group, leaf (Object3D), leaves,
 //     amount (0..1), isOpen, moving, side (+1 swung into b, −1 into a), locked, exterior, glass, plateText, box
-//     open(by = 'script', { slam, speed, side: 'a'|'b', instant, silent })   close(by, { slam, speed, instant })
+//     open(by = 'script', { slam, speed, side: 'a'|'b', instant, silent, from: {x, z} (by 'remote': the opener) })   close(by, { slam, speed, instant })
 //     toggle(by)   use(by = 'player')  — what the interact button does (hooks, lock, rattle, then toggle)
 //     setLocked(bool)   setAjar(amount, { side, instant })   rattle(by)   prompt()
 //     canPlayerOpen = null | (door) => true | false | 'text shown instead'
@@ -870,7 +870,7 @@ export function buildLevel() {
       get side() { return side; },
       open(by = 'script', opts = {}) {
         if (door.exterior) { door.setAjar(0.07, opts); if (!opts.silent) sound(st.openSound, 0.7); return false; }
-        if (door.amount < 0.02 && target < 0.02) side = opts.side === 'a' ? -1 : opts.side === 'b' ? 1 : pickSide(by);
+        if (door.amount < 0.02 && target < 0.02) side = opts.side === 'a' ? -1 : opts.side === 'b' ? 1 : pickSide(by, opts.from);
         const was = target;
         target = 1; held = false;
         speed = opts.speed || 1; slam = !!opts.slam;
@@ -994,13 +994,14 @@ export function buildLevel() {
     }
 
     /** Which way to swing: away from whoever opens it, and never into the player. */
-    function pickSide(by) {
+    function pickSide(by, from) {
       if (st.oneWay) return 1;
       if (!rb) return 1;
       let s = 1;
       let opener = null;
       if (by === 'player') opener = playerPos();
-      else if (by === 'remote') opener = G.players && G.players[1] && G.players[1].pos || null;   // duo: the partner
+      // co-op: the player who opened it (remote.js passes opts.from = {x, z}; an older remote.js: the first partner)
+      else if (by === 'remote') opener = (from && typeof from.x === 'number' && typeof from.z === 'number') ? from : (G.players && G.players[1] && G.players[1].pos) || null;
       else if (by && by !== 'script' && G.actors && G.actors.get) { const a = G.actors.get(by); opener = a && a.pos; }
       if (opener) s = ((opener.x - centre.x) * nbx + (opener.z - centre.z) * nbz) > 0 ? -1 : 1;
       if (by !== 'player' && playerInArc(s)) s = -s;

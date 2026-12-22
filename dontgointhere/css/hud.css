@@ -2412,8 +2412,8 @@ body.dg-own-sig #sigDock { opacity: 0 !important; }
 .dg-duo__dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid currentColor; flex: none; }
 .dg-duo__who.is-on .dg-duo__dot { background: #9fe0b4; border-color: #9fe0b4; box-shadow: 0 0 8px rgba(159, 224, 180, .6); }
 .dg-duo__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dg-duo__you { font-size: 10px; letter-spacing: .2em; color: var(--dim); }
-.dg-duo__role { margin-left: auto; font-size: 10px; letter-spacing: .24em; color: var(--dim); }
+.dg-duo__you { font-size: 11px; letter-spacing: .2em; color: var(--dim); }
+.dg-duo__role { margin-left: auto; font-size: 11px; letter-spacing: .24em; color: var(--dim); }
 
 @media (max-height: 520px) {
   .dg-duo { padding-top: 2px; }
@@ -2535,3 +2535,75 @@ body.dg-own-sig #sigDock { opacity: 0 !important; }
 /* --- touch: the partner's state goes under the name, so it never runs into the clock --- */
 .dg-hud.is-touch .dg-partner { flex-wrap: wrap; row-gap: 2px; }
 .dg-hud.is-touch .dg-partner__state:not(:empty) { flex-basis: 100%; padding-left: 15px; font-size: 9px; letter-spacing: .08em; }
+
+/* ===================================================== co-op for 2-4 (CONTRACT5 §5) */
+
+/* lobby: four places in slot order, each with its slot colour; free places dim */
+.dg-duo__label--row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.dg-duo__count { letter-spacing: .2em; color: var(--dim); }
+.dg-duo__who { --pc: #9fe0b4; --pcg: rgba(159, 224, 180, .6); }
+.dg-duo__who.is-on .dg-duo__dot { background: var(--pc); border-color: var(--pc); box-shadow: 0 0 8px var(--pcg); }
+.dg-duo__who.is-free { border-style: dashed; border-color: rgba(196, 214, 198, .08); background: rgba(4, 7, 5, .28); color: rgba(150, 162, 152, .55); }
+.dg-duo__who.is-free .dg-duo__dot { border-color: rgba(150, 162, 152, .35); }
+.dg-duo__who.is-free .dg-duo__name { letter-spacing: .2em; font-size: 12px; }
+.dg-duo__who.is-you { border-color: rgba(196, 214, 198, .2); }
+.dg-duo__who.is-new { animation: dg-whonew 2.2s ease-out; }
+@keyframes dg-whonew { 0% { background: rgba(196, 214, 198, .16); } 100% { background: rgba(4, 7, 5, .5); } }
+.dg-duo__name { min-width: 0; }
+.dg-duo__wardcode { margin: 8px 0 0 !important; font-size: 12px; letter-spacing: .2em; text-transform: uppercase; color: var(--dim); display: flex; align-items: baseline; gap: 12px; }
+.dg-duo__wardcode b { font-weight: normal; font-size: 16px; letter-spacing: .4em; color: var(--lit); }
+.dg-duo__msg--sub { margin-top: 2px !important; color: #a9b3a9; }
+/* the lobby's button notes ('4 on shift') never under 11px on a phone */
+.dg-panel--duo .dg-item__note { font-size: max(11px, .72em); }
+@media (max-height: 520px) {
+  .dg-duo__who { min-height: 32px; font-size: 13px; }
+  .dg-duo__roster { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .dg-duo__label { margin: 2px 0 6px; }
+  .dg-duo__wardcode { margin-top: 6px !important; }
+}
+
+/* in game: the others, one row each under the clock, in their slot colours */
+.dg-roster { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.dg-roster:not(.is-on) { display: none; }
+.dg-partner { --pc: #9fe0b4; --pcg: rgba(159, 224, 180, .6); }
+.dg-partner[hidden] { display: none; }
+.dg-partner__dot { background: var(--pc); box-shadow: 0 0 6px var(--pcg); }
+.dg-partner.is-lost .dg-partner__dot { background: transparent; border: 1px solid var(--pc); box-shadow: none; opacity: .7; }
+.dg-partner__name { color: color-mix(in srgb, var(--pc) 45%, #d4ddd5); }
+@supports not (color: color-mix(in srgb, red 50%, blue)) { .dg-partner__name { color: inherit; } }
+.dg-partner.is-lost .dg-partner__name { color: inherit; }
+.dg-partner__dist { flex: none; color: #8f9a90; letter-spacing: .08em; text-transform: none; }
+.dg-partner__dist:empty { display: none; }
+/* touch landscape with more than one: a column under the held items (the clock row and the items row are full) */
+@media (orientation: landscape) {
+  .dg-hud.is-touch .dg-roster.is-many { position: absolute; top: 78px; right: 0; gap: 5px; }
+  .dg-hud.is-touch .dg-roster.is-many .dg-partner { max-width: none; flex-wrap: nowrap; }
+  .dg-hud.is-touch .dg-roster.is-many .dg-partner__name { flex: none; max-width: 7.5em; }
+  .dg-hud.is-touch .dg-roster.is-many .dg-partner__state:not(:empty) { flex-basis: auto; padding-left: 0; font-size: 0; letter-spacing: 0; }
+  .dg-hud.is-touch .dg-roster.is-many .dg-partner__state:not(:empty)::after { content: 'lost'; font-size: 10px; letter-spacing: .08em; }
+  /* toasts keep to the band between the checklist and that column */
+  .dg-hud.is-touch.has-roster-many[data-screen=""] .dg-toasts { transform: translateX(calc(-50% - 20px)); }
+  .dg-hud.is-touch.has-roster-many[data-screen=""] .dg-toast { max-width: min(78vw, 46em, calc(100vw - 2 * (var(--sr) + 214px))); }
+}
+@media (orientation: landscape) and (min-width: 900px) and (min-height: 600px) {
+  .dg-hud.is-touch .dg-roster.is-many { top: 92px; }
+}
+/* touch portrait: dots plus names cut at 6em, under the clock */
+@media (orientation: portrait) {
+  .dg-hud.is-touch .dg-roster { gap: 3px; }
+  .dg-hud.is-touch .dg-partner__name { max-width: 6em; }
+  .dg-hud.is-touch .dg-partner__dist { font-size: 10px; }
+  /* the state is hidden here, so a row never wraps: a long name is cut before its distance drops a line */
+  .dg-hud.is-touch .dg-partner { flex-wrap: nowrap; column-gap: 5px; }
+  /* two or three rows reach down to the held items' column: it starts under them */
+  .dg-hud.is-touch.has-roster-many .dg-items { top: calc(var(--st) + 116px); }
+}
+
+/* pings in the sender's colour (hud.ping opts.color) */
+.dg-ping__mark { background: var(--pcf, rgba(168, 236, 192, .22)); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), 0 0 12px var(--pcg, rgba(168, 236, 192, .6)); }
+.dg-ping.is-mine .dg-ping__mark { background: transparent; }
+@media (orientation: landscape) and (max-width: 760px) {
+  .dg-hud.is-touch.has-roster-many[data-screen=""] .dg-toast { letter-spacing: .08em; padding-left: 10px; padding-right: 10px; }
+}
+/* desktop: centred toasts never reach under the others' rows in the top-right corner */
+.dg-hud:not(.is-touch).has-roster[data-screen=""] .dg-toast { max-width: min(78vw, 46em, calc(100vw - 2 * (var(--sr) + var(--pad) + var(--roster-w, 0px) + 14px))); }

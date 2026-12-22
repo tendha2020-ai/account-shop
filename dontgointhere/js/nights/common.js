@@ -395,8 +395,12 @@ export async function arrive(ctx, { wave = true, lines = [], variant = null, sta
   const st = state ? applyNightState(ctx) : ctx.state;
   const p = ctx.player;
   p.teleport('spawn');
-  // duo: the guest steps in beside the host, not inside them (remote.js / CONTRACT3)
-  if (ctx.duo && G.net && G.net.isGuest) {
+  // co-op: each game steps its own player in at spawn + OFFSET[slot] (CONTRACT5 §4; slot 0 on the spot, slot 1 where
+  // the duo guest always stood), so nobody starts inside anybody
+  if (ctx.duo && ctx.landing) {
+    const g = ctx.landing(p.pos.x, p.pos.z);
+    if (g && (g.x !== p.pos.x || g.z !== p.pos.z)) p.teleport({ x: g.x, z: g.z }, p.yaw);
+  } else if (ctx.duo && G.net && G.net.isGuest) {
     const w = G.world, x0 = p.pos.x, z0 = p.pos.z;
     for (const [dx, dz] of [[0.6, 0.9], [0.6, -0.9], [1.0, 0]]) {
       const x = x0 + dx, z = z0 + dz;

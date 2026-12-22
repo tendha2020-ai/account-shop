@@ -171,8 +171,11 @@ const S = {
   threatDir: '', threatK: -1,
   slats: false,
   tutQueue: [], tut: null,
-  pauseMode: { duo: false, isGuest: false },
-  partner: null,              // { name, connected } (setPartner)
+  pauseMode: { duo: false, isGuest: false, size: 1 },
+  partner: null,              // { name, connected } the first of the others (old callers; ping's default label)
+  roster: [],                 // the others on the ward (setRoster): [{ id, name, slot, color, connected, host }]
+  rosterT: 0,                 // distance / connection refresh timer
+  rosterW: -1,                // the rows' width last written to --roster-w
   pings: [],                  // live ping diamonds
   lockHintT: 0, lockToast: false,
   holdIdle: false,
@@ -682,14 +685,24 @@ function buildGameLayer() {
   add(D.clockFace, D.clockCells[0], D.clockCells[1], D.clockC, D.clockCells[2], D.clockCells[3], D.clockText);
   add(D.clock, D.clockFace);
   D.items = h('ul', 'dg-items');
-  // duo: the partner's name (setPartner)
-  D.partner = h('div', 'dg-partner');
-  D.partnerName = h('span', 'dg-partner__name');
-  D.partnerState = h('span', 'dg-partner__state');
-  add(D.partner, h('i', 'dg-partner__dot'), D.partnerName, D.partnerState);
+  // co-op: the others on the ward, one row each (setRoster / setPartner): colour dot, name, distance
+  D.roster = h('div', 'dg-roster');
+  D.rosterRows = [];
+  for (let i = 0; i < 3; i++) {
+    const row = h('div', 'dg-partner');
+    row._dot = h('i', 'dg-partner__dot');
+    row._name = h('span', 'dg-partner__name');
+    row._dist = h('span', 'dg-partner__dist');
+    row._state = h('span', 'dg-partner__state');
+    add(row, row._dot, row._name, row._dist, row._state);
+    row.hidden = true;
+    D.rosterRows.push(row);
+    D.roster.appendChild(row);
+  }
+  D.partner = D.rosterRows[0];
   // a small control that belongs in this corner (the ending's Skip chip, hud.cornerSlot()): under the clock, never on it
   D.trSlot = h('div', 'dg-tr__slot');
-  add(tr, D.clock, D.trSlot, D.partner);
+  add(tr, D.clock, D.trSlot, D.roster);
   D.pings = h('div', 'dg-pings');
   D.lockHint = add(h('div', 'dg-lockhint'), h('span', null, 'Click to look around'));
 
@@ -855,7 +868,8 @@ function buildPause() {
     const duo = S.pauseMode.duo;
     if (await confirmBox({
       title: 'Restart the night?',
-      text: duo ? 'You will both start this shift again from the beginning.' : 'You will start this shift again from the beginning.',
+      text: !duo ? 'You will start this shift again from the beginning.'
+        : wardSize() >= 3 ? 'Everyone starts this shift again from the beginning.' : 'You will both start this shift again from the beginning.',
       yes: 'Restart', no: 'Cancel',
     })) {
       dropNote();          // whatever the old night left on screen goes with it
@@ -868,7 +882,7 @@ function buildPause() {
   D.piQuit = navItem('Quit to menu', async () => {
     const duo = S.pauseMode.duo;
     if (await confirmBox(duo
-      ? { title: 'Leave the ward?', text: 'Your partner will carry on the shift alone.', yes: 'Leave', no: 'Stay' }
+      ? { title: 'Leave the ward?', text: wardSize() >= 3 ? 'The others will carry on the shift without you.' : 'Your partner will carry on the shift alone.', yes: 'Leave', no: 'Stay' }
       : { title: 'Quit to the menu?', text: 'Anything since your last checkpoint will be lost.', yes: 'Quit', no: 'Cancel' })) ui('quit');
   });
   add(list, D.piResume, navItem('Settings', () => openSettings()), navItem('Controls', () => openHowTo()), D.piRestart, D.piQuit);
@@ -1213,9 +1227,10 @@ function buildHowTo() {
   const duo = h('section', 'dg-how__group dg-how__duo');
   add(duo, h('h3', 'dg-how__title', 'Playing together'),
     add(h('ul', 'dg-how__list'),
-      h('li', null, 'Choose \u201cClock in together\u201d. One of you starts a ward and reads out its four-letter code; the other joins with it.'),
-      h('li', null, 'Either of you can do any task. What one of you finishes is done for both.'),
-      h('li', null, 'Use with nothing in front of you to leave a marker where you are looking. Your partner sees it for a moment.'),
+      h('li', null, 'Two to four of you, each on your own device.'),
+      h('li', null, 'Choose \u201cClock in together\u201d. One of you starts a ward and reads out its four-letter code; up to three others join with it.'),
+      h('li', null, 'Anyone can do any task. What one of you finishes is done for everyone.'),
+      h('li', null, 'Use with nothing in front of you to leave a marker where you are looking. The others see it for a moment.'),
       h('li', null, 'The ward doesn\u2019t stop for you: pausing does not freeze the night.'),
       h('li', null, 'Not everything you see, they see.')));
 
@@ -1252,6 +1267,10 @@ const DUO_PHASES = ['idle', 'hosting', 'joining', 'lobby', 'starting', 'error'];
 const DUO = {
   phase: 'idle', view: 'idle',       // view = the phase, or 'join' (code entry) while idle
   code: null, me: null, peer: null, isHost: false, error: '', canContinue: false, continueNight: 0,
+  roster: null,                       // net.js: everyone on the ward, me included [{ id, name, slot, color, host, you }]
+  max: 4,                             // seats on a ward
+  prev: null,                         // the ward as last drawn (Map id → name), for "Bo joined the ward." notices
+  fresh: new Map(),                   // id → performance.now() of a row that just filled (it lights up)
   answered: 0,                        // performance.now() of the last hud.duo.set()
   watch: null, notice: '',
   last: null,                         // the last connection attempt { action: 'duo:host'|'duo:join', code } — Try again repeats it
@@ -1314,7 +1333,7 @@ function buildDuo() {
   const p = panelShell('duo', 'Clock in together', () => duoBack());
   D.duo = p.el;
   const body = h('div', 'dg-duo');
-  D.duoLead = h('p', 'dg-duo__lead', 'The night shift, two of you, each on your own device. One starts a ward; the other joins it with its code.');
+  D.duoLead = h('p', 'dg-duo__lead', 'The night shift, two to four of you, each on your own device. One starts a ward; the others join it with its code.');
 
   D.duoName = makeInput({ max: 12, placeholder: NAME_DEFAULT, cap: 'words', enter: 'next', label: 'Your name' });
   D.duoName.value = loadName();
@@ -1361,8 +1380,9 @@ function buildDuo() {
   // hosting: the code to read out
   D.duoCodeBig = h('div', 'dg-duo__code');
   D.duoHostMsg = h('p', 'dg-duo__msg');
+  D.duoHostWait = h('p', 'dg-duo__msg dg-duo__msg--sub is-wait');
   D.duoHostCancel = navItem('Cancel', () => duoLeave(), 'dg-item--inline');
-  view('hosting', h('div', 'dg-duo__label', 'Your ward code'), D.duoCodeBig, D.duoHostMsg, btnRow(D.duoHostCancel));
+  view('hosting', h('div', 'dg-duo__label', 'Your ward code'), D.duoCodeBig, D.duoHostMsg, D.duoHostWait, btnRow(D.duoHostCancel));
 
   // joining
   D.duoJoinMsg = h('p', 'dg-duo__msg is-wait');
@@ -1371,13 +1391,18 @@ function buildDuo() {
 
   // lobby: both names, the host clocks in
   D.duoRoster = h('ul', 'dg-duo__roster');
+  D.duoCount = h('span', 'dg-duo__count');
+  D.duoLobbyCode = h('p', 'dg-duo__wardcode');
   D.duoLobbyMsg = h('p', 'dg-duo__msg');
   D.duoCont = navItem('Continue', () => duoStart(true));
   D.duoContNote = h('span', 'dg-item__note');
   D.duoCont.appendChild(D.duoContNote);
   D.duoStart = navItem('Clock in', () => duoStart(false));
+  D.duoStartNote = h('span', 'dg-item__note');
+  D.duoStart.appendChild(D.duoStartNote);
   D.duoLeave = navItem('Leave the ward', () => duoLeave(), 'dg-item--small');
-  view('lobby', h('div', 'dg-duo__label', 'On shift tonight'), D.duoRoster, D.duoLobbyMsg,
+  view('lobby', add(h('div', 'dg-duo__label dg-duo__label--row'), h('span', null, 'On shift tonight'), D.duoCount),
+    D.duoRoster, D.duoLobbyCode, D.duoLobbyMsg,
     add(h('nav', 'dg-duo__list'), D.duoCont, D.duoStart, D.duoLeave));
 
   // starting
@@ -1423,11 +1448,85 @@ function duoInitial() {
     case 'join': return D.duoCodeRow;
     case 'hosting': return D.duoHostCancel;
     case 'joining': return D.duoJoinCancel;
-    case 'lobby': return DUO.isHost ? (DUO.canContinue ? D.duoCont : D.duoStart) : D.duoLeave;
+    case 'lobby': return DUO.isHost && wardCount() >= 2 ? (DUO.canContinue ? D.duoCont : D.duoStart) : D.duoLeave;
     case 'starting': return D.duoStartLeave;
     case 'error': return D.duoRetry;
     default: return D.duoHost;
   }
+}
+/** One entry of the ward, cleaned: { key, id, name, slot, color, host, you }. */
+function wardEntry(o, i) {
+  if (!o) return null;
+  const e = typeof o === 'string' ? { name: o } : o;
+  const name = nameOf(e.name);
+  if (!name) return null;
+  const slot = Number.isInteger(e.slot) && e.slot >= 0 && e.slot < MAX_WARD ? e.slot : null;
+  const id = e.id != null ? String(e.id) : '';
+  return { key: id || 'n:' + name + ':' + i, id, name, slot, color: e.color, host: !!e.host, you: !!(e.you || e.me === true || e.local === true) };
+}
+/**
+ * Who is on the ward, in slot order, as `DUO.max` places (null = free). From net.js's roster when it sends one, else
+ * from G.net (me + peers) when it has a list, else the two-player fields (me / peer / isHost).
+ */
+function wardList() {
+  const net = G.net;
+  const max = Math.max(2, Math.min(MAX_WARD, DUO.max | 0 || MAX_WARD));
+  let list = null;
+  const netMeId = net && net.me && net.me.id != null ? String(net.me.id) : '';
+  const hostId = net && net.hostId != null ? String(net.hostId) : '';
+  if (Array.isArray(DUO.roster) && DUO.roster.length) {
+    list = DUO.roster.map(wardEntry).filter(Boolean);
+  } else if (net && Array.isArray(net.peers) && net.peers.length && net.me && nameOf(net.me.name)) {
+    list = [wardEntry({ ...net.me, you: true }, 0), ...net.peers.map((p, i) => wardEntry(p, i + 1))].filter(Boolean);
+  }
+  if (list) {
+    if (netMeId && !list.some((e) => e.you)) for (const e of list) if (e.id === netMeId) e.you = true;
+    if (!list.some((e) => e.you)) {
+      const me = nameOf(DUO.me);
+      const m = list.find((e) => e.name === me);
+      if (m) m.you = true;
+    }
+    if (!list.some((e) => e.host)) {
+      const hh = (hostId && list.find((e) => e.id === hostId)) || (DUO.isHost && list.find((e) => e.you)) ||
+        list.find((e) => e.slot === 0) || (!DUO.isHost && list.find((e) => !e.you));
+      if (hh) hh.host = true;
+    }
+  } else {
+    const me = wardEntry({ name: nameOf(DUO.me) || duoName(), slot: DUO.isHost ? 0 : 1, host: DUO.isHost, you: true }, 0);
+    const peer = nameOf(DUO.peer) ? wardEntry({ name: nameOf(DUO.peer), slot: DUO.isHost ? 1 : 0, host: !DUO.isHost }, 1) : null;
+    list = [me, peer].filter(Boolean);
+  }
+  // places by slot; an entry without one (or a clash) takes the lowest free place
+  const out = new Array(max).fill(null);
+  const later = [];
+  for (const e of list) {
+    if (e.slot != null && e.slot < max && !out[e.slot]) out[e.slot] = e;
+    else later.push(e);
+  }
+  for (const e of later) {
+    const i = out.indexOf(null);
+    if (i < 0) break;
+    out[i] = e;
+  }
+  return out;
+}
+function wardCount() { return DUO.view === 'lobby' || DUO.phase === 'lobby' ? wardList().filter(Boolean).length : 1; }
+/** Lobby notices when net.js sends none: "Bo joined the ward." / "Bo left the ward. …". */
+function wardNotices(wasPhase) {
+  const ward = wardList().filter(Boolean);
+  const prev = DUO.prev;
+  DUO.prev = new Map(ward.map((e) => [e.key, e]));
+  if (!prev || (wasPhase !== 'lobby' && wasPhase !== 'hosting')) return null;
+  // by id, and by name too (net.js may send ids only once the roster exists): never about me
+  const curNames = new Set(ward.map((e) => e.name));
+  const prevNames = new Set([...prev.values()].map((e) => e.name));
+  const joined = ward.filter((e) => !e.you && !prev.has(e.key) && !prevNames.has(e.name));
+  const left = [...prev.values()].filter((e) => !e.you && !ward.some((c) => c.key === e.key) && !curNames.has(e.name)).map((e) => e.name);
+  const now = performance.now();
+  for (const e of joined) DUO.fresh.set(e.key, now);
+  if (joined.length) return joined.map((e) => e.name).join(' and ') + ' joined the ward.';
+  if (left.length) return left.join(' and ') + ' left the ward. They can join again with the same code.';
+  return null;
 }
 function duoRender() {
   if (!D.duo) return;
@@ -1446,35 +1545,53 @@ function duoRender() {
     D.duoCodeBig.classList.toggle('is-wait', !code);
     for (let i = 0; i < 4; i++) D.duoCodeBig.appendChild(h('span', null, code[i] || '\u00b7'));
     D.duoCodeBig.setAttribute('aria-label', code ? 'Ward code ' + code.split('').join(' ') : 'Opening a ward');
-    D.duoHostMsg.textContent = code ? 'Read it out to your partner. Waiting for them to join' : 'Opening a ward';
-    D.duoHostMsg.classList.add('is-wait');
-    hint = 'Keep this screen open until your partner is in.';
+    D.duoHostMsg.textContent = code ? 'Read it out. Up to three people can join.' : 'Opening a ward';
+    D.duoHostMsg.classList.toggle('is-wait', !code);
+    D.duoHostWait.textContent = 'Waiting for someone to join';
+    D.duoHostWait.hidden = !code;
+    hint = 'Keep this screen open until everyone is in.';
   } else if (v === 'joining') {
     const code = cleanCode(DUO.code);
     D.duoJoinMsg.textContent = code ? 'Looking for ward ' + code : 'Looking for the ward';
-    hint = 'If nothing happens, check the code with your partner.';
+    hint = 'If nothing happens, check the code with the host.';
   } else if (v === 'lobby') {
-    const me = nameOf(DUO.me) || duoName();
-    const peer = nameOf(DUO.peer);
+    const ward = wardList();
+    const max = ward.length;
+    const count = ward.filter(Boolean).length;
+    const host = ward.find((p) => p && p.host);
+    const now = performance.now();
+    for (const [id, t] of DUO.fresh) if (now - t > 2500) DUO.fresh.delete(id);
     D.duoRoster.textContent = '';
-    const row = (name, role, you, on) => {
-      const li = h('li', 'dg-duo__who' + (on ? ' is-on' : ''));
-      add(li, h('i', 'dg-duo__dot'), h('span', 'dg-duo__name', name || '\u2026'), you ? h('span', 'dg-duo__you', 'you') : null,
-        h('span', 'dg-duo__role', role));
+    for (let i = 0; i < max; i++) {
+      const p = ward[i];
+      const li = h('li', 'dg-duo__who' + (p ? ' is-on' : ' is-free') + (p && p.you ? ' is-you' : '') + (p && DUO.fresh.has(p.key) ? ' is-new' : ''));
+      const color = slotColor(i, p && p.color);
+      li.style.setProperty('--pc', color);
+      li.style.setProperty('--pcg', rgba(color, 0.6));
+      add(li, h('i', 'dg-duo__dot'), h('span', 'dg-duo__name', p ? p.name : 'Free'),
+        p && p.you ? h('span', 'dg-duo__you', 'you') : null,
+        p && p.host ? h('span', 'dg-duo__role', 'host') : null);
       D.duoRoster.appendChild(li);
-    };
-    row(me, DUO.isHost ? 'host' : 'guest', true, true);
-    row(peer || 'waiting', DUO.isHost ? 'guest' : 'host', false, !!peer);
-    D.duoStart.hidden = !DUO.isHost;
-    D.duoCont.hidden = !(DUO.isHost && DUO.canContinue);
+    }
+    D.duoCount.textContent = count + ' / ' + max;
+    const code = cleanCode(DUO.code || (G.net && G.net.code));
+    D.duoLobbyCode.textContent = '';
+    if (count >= max) D.duoLobbyCode.textContent = 'The ward is full.';
+    else if (code.length === 4) add(D.duoLobbyCode, h('span', 'dg-duo__wardcode-l', 'Ward code'), h('b', null, code));
+    D.duoLobbyCode.hidden = !D.duoLobbyCode.textContent;
+    const ready = DUO.isHost && count >= 2;
+    D.duoStart.hidden = !ready;
+    D.duoCont.hidden = !(ready && DUO.canContinue);
     const n = DUO.continueNight | 0;
     D.duoCont.querySelector('.dg-item__label').textContent = n >= 1 ? 'Continue \u2014 Night ' + n : 'Continue';
     D.duoContNote.textContent = n >= 1 && n <= DAYS.length ? DAYS[n - 1] : '';
     D.duoStart.querySelector('.dg-item__label').textContent = DUO.canContinue ? 'Clock in \u2014 Monday' : 'Clock in';
-    D.duoLobbyMsg.textContent = DUO.isHost ? '' : 'Waiting for ' + (peer || 'the host') + ' to clock in';
-    D.duoLobbyMsg.classList.toggle('is-wait', !DUO.isHost);
-    D.duoLobbyMsg.hidden = DUO.isHost;
-    hint = DUO.isHost ? 'When you clock in, you both start.' : 'The host clocks in for both of you.';
+    D.duoStartNote.textContent = count + ' on shift';
+    const hostName = host && !host.you ? host.name : nameOf(DUO.peer);
+    D.duoLobbyMsg.textContent = DUO.isHost ? (ready ? '' : 'Waiting for someone to join') : 'Waiting for ' + (hostName || 'the host') + ' to clock in';
+    D.duoLobbyMsg.classList.toggle('is-wait', !ready);
+    D.duoLobbyMsg.hidden = ready;
+    hint = !DUO.isHost ? 'The host clocks in for everyone.' : ready ? 'When you clock in, everyone starts.' : 'Read out the code. Up to three people can join.';
   } else if (v === 'error') {
     D.duoErr.textContent = DUO.error ? String(DUO.error) : 'Something went wrong.';
     D.duoRetry.querySelector('.dg-item__label').textContent = duoCanRetry() ? 'Try again' : 'Start again';
@@ -1558,7 +1675,7 @@ function duoLeave() {
   DUO.watch = cancel(DUO.watch);
   const was = DUO.phase;
   DUO.phase = 'idle';
-  DUO.code = null; DUO.peer = null; DUO.isHost = false; DUO.error = '';
+  DUO.code = null; DUO.peer = null; DUO.isHost = false; DUO.error = ''; DUO.roster = null; DUO.prev = null;
   if (was !== 'idle' && was !== 'error') ui('duo:leave');
   duoView('idle');
 }
@@ -1592,13 +1709,35 @@ function closeDuo() {
   if (document.activeElement && D.duo.contains(document.activeElement)) { try { document.activeElement.blur(); } catch { /* ignore */ } }
   closeScreen(scr.duo);
 }
-/** hud.duo.set: net.js reports the state of the ward. Any field may be left out. */
+// net.js refusals may come as a reason word instead of a sentence
+const DUO_ERRORS = {
+  full: 'That ward is full. Four people are already on shift.',
+  started: 'That ward has already clocked in. Ask them to start a new one after this shift.',
+  version: 'You and the host have different versions of the game. Both of you reload the page and try again.',
+};
+/**
+ * hud.duo.set: net.js reports the state of the ward. Any field may be left out.
+ * Ward fields: roster [{ id, name, slot, color, host, you }] (everyone, me included), max (seats, default 4); count is
+ * accepted and ignored (the roster says it). Without a roster the two-player fields me / peer are used.
+ */
 function duoSet(o = {}) {
   if (!R || !o || typeof o !== 'object') return;
   DUO.answered = performance.now();
+  const wasPhase = DUO.phase;
+  const wasReady = DUO.isHost && wardCount() >= 2;
   for (const k of ['code', 'me', 'peer', 'isHost', 'error', 'canContinue', 'continueNight']) if (k in o) DUO[k] = o[k];
+  if ('roster' in o) DUO.roster = Array.isArray(o.roster) ? o.roster.slice(0, MAX_WARD) : null;
+  if ('max' in o && Number(o.max) >= 2) DUO.max = Math.min(MAX_WARD, Number(o.max) | 0);
+  if (o.me && typeof o.me === 'object') DUO.me = o.me.name;
+  if (o.peer && typeof o.peer === 'object') DUO.peer = o.peer.name;
+  if (typeof DUO.error === 'string' && DUO_ERRORS[DUO.error]) DUO.error = DUO_ERRORS[DUO.error];
   DUO.isHost = !!DUO.isHost;
   DUO.canContinue = !!DUO.canContinue;
+  const phase = o.phase && DUO_PHASES.includes(o.phase) ? o.phase : DUO.phase;
+  if (phase === 'idle' || phase === 'error' || phase === 'joining') { DUO.prev = null; DUO.roster = null; }
+  const auto = phase === 'lobby' || phase === 'hosting' ? wardNotices(wasPhase) : null;
+  const notice = 'notice' in o ? o.notice : auto;
+  const hasNotice = 'notice' in o || auto != null;
   if (o.phase && DUO_PHASES.includes(o.phase)) {
     // what Try again repeats (also when net.js began the attempt itself, e.g. the ?duo= test query)
     if (o.phase === 'hosting') DUO.last = { action: 'duo:host', code: null };
@@ -1608,10 +1747,25 @@ function duoSet(o = {}) {
     if (o.phase === 'lobby' && DUO.phase !== 'lobby') sfx('ui_click', 0.8);
     DUO.phase = o.phase;
     // notice: a line in the panel (net.js: "Lala left the ward."); set after the view switch, which clears it
-    if (!(o.phase === 'idle' && DUO.view === 'join')) { duoView(o.phase); if ('notice' in o) duoNotice(o.notice); return; }
+    if (!(o.phase === 'idle' && DUO.view === 'join')) {
+      let keepSel = o.phase === DUO.view && isOpen(scr.duo) ? scr.duo.sel : null;
+      if (keepSel === D.duoLeave && !wasReady) keepSel = null;     // Clock in just appeared: it takes the selection
+      duoView(o.phase);
+      if (hasNotice) duoNotice(notice);
+      // a roster update in the lobby keeps the selection where the player left it (when it is still there)
+      if (keepSel && keepSel !== scr.duo.sel && itemsOf(scr.duo).includes(keepSel)) select(scr.duo, keepSel, true);
+      return;
+    }
   }
-  if ('notice' in o) DUO.notice = o.notice || '';
+  if (hasNotice) DUO.notice = notice || '';
   duoRender();
+  // in the lobby, Clock in appears with the second player (it takes the selection from Leave) and goes with the last
+  const s = scr.duo;
+  if (DUO.view === 'lobby' && s && isOpen(s)) {
+    const ready = DUO.isHost && wardCount() >= 2;
+    const sel = s.sel;
+    if ((ready && !wasReady && (!sel || sel === D.duoLeave)) || (sel && (sel.hidden || sel.closest('[hidden]')))) select(s, duoInitial(), true);
+  }
 }
 
 /* ------------------------------------------------------------ build: notes */
@@ -1984,6 +2138,7 @@ function tick() {
   updateStamina(dt);
   updateWaypoint();
   if (S.pings.length) updatePings(dt);
+  if (S.roster.length) updateRoster(dt);
   updateLockHint(dt);
   if (stack.length) pollPad(dt);
   else if (S.bell) pollBell();
@@ -2599,6 +2754,9 @@ function keepOuts() {
     out.push({ l: r.left - pad, t: r.top - pad, r: r.right + pad, b: r.bottom + pad });
   };
   if (!R.classList.contains('has-panel')) for (const slot of [S.sub, S.thought]) if (slot && slot.el.classList.contains('is-on')) grab(slot.el, 8);
+  if (D.roster && D.roster.classList.contains('is-on')) grab(D.roster, 6);
+  // touch: the held items' row (column in portrait) sits in the same corner as the edge markers
+  if (S.touch && D.items && D.items.classList.contains('is-on') && D.items.children.length) grab(D.items, 6);
   if (S.touch) {
     const tc = typeof document !== 'undefined' ? document.getElementById('touch') : null;
     if (tc && tc.classList.contains('is-on')) for (const el of tc.querySelectorAll('.tc-btn:not(.is-gone), .tc-stick-rest, .tc-prompt')) grab(el, 6);
@@ -3397,27 +3555,131 @@ function setHold(v, opts) {
 
 /* ---------------------------------------------------------- api: duo + misc */
 
-/** Duo: the partner's name, small, beside the clock. { name, connected } or null to remove. */
-function setPartner(p) {
-  if (!R) return;
-  if (!p) {
-    S.partner = null;
-    D.partner.classList.remove('is-on');
-    return;
-  }
-  const name = nameOf(typeof p === 'string' ? p : p.name) || 'Partner';
-  const connected = typeof p === 'object' ? p.connected !== false : true;
-  S.partner = { name, connected };
-  D.partnerName.textContent = name;
-  D.partnerState.textContent = connected ? '' : 'connection lost';
-  D.partner.classList.toggle('is-lost', !connected);
-  D.partner.classList.add('is-on');
+// Slot colours (net.js SLOTS; this copy is the fallback when an entry comes without one). Index = slot.
+const SLOT_COLORS = ['#9fe0b4', '#f2c46d', '#8fc3ff', '#f29bc0'];
+const MAX_WARD = 4;
+function slotColor(slot, color) {
+  if (typeof color === 'string' && /^#[0-9a-f]{3,8}$/i.test(color)) return color;
+  const n = Number(slot);
+  return SLOT_COLORS[Number.isInteger(n) && n >= 0 && n < SLOT_COLORS.length ? n : 0];
+}
+/** '#rrggbb' → 'rgba(r, g, b, a)' (for glows; the colour itself is used as is). */
+function rgba(hex, a) {
+  let x = String(hex || '').replace('#', '');
+  if (x.length === 3) x = x.split('').map((c) => c + c).join('');
+  const v = parseInt(x.slice(0, 6), 16);
+  if (!Number.isFinite(v)) return 'rgba(168, 236, 192, ' + a + ')';
+  return 'rgba(' + ((v >> 16) & 255) + ', ' + ((v >> 8) & 255) + ', ' + (v & 255) + ', ' + a + ')';
 }
 
 /**
- * Duo: a diamond on a point in the world for `seconds` (default 3), tracked on screen and clamped to the edge
- * with an arrow when it is off screen. Options: { label (default: the partner's name), mine (own ping: no label,
- * drawn smaller), silent }.
+ * Co-op: the others on the ward, small, under the clock (touch: beside it with one, under the held items with more).
+ * list: [{ id, name, slot, color, connected, host }] — everyone but me, at most 3 — or null / [] to remove.
+ * Each row: a dot in the slot colour, the name, the distance (from G.players, by id), "connection lost" with a hollow
+ * dot when connected is false or the player's view has been silent for over 3 s.
+ */
+function setRoster(list) {
+  if (!R) return;
+  const arr = Array.isArray(list) ? list : (list ? [list] : []);
+  const clean = [];
+  for (const p of arr) {
+    if (!p) continue;
+    const o = typeof p === 'string' ? { name: p } : p;
+    clean.push({
+      id: o.id != null ? String(o.id) : '',
+      name: nameOf(o.name) || 'Partner',
+      slot: Number.isInteger(o.slot) ? o.slot : null,
+      color: slotColor(o.slot, o.color),
+      connected: o.connected !== false,
+      host: !!o.host,
+    });
+    if (clean.length >= MAX_WARD - 1) break;
+  }
+  if (clean.some((p) => p.slot != null)) clean.sort((a, b) => (a.slot ?? 9) - (b.slot ?? 9));
+  S.roster = clean;
+  S.partner = clean.length ? { name: clean[0].name, connected: clean[0].connected } : null;
+  for (let i = 0; i < D.rosterRows.length; i++) {
+    const row = D.rosterRows[i], p = clean[i];
+    if (!p) {
+      row.classList.remove('is-on');
+      row.hidden = true;
+      row._id = null;
+      continue;
+    }
+    row.hidden = false;
+    row._id = p.id;
+    row._p = p;
+    row._name.textContent = p.name;
+    row.style.setProperty('--pc', p.color);
+    row.style.setProperty('--pcg', rgba(p.color, 0.6));
+    row._d = -2;
+    row._lost = null;
+    paintRosterRow(row, p, null);
+    row.classList.add('is-on');
+  }
+  D.roster.classList.toggle('is-on', clean.length > 0);
+  D.roster.classList.toggle('is-many', clean.length > 1);
+  R.classList.toggle('has-roster-many', clean.length > 1);
+  R.classList.toggle('has-roster', clean.length > 0);
+  S.rosterT = 0;
+  if (clean.length) updateRoster(1);
+}
+/** A row's distance and connection state. view: the player's G.players view, or null. */
+function paintRosterRow(row, p, view) {
+  const lost = !p.connected || !!(view && Number(view.age) > 3);
+  if (lost !== row._lost) {
+    row._lost = lost;
+    row._state.textContent = lost ? 'connection lost' : '';
+    row.classList.toggle('is-lost', lost);
+  }
+  let d = -1;
+  const me = G.player && G.player.pos;
+  if (!lost && view && view.pos && me) {
+    const dx = view.pos.x - me.x, dz = view.pos.z - me.z;
+    const m = Math.sqrt(dx * dx + dz * dz);
+    if (Number.isFinite(m)) d = Math.round(m);
+  }
+  if (d !== row._d) { row._d = d; row._dist.textContent = d >= 0 ? d + ' m' : ''; }
+}
+function viewById(id) {
+  if (!id) return null;
+  try {
+    const net = G.net;
+    if (net && typeof net.viewOf === 'function') { const v = net.viewOf(id); if (v) return v; }
+  } catch { /* fall through */ }
+  const list = G.players;
+  if (Array.isArray(list)) for (const v of list) if (v && !v.local && v.id === id) return v;
+  return null;
+}
+function updateRoster(dt) {
+  S.rosterT -= dt;
+  if (S.rosterT > 0) return;
+  S.rosterT = 0.25;
+  const many = S.roster.length > 1;
+  for (const row of D.rosterRows) {
+    if (row.hidden || !row._p) continue;
+    let view = viewById(row._id);
+    // an entry without an id (old setPartner callers): the only other player in duo
+    if (!view && !row._id && !many && Array.isArray(G.players) && G.players.length === 2 && G.players[1] && !G.players[1].local) view = G.players[1];
+    paintRosterRow(row, row._p, view);
+  }
+  // desktop: toasts (top centre) keep clear of the rows' width (hud.css --roster-w)
+  if (!S.touch) {
+    const w = Math.ceil(D.roster.offsetWidth / 8) * 8;
+    if (w !== S.rosterW) { S.rosterW = w; R.style.setProperty('--roster-w', w + 'px'); }
+  }
+}
+/** Duo (old name): the partner, { name, connected } or a name, or null to remove. = setRoster([p]). */
+function setPartner(p) {
+  if (!R) return;
+  setRoster(p ? [p] : null);
+}
+
+/**
+ * Co-op: a diamond on a point in the world for `seconds` (default 3), tracked on screen and clamped to the edge
+ * with an arrow when it is off screen. Options: { label (default: the partner's name when there is only one),
+ * color (the sender's slot colour, also for your own; default mint / pale), mine (own ping: no label, drawn smaller,
+ * hollow), silent }.
  */
 function ping(world, seconds = 3, opts = {}) {
   if (!R || !world) return;
@@ -3427,8 +3689,15 @@ function ping(world, seconds = 3, opts = {}) {
   opts = opts || {};
   while (S.pings.length >= 4) dropPing(S.pings[0], true);
   const mine = !!opts.mine;
-  const label = opts.label != null ? String(opts.label) : (mine ? '' : (S.partner ? S.partner.name : ''));
+  const label = opts.label != null ? String(opts.label) : (mine || S.roster.length > 1 ? '' : (S.partner ? S.partner.name : ''));
   const el = h('div', 'dg-ping' + (mine ? ' is-mine' : ''));
+  const pc = typeof opts.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(opts.color) ? opts.color
+    : (Number.isInteger(opts.slot) ? slotColor(opts.slot) : null);
+  if (pc) {
+    el.style.setProperty('--pc', pc);
+    el.style.setProperty('--pcg', rgba(pc, 0.6));
+    el.style.setProperty('--pcf', rgba(pc, 0.22));
+  }
   const lab = h('span', 'dg-ping__label', label);
   lab.hidden = !label;
   const dist = h('span', 'dg-ping__dist');
@@ -3509,14 +3778,23 @@ function updatePings(dt) {
 }
 function clearPings() { while (S.pings.length) dropPing(S.pings[0], true); }
 
+/** Players on the ward, me included: what setPauseMode was last told (net.js re-tells it on every change), else the
+ *  live net size. */
+function wardSize() {
+  if (S.pauseMode.duo && S.pauseMode.size >= 2) return S.pauseMode.size;
+  const n = Number(G.net && G.net.size);
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
 /**
- * Pause-menu rules for duo: { duo, isGuest }. Duo: the night goes on behind the menu (a note says so, the title
- * reads "On break", quitting asks "Leave the ward?"); guest: "Restart night" greyed, "Only the host can restart".
+ * Pause-menu rules for co-op: { duo, isGuest, size }. Co-op: the night goes on behind the menu (a note says so, the
+ * title reads "On break", quitting asks "Leave the ward?"); guest: "Restart night" greyed, "Only the host can
+ * restart". size (players incl. me; default the net's): with 3 or more the confirm texts speak of everyone.
  */
 function setPauseMode(m) {
   const duo = !!(m && m.duo);
   const guest = duo && !!m.isGuest;
-  S.pauseMode = { duo, isGuest: guest };
+  const size = duo ? Math.max(2, Math.min(MAX_WARD, Number(m.size) || Number(G.net && G.net.size) || 2)) : 1;
+  S.pauseMode = { duo, isGuest: guest, size };
   if (!R) return;
   D.pause.classList.toggle('is-duo', duo);
   D.pauseTitle.textContent = duo ? 'On break' : 'Paused';
@@ -3607,7 +3885,9 @@ export const hud = {
     open: () => openDuo(),
     close: () => { if (R) closeDuo(); },
     /** { phase: 'idle'|'hosting'|'joining'|'lobby'|'starting'|'error', code, me, peer, isHost, error, canContinue, continueNight, notice,
-     *    retry } — retry: false with phase 'error' when repeating the last host / join cannot help (its button reads "Start again") */
+     *    retry, roster, max } — retry: false with phase 'error' when repeating the last host / join cannot help (its button reads
+     *    "Start again"); roster: everyone on the ward incl. me [{ id, name, slot, color, host, you }]; max: seats (4); error may
+     *    be a reason word ('full' | 'started' | 'version') */
     set: (o) => duoSet(o),
     get isOpen() { return isOpen(scr.duo); },
     get phase() { return DUO.phase; },
@@ -3615,6 +3895,10 @@ export const hud = {
     get name() { return D.duoName ? (cleanName(D.duoName.value).trim() || NAME_DEFAULT) : NAME_DEFAULT; },
   },
   setPartner, ping, setPauseMode, setTagline,
+
+  // --- contract addendum 5 (co-op for 2-4) ---
+  /** The others on the ward under the clock: [{ id, name, slot, color, connected, host }] or null. */
+  setRoster,
 
   // --- extras ---
   /** Close the open document (resolves showNote's promise). */

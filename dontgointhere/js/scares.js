@@ -150,14 +150,27 @@ function localView() {
     speed: p.speed || 0, hidden: !!p.hidden, id: (G.net && G.net.me && G.net.me.id) || 'me',
   };
 }
-function remoteView() {
-  const list = Array.isArray(G.players) ? G.players : [];
-  const r = list.find((v) => v && v.local === false);
+/** Co-op: the scare-planning view of a remote player (a G.players view), with its id. */
+function asRemoteView(r) {
   if (!r || !r.pos) return null;
   return {
     local: false, pos: r.pos, yaw: r.yaw || 0, room: r.room || roomAt(r.pos.x, r.pos.z), torch: !!r.torch,
-    speed: 1.0, hidden: !!r.hidden, id: (G.net && G.net.peer && G.net.peer.id) || 'peer',
+    speed: 1.0, hidden: !!r.hidden, id: r.id != null ? r.id : (G.net && G.net.peer && G.net.peer.id) || 'peer',
   };
+}
+/** Co-op: every remote player's view, in slot order (CONTRACT5: G.players = [local, ...remotes]). */
+function remoteViews() {
+  const list = Array.isArray(G.players) ? G.players : [];
+  const out = [];
+  for (let i = 1; i < list.length; i++) { const r = list[i]; if (r && r.local !== true && r.pos) { const v = asRemoteView(r); if (v) out.push(v); } }
+  return out;
+}
+/** Co-op: the ward's size (me included; 1 in solo). */
+function wardSize() {
+  const n = G.net;
+  if (!n || !n.duo) return 1;
+  const s = n.size | 0;
+  return s >= 2 ? s : 1 + remoteViews().length;
 }
 
 /* ================================================================== shared one-off meshes */
@@ -1510,8 +1523,10 @@ export function initScares() {
     S.mode = curMode();
     // 03:07: one extra on the first night played this session — whatever the mode is now, if it is ever turned on
     S.bonus = !S.firstNightDone && G.legacy && G.legacy.threeAm ? 1 : 0;
+    // co-op (CONTRACT5): one more a night with three or four on the ward (fixed at night start: nobody joins mid-night)
+    S.wardBonus = wardSize() >= 3 ? 1 : 0;
     S.budget = budgetFor(night, S.roll, S.mode);
-    if (S.budget > 0) S.budget += S.bonus;
+    if (S.budget > 0) S.budget += S.bonus + S.wardBonus;
     S.firstNightDone = true;
     S.fired = 0; S.tried.clear(); S.firedIds.clear();
     S.nightT = 0; S.lastFireT = -1e9; S.gap = FIRST_AT; S.open = true; S.evalT = 0;
@@ -1540,7 +1555,7 @@ export function initScares() {
     if (!S.night) return;                                  // no night yet: newNight() reads the mode
     if (mode === 'off') return;                            // update() stops at once; the budget is kept for 'on' again
     let nb = budgetFor(S.night, S.roll, mode);
-    if (nb > 0) nb += S.bonus;
+    if (nb > 0) nb += S.bonus + (S.wardBonus || 0);
     const grew = nb > S.budget;
     S.budget = Math.max(S.fired, nb);
     if (mode === 'more') S.gap = Math.min(S.gap, gapNext());   // shorter gaps from now on
@@ -1689,12 +1704,18 @@ export function initScares() {
     const lv = localView();
     let witness = 'both';
     let view = lv;
+    let peerView = null;
     if (duo) {
-      const rv = remoteView();
+      // CONTRACT5: everyone ('both', the wire value kept) 40 % of the time, otherwise one player chosen uniformly —
+      // me first, then the others in slot order (with one partner this is today's 50/50 me / peer, same rolls)
+      const rvs = remoteViews();
       const roll = S.rng();
-      if (rv && roll >= 0.4) witness = S.rng() < 0.5 ? 'me' : 'peer';
-      else witness = 'both';
-      if (witness === 'peer') view = rv;
+      if (rvs.length && roll >= 0.4) {
+        const i = Math.min(rvs.length, Math.floor(S.rng() * (rvs.length + 1)));
+        witness = i === 0 ? 'me' : 'peer';
+        if (i > 0) peerView = rvs[i - 1];
+      } else witness = 'both';
+      if (witness === 'peer') view = peerView;
     }
     // fresh ones first; the rules relax only after a while with nothing fresh fitting (otherwise the scare that fits
     // anywhere would simply win whenever the player stands somewhere plain)
@@ -1706,7 +1727,7 @@ export function initScares() {
     if (!c) return;
     const seed = (S.rng() * 2 ** 31) | 0;
     if (duo) {
-      const target = witness === 'both' ? 'both' : witness === 'me' ? (net.me && net.me.id) || 'host' : (net.peer && net.peer.id) || 'guest';
+      const target = witness === 'both' ? 'both' : witness === 'me' ? (net.me && net.me.id) || 'host' : (peerView && peerView.id) || (net.peer && net.peer.id) || 'guest';
       if (witness !== 'me') safe(() => net.send('scare', { id: c.d.id, target, seed }));
       if (witness === 'peer') {
         // counts here, plays there
@@ -1817,6 +1838,7 @@ export function initScares() {
         nightT: +S.nightT.toFixed(1), next: +Math.max(0, Math.max(FIRST_AT, S.lastFireT + S.gap) - S.nightT).toFixed(1),
         open: S.open, blocked: S.blocked, running: S.running ? S.running.id : null, leftovers: S.leftovers.length,
         mode: (G.settings && G.settings.jumpscares) || 'normal', log: S.log.slice(-12),
+        roll: S.roll, wardBonus: S.wardBonus || 0,
       };
     },
     /** For tests: which scares fit the local player right now (ignores budget / gap / quiet rules). */

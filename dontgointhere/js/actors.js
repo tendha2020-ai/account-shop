@@ -314,66 +314,113 @@ export function initActors() {
     readRemote(dt);
   }
 
-  /* ---- duo (CONTRACT3; js/remote.js): the partner as a second target. Solo: remoteP.has stays false, nothing
-     below runs and every brain sees exactly the one player it always saw. ---- */
-  const RT = makeTracker();
-  const remoteP = { x: 0, z: 0, yaw: 0, has: false, hidden: false, torch: false, id: '' };
+  /* ---- co-op (CONTRACT3 duo, CONTRACT5 ward of 2-4; js/remote.js): the other players as more targets. Solo:
+     remotes stays empty, nothing below runs and every brain sees exactly the one player it always saw. ---- */
+  const MAX_REMOTES = 3;
+  const remotes = [];                     // the live remote targets this frame, slot order: { x, z, yaw, has, hidden, torch, id, T, hidWas }
+  const remoteById = new Map();           // id → target (its tracker survives a frame without samples)
   const localP = { x: 0, z: 0, yaw: 0, has: false, hidden: false, torch: false };
-  let targetRemote = false;               // a brain is running against the partner right now
-  let remoteHidWas = false;
+  let targetRemote = null;                // the remote target a brain is running against right now (null = the local player)
   const realNow = () => performance.now() / 1000;
   const NPC_HZ = 10;
   let npcAcc = 0;
   const npcSent = new Set();
+  const anyRemote = () => remotes.length > 0;
   function readRemote(dt) {
     const net = G.net;
-    const r = net && net.duo && Array.isArray(G.players) ? G.players[1] : null;
-    remoteP.has = !!(r && !r.local && r.pos && r.age < 6);
-    if (!remoteP.has) { RT.init = false; return; }
-    remoteP.x = r.pos.x; remoteP.z = r.pos.z; remoteP.yaw = r.yaw || 0;
-    remoteP.hidden = !!r.hidden; remoteP.torch = !!r.torch; remoteP.id = r.id || (net.peer && net.peer.id) || 'peer';
-    trackerUpdate(RT, remoteP.x, remoteP.z, dt);
+    remotes.length = 0;
+    const list = net && net.duo && Array.isArray(G.players) ? G.players : null;
+    if (list) {
+      for (let i = 0; i < list.length && remotes.length < MAX_REMOTES; i++) {
+        const r = list[i];
+        if (!r || r.local || !r.pos || !(r.age < 6)) continue;
+        const id = r.id || (i === 1 && net.peer && net.peer.id) || ('peer' + i);
+        let t = remoteById.get(id);
+        if (!t) { t = { x: 0, z: 0, yaw: 0, has: true, hidden: false, torch: false, id, T: makeTracker(), hidWas: false, seen: 0 }; remoteById.set(id, t); }
+        t.x = r.pos.x; t.z = r.pos.z; t.yaw = r.yaw || 0; t.hidden = !!r.hidden; t.torch = !!r.torch; t.has = true; t.seen = now;
+        trackerUpdate(t.T, t.x, t.z, dt);
+        remotes.push(t);
+      }
+    }
+    // a target that has gone quiet (or left) loses its tracker history after a while
+    if (remoteById.size > remotes.length) for (const [id, t] of remoteById) if (!remotes.includes(t)) { t.has = false; t.T.init = false; if (now - t.seen > 30) remoteById.delete(id); }
   }
-  /** Run fn with `player` / PT pointing at the partner (or at the local player when view is null). */
-  function asTarget(remote, fn) {
-    if (!remote || !remoteP.has) return fn();
+  /** The remote target by id (`'remote'` = the first, for old callers), or null. */
+  function remoteTarget(id) {
+    if (!id || id === 'local') return null;
+    if (id === 'remote') return remotes[0] || null;
+    return remotes.find((t) => t.id === id) || null;
+  }
+  /** Run fn with `player` / PT pointing at a remote target (or at the local player when it is null / false). */
+  function asTarget(tgt, fn) {
+    if (tgt === true) tgt = remotes[0] || null;            // old callers: "the partner"
+    if (!tgt || !tgt.has) return fn();
     localP.x = player.x; localP.z = player.z; localP.yaw = player.yaw; localP.has = player.has; localP.hidden = player.hidden; localP.torch = player.torch;
-    player.x = remoteP.x; player.z = remoteP.z; player.yaw = remoteP.yaw; player.has = true; player.hidden = remoteP.hidden; player.torch = remoteP.torch;
-    const savePT = PT; PT = RT; targetRemote = true;
+    player.x = tgt.x; player.z = tgt.z; player.yaw = tgt.yaw; player.has = true; player.hidden = tgt.hidden; player.torch = tgt.torch;
+    const savePT = PT, saveT = targetRemote; PT = tgt.T; targetRemote = tgt;
     try { return fn(); } finally {
       player.x = localP.x; player.z = localP.z; player.yaw = localP.yaw; player.has = localP.has; player.hidden = localP.hidden; player.torch = localP.torch;
-      PT = savePT; targetRemote = false;
+      PT = savePT; targetRemote = saveT;
     }
   }
   const distTo = (a, P) => Math.hypot(P.x - a.pos.x, P.z - a.pos.z);
-  /** Host chase: who he hunts — the nearest player he can see (a little stickiness), else whoever he last had. */
+  /**
+   * Host chase: who he hunts among everyone — the nearest player he can see (2 m stickiness for the current one), a
+   * flushed hiding place first, else whoever he last had. Returns the remote target, or null for the local player.
+   */
   function pickChaseTarget(a, c) {
-    if (!remoteP.has || !player.has) return false;
-    if (c.flush && c.flush.who === 'remote') return true;
-    if (c.flush && c.flush.who === 'local') return false;
-    const cur = !!c.tgtRemote;
-    const sL = !player.hidden && chaseSees(a, c, false);
-    const sR = !remoteP.hidden && asTarget(true, () => chaseSees(a, c, false));
-    const dL = distTo(a, player), dR = distTo(a, remoteP);
-    let want = cur;
-    if (c.relentless) want = (remoteP.hidden ? 1e9 : dR) + (cur ? -1.5 : 0) < (player.hidden ? 1e9 : dL) + (cur ? 0 : -1.5);
-    else if (sL && sR) want = cur ? !(dL < dR - 2) : dR < dL - 2;
-    else if (sR && !sL) want = true;
-    else if (sL && !sR) want = false;
-    else if (c.state === 'sweep' || c.state === 'investigate') want = cur;
-    if (want !== cur) { c.tgtRemote = want; c.m = null; c.repathT = 0; }
-    return want;
+    if (!anyRemote() || !player.has) return null;
+    if (c.flush && c.flush.who) {
+      if (c.flush.who === 'local') return null;
+      const f = remoteTarget(c.flush.who);
+      if (f) { c.tgtId = f.id; return f; }
+    }
+    const curId = c.tgtId || 'local';
+    const cands = [{ t: null, key: 'local', hidden: player.hidden, d: distTo(a, player) }];
+    for (const t of remotes) cands.push({ t, key: t.id, hidden: t.hidden, d: distTo(a, t) });
+    let cur = cands.find((q) => q.key === curId);
+    if (!cur) cur = cands[0];
+    let pick = cur;
+    if (c.relentless) {
+      let best = Infinity;
+      for (const q of cands) { const sc = (q.hidden ? 1e9 : q.d) - (q === cur ? 1.5 : 0); if (sc < best) { best = sc; pick = q; } }
+    } else {
+      let near = null;
+      for (const q of cands) {
+        q.sees = !q.hidden && (q.t ? asTarget(q.t, () => chaseSees(a, c, false)) : chaseSees(a, c, false));
+        if (q.sees && (!near || q.d < near.d)) near = q;
+      }
+      if (near) pick = cur.sees && !(near.d < cur.d - 2) ? cur : near;
+    }
+    if (pick.key !== curId) { c.tgtId = pick.key; c.m = null; c.repathT = 0; }
+    else if (!c.tgtId) c.tgtId = pick.key;
+    return pick.t;
   }
-  /** Follow / lead: the nearest player (and the farthest one for "wait for them"). */
-  function nearestIsRemote(a) {
-    if (!remoteP.has || !player.has) return false;
-    return distTo(a, remoteP) < distTo(a, player) - 0.3;
+  /** Follow / lead: the nearest player (a remote one only when clearly nearer). Returns the remote target or null. */
+  function nearestTarget(a) {
+    if (!anyRemote() || !player.has) return null;
+    let best = null, bd = distTo(a, player) - 0.3;
+    for (const t of remotes) { const d = distTo(a, t); if (d < bd) { bd = d; best = t; } }
+    return best;
   }
+  /** "Wait for them": the one furthest behind — leaving out anyone more than 25 m away (clearly elsewhere). */
   function farthest(x, z) {
-    if (!remoteP.has || !player.has) return null;
-    const dl = Math.hypot(player.x - x, player.z - z), dr = Math.hypot(remoteP.x - x, remoteP.z - z);
-    if (Math.max(dl, dr) > 25) return dl < dr ? player : remoteP;     // the other one is clearly elsewhere: lead the near one
-    return dl >= dr ? player : remoteP;
+    if (!anyRemote() || !player.has) return null;
+    const all = [player, ...remotes];
+    let far = null, fd = -1, near = null, nd = Infinity;
+    for (const q of all) {
+      const d = Math.hypot(q.x - x, q.z - z);
+      if (d < nd) { nd = d; near = q; }
+      if (d <= 25 && d > fd) { fd = d; far = q; }
+    }
+    return far || near;
+  }
+  /** CONTRACT5 §4: a script's free catches are pooled for the ward — f + (size − 2) with 2+ players; 0 stays 0. */
+  function wardFree(f) {
+    if (!(f > 0) || !anyRemote()) return f;
+    const net = G.net;
+    const size = Math.max(2, (net && Number.isFinite(net.size) && net.size) || (1 + remotes.length));
+    return f + Math.max(0, size - 2);
   }
   /** Guest: is this actor's body driven by the host's messages right now? */
   function netDriving(a) {
@@ -602,7 +649,7 @@ export function initActors() {
 
     // wait for the player we are leading
     if (o.waitForPlayer > 0 && player.has) {
-      const W8 = (remoteP.has && farthest(x, z)) || player;     // duo: wait for the one furthest behind
+      const W8 = (anyRemote() && farthest(x, z)) || player;     // co-op: wait for the one furthest behind
       const dp = Math.hypot(W8.x - x, W8.z - z);
       if (m.paused ? dp > o.waitForPlayer * 0.7 : dp > o.waitForPlayer) {
         if (!m.paused) { m.paused = true; a._lookSaved = a._lookMode; a.lookAt('player'); }
@@ -957,7 +1004,7 @@ export function initActors() {
         o, state: 'investigate', sees: false, seenT: -1e9, losT: 0, near: false,
         lx: pos.x, lz: pos.z, lvx: 0, lvz: 0, known: false,
         m: null, repathT: 0, tx: pos.x, tz: pos.z,
-        mercyT: 0, mercyCool: 0, catches: prev ? prev.catches : 0,
+        mercyT: 0, mercyCool: 0, catches: prev ? prev.catches : (G.net && G.net.duo && a._netCatches) || 0,
         lookT: 0, baseYaw: a.yaw, arrived: false,
         ringI: -1, ringDir: 1, pauseT: 0,
         holdAt: null, holdArrived: false, relentless: false, relentT: 0, flush: null,
@@ -1038,7 +1085,7 @@ export function initActors() {
       if (G.net && G.net.isGuest && !spot) { try { G.net.send('fx', { k: 'flush', e: a.id }); } catch (err) { /* ignore */ } return a; }   // duo: the host's Gideon does it
       const s = spot || (G.player && G.player.hideSpot) || null;
       c.flush = s || { pos: { x: player.x, z: player.z }, id: null };
-      if (remoteP.has) c.flush = { ...c.flush, who: 'local' };
+      if (anyRemote()) c.flush = { ...c.flush, who: 'local' };
       c.holdAt = null; c.done = false;
       if (c.state !== 'pursue') setChaseState(a, c, 'pursue');
       return a;
@@ -1259,23 +1306,24 @@ export function initActors() {
 
   function caught(a, c, hiddenSpot) {
     c.catches++;
-    const final = c.catches > c.o.freeCatches;
+    a._catchesSeen = c.catches;                 // debug / tests (coopDebug)
+    const final = c.catches > wardFree(c.o.freeCatches);
     a.speed = 0;
     c.m = null;
     a.hum(false);
     c.flush = null;
     const net = G.net;
-    if (net && net.isHost && remoteP.has) {
-      // duo, host-authoritative (CONTRACT3): the catch is decided here and told to the guest. The first catch is free
-      // once for the pair; the last one ends the night for both (each plays it in their own view).
-      const who = targetRemote ? remoteP.id : (net.me && net.me.id) || 'host';
+    if (net && net.isHost && anyRemote()) {
+      // co-op, host-authoritative (CONTRACT3 / CONTRACT5): the catch is decided here and told to every guest. Free
+      // catches are pooled for the ward (wardFree); the last one ends the night for everyone (each in their own view).
+      const who = targetRemote ? targetRemote.id : (net.me && net.me.id) || 'host';
       try { net.send('caught', { who, final, count: c.catches }); } catch (err) { /* ignore */ }
       if (targetRemote && !final) {
         events.emit('caught:remote', { by: a.id, count: c.catches, final, who });
         c.grabT = c.o.grabTime; c.staggerT = c.o.staggerTime; c.holdAt = null; setChaseState(a, c, 'hold');
         return;
       }
-      events.emit('caught', { by: a.id, count: c.catches, final, hidden: !targetRemote && !!hiddenSpot, spot: targetRemote ? null : hiddenSpot || null, who, remote: targetRemote });
+      events.emit('caught', { by: a.id, count: c.catches, final, hidden: !targetRemote && !!hiddenSpot, spot: targetRemote ? null : hiddenSpot || null, who, remote: !!targetRemote });
     } else
     events.emit('caught', { by: a.id, count: c.catches, final, hidden: !!hiddenSpot, spot: hiddenSpot || null });
     if (a._chase !== c) return;                 // a listener stopped the chase
@@ -1294,10 +1342,10 @@ export function initActors() {
     if (c.mercyCool > 0) c.mercyCool -= dt;
 
     // the player going into a hide spot: he opens it only if he saw them within the last 2 s
-    if (player.hidden && !(targetRemote ? remoteHidWas : playerHiddenWas) && c.state !== 'hold') {
+    if (player.hidden && !(targetRemote ? targetRemote.hidWas : playerHiddenWas) && c.state !== 'hold') {
       if (c.sees || now - c.seenT <= o.hideMemory) {
         c.flush = (!targetRemote && G.player && G.player.hideSpot) || { pos: { x: player.x, z: player.z }, id: null };
-        if (remoteP.has) c.flush = { ...c.flush, who: targetRemote ? 'remote' : 'local' };    // duo: whose hiding place
+        if (anyRemote()) c.flush = { ...c.flush, who: targetRemote ? targetRemote.id : 'local' };    // co-op: whose hiding place
       }
     }
     if (c.flush && !player.hidden && !c.relentless) c.flush = null;
@@ -1611,11 +1659,11 @@ export function initActors() {
 
     if (netDriving(a)) stepNet(a, dt);
     else if (a._chase && !(a._move && a._chase.state === 'hold')) {
-      if (remoteP.has && G.net && G.net.isHost) { const c = a._chase; const r = pickChaseTarget(a, c); asTarget(r, () => stepChase(a, c, dt)); }
+      if (anyRemote() && G.net && G.net.isHost) { const c = a._chase; const r = pickChaseTarget(a, c); asTarget(r, () => stepChase(a, c, dt)); }
       else stepChase(a, a._chase, dt);
     }
     else if (a._move) { a._activeMove = a._move; stepScripted(a, dt); }
-    else if (a._follow) { const f = a._follow; if (f.target === 'player' && remoteP.has) asTarget(nearestIsRemote(a), () => stepFollow(a, f, dt)); else stepFollow(a, f, dt); }
+    else if (a._follow) { const f = a._follow; if (f.target === 'player' && anyRemote()) asTarget(nearestTarget(a), () => stepFollow(a, f, dt)); else stepFollow(a, f, dt); }
     else a.speed = moveToward(a.speed, 0, 6 * dt);
 
     if (a._face && !(a._move && !a._move.arriving)) {
@@ -1754,15 +1802,33 @@ export function initActors() {
       a._net = { x: d.x, z: d.z, yaw: d.yaw, anim: d.anim || null, state: d.state || null, at: realNow() };
       return true;
     },
-    /** Duo host (remote.js): the guest's copy asked for the PA flush of the partner's hiding place. */
-    flushRemote(id) {
+    /** Co-op host (remote.js): a guest's copy asked for the PA flush of that guest's hiding place (`who` = their id;
+     *  none = the first hidden remote player, as in duo). */
+    flushRemote(id, who = null) {
       const a = byId.get(String(id || 'gideon'));
       const c = a && a._chase;
-      if (!c || !remoteP.has || !remoteP.hidden) return false;
-      c.flush = { pos: { x: remoteP.x, z: remoteP.z }, id: null, who: 'remote' };
+      const t = who ? remoteTarget(who) : remotes.find((q) => q.hidden) || null;
+      if (!c || !t || !t.hidden) return false;
+      c.flush = { pos: { x: t.x, z: t.z }, id: null, who: t.id };
+      c.tgtId = t.id;
       c.holdAt = null; c.done = false;
       if (c.state !== 'pursue') setChaseState(a, c, 'pursue');
       return true;
+    },
+    /** Co-op guest (remote.js): the ward's catch count from the host's 'caught' — so a guest that becomes the host
+     *  (migration) carries on from it and never hands out a free catch twice. */
+    netCatches(id, count) {
+      const a = byId.get(String(id || 'gideon'));
+      if (!a || !(count >= 0)) return false;
+      a._netCatches = Math.max(a._netCatches || 0, count | 0);
+      if (a._chase) a._chase.catches = Math.max(a._chase.catches || 0, count | 0);
+      return true;
+    },
+    /** Tests / debug: the brain's current target and the remote targets it knows. */
+    coopDebug(id = 'gideon') {
+      const a = byId.get(String(id));
+      const c = a && a._chase;
+      return { remotes: remotes.map((t) => ({ id: t.id, x: +t.x.toFixed(2), z: +t.z.toFixed(2), hidden: t.hidden })), target: c ? c.tgtId || 'local' : null, catches: c ? c.catches : (a && Math.max(a._netCatches || 0, a._catchesSeen || 0)) || 0, free: c ? wardFree(c.o.freeCatches) : null, state: c ? c.state : null };
     },
     /** Duo guest: the host decided a catch — the actor stops being driven for a moment (the catch scene owns him). */
     netRelease(id, seconds = 4) {
@@ -1799,8 +1865,8 @@ export function initActors() {
       for (const a of list) updateActor(a, dt);
       for (const a of list) updateBox(a);
       playerHiddenWas = player.hidden;
-      remoteHidWas = remoteP.has && remoteP.hidden;
-      if (G.net && G.net.isHost && remoteP.has) netBroadcast(dt);
+      for (const t of remotes) t.hidWas = t.hidden;
+      if (G.net && G.net.isHost && anyRemote()) netBroadcast(dt);
       cullT -= dt;
       if (cullT <= 0) { cullT = 0.2; updateCulling(); }
     },

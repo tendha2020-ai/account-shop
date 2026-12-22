@@ -56,6 +56,9 @@ import { spawnCast } from './cast.js';
 import * as TEXT from './text.js';
 import { LIGHTS } from './leveldata.js';
 
+/** Co-op (CONTRACT5 §4): the other games' toast when one player goes into Room 9 early. */
+const TEXT_WENT_IN = (name) => (String(name || '').trim() || 'Someone') + ' went in there.';
+
 const NIGHT_FILES = {
   1: './nights/night1.js', 2: './nights/night2.js', 3: './nights/night3.js', 4: './nights/night4.js',
   5: './nights/night5.js', ending: './nights/ending.js',
@@ -215,35 +218,74 @@ export function initStory() {
   }
   const distToPlayer = (p) => { const pl = player(); return pl && p ? Math.hypot(pl.pos.x - p.x, pl.pos.z - p.z) : Infinity; };
 
-  /* ------------------------------------------------- duo (js/remote.js) */
+  /* ------------------------------------------------- co-op (js/remote.js; CONTRACT3 duo, CONTRACT5 2-4 players) */
   // Solo never takes these paths: every helper checks duoOn() first and otherwise runs exactly as before.
-  const duoOn = () => !!(G.net && G.net.duo && Array.isArray(G.players) && G.players.length > 1 && G.players[1] && G.players[1].pos);
+  // duoOn: co-op with at least one other player in view (G.players[0] is always the local view)
+  const duoOn = () => !!(G.net && G.net.duo && Array.isArray(G.players) && G.players.length > 1 && G.players.some((q, i) => i > 0 && q && q.pos));
   const _v2s = new THREE.Vector3();
-  /** Duo guest: the second seat, 0.7 m to the side of the host's (CONTRACT3 "Seats"); Bed 9 is the same bed. */
-  function guestSeat(spot) {
+  /** My slot on the ward (CONTRACT5: host 0 at start, guests 1-3). Older net.js: guest 1, host 0. */
+  function mySlot() {
+    const n = G.net;
+    if (!n) return 0;
+    const s = n.me && n.me.slot;
+    return Number.isInteger(s) && s >= 0 && s <= 3 ? s : (n.isGuest ? 1 : 0);
+  }
+  // seats (CONTRACT5 §4): the offset along the seat's right hand depends on your own slot, not your role. Slot 0 sits
+  // on the spot; slot 1 tries today's guest list; slot 2 the other side first; slot 3 the outer places, then any.
+  // Every game resolves the slots in order 1, 2, 3 the same way (the world is the same), so no two land together.
+  const SEAT_TRY = [null, [0.7, -0.7, 0.55, -0.55], [-0.7, -0.55, 0.7, 0.55], [1.4, -1.4, 1.1, -1.1, 0.7, -0.7, 0.55, -0.55]];
+  function seatOffsets(spot) {
     const w = G.world, yaw = spot.yaw || 0;
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);                   // the seat's right hand
-    const pos = spot.pos && spot.pos.isVector3 ? spot.pos : null;
-    if (!pos) return;
-    for (const k of [0.7, -0.7, 0.55, -0.55]) {
-      const x = pos.x + rx * k, z = pos.z + rz * k;
-      const free = !w || ((!w.circleFree || w.circleFree(x, z, 0.22)) && (!w.segmentClear || w.segmentClear(pos.x, pos.z, x, z)));
-      if (!free) continue;
-      spot.pos = new THREE.Vector3(x, pos.y || 0, z);
-      if (spot.exitTo && spot.exitTo.isVector3) spot.exitTo = spot.exitTo.clone().add(new THREE.Vector3(rx * k, 0, rz * k));
-      spot.guestOffset = k;
-      return;
+    const pos = spot.pos;
+    const taken = [0], out = [0];
+    for (let slot = 1; slot <= 3; slot++) {
+      let got = null;
+      for (const k of SEAT_TRY[slot]) {
+        if (taken.some((t) => Math.abs(t - k) < 0.45)) continue;
+        const x = pos.x + rx * k, z = pos.z + rz * k;
+        const free = !w || ((!w.circleFree || w.circleFree(x, z, 0.22)) && (!w.segmentClear || w.segmentClear(pos.x, pos.z, x, z)));
+        if (free) { got = k; break; }
+      }
+      out.push(got);                                                // null: no free place (slot 3 then sits on the spot)
+      if (got != null) taken.push(got);
     }
+    return { out, rx, rz };
   }
-  /** Duo: a stand point not inside the partner (skipTo / catch-up lands both on the same mark spot). */
-  function clearOfPartner(x, z) {
-    const r = G.players && G.players[1], w = G.world;
-    if (!r || !r.pos || Math.hypot(r.pos.x - x, r.pos.z - z) > 0.6) return { x, z };
-    for (const [dx, dz] of [[0.75, 0], [-0.75, 0], [0, 0.75], [0, -0.75]]) {
-      const nx = x + dx, nz = z + dz;
-      if (!w || ((!w.circleFree || w.circleFree(nx, nz, 0.25)) && (!w.segmentClear || w.segmentClear(x, z, nx, nz)))) return { x: nx, z: nz };
+  /** Co-op: move a seat to this player's place beside it (CONTRACT5 "Seats"); Bed 9 is the same bed for everyone. */
+  function slotSeat(spot, slot) {
+    const pos = spot.pos && spot.pos.isVector3 ? spot.pos : null;
+    if (!pos || !(slot > 0)) return;
+    const { out, rx, rz } = seatOffsets(spot);
+    const k = out[slot];
+    if (k == null) { spot.guestOffset = 0; return; }                 // nothing free: on the spot (the avatar is hidden there)
+    spot.pos = new THREE.Vector3(pos.x + rx * k, pos.y || 0, pos.z + rz * k);
+    if (spot.exitTo && spot.exitTo.isVector3) spot.exitTo = spot.exitTo.clone().add(new THREE.Vector3(rx * k, 0, rz * k));
+    spot.guestOffset = k;
+  }
+  // landing (skipTo / catch-up / spawn, CONTRACT5 §4): each game puts its own player at spot + OFFSET[slot]; a
+  // blocked offset (circleFree 0.3 / segmentClear) gives way to the next one. Replaces "beside the host".
+  // Like seats, every game resolves slots 1, 2, 3 in order the same way (the world is the same), so a place one slot
+  // took is never taken again, and nobody falls back onto the host's spot while a place is open: slot 1 tries 1, 2, 3
+  // (today's duo guest), slot 2 tries 2, 3, 1, slot 3 tries 3, 1, 2; then rings round the spot (a narrow corridor).
+  const LAND_OFFSET = [[0, 0], [0.6, 0.9], [0.6, -0.9], [1.0, 0]];
+  const LAND_MORE = [];
+  for (const r of [0.7, 1.0, 1.4, 1.8]) for (let i = 0; i < 12; i++) LAND_MORE.push([+(r * Math.cos(i * Math.PI / 6)).toFixed(3), +(r * Math.sin(i * Math.PI / 6)).toFixed(3)]);
+  function landSpots(x, z) {
+    const w = G.world;
+    const open = ([dx, dz]) => !w || ((!w.circleFree || w.circleFree(x + dx, z + dz, 0.3)) && (!w.segmentClear || w.segmentClear(x, z, x + dx, z + dz)));
+    const out = [[0, 0]];
+    for (let slot = 1; slot <= 3; slot++) {
+      const apart = ([dx, dz]) => out.every((o) => o && Math.hypot(dx - o[0], dz - o[1]) >= 0.6);
+      const order = [0, 1, 2].map((i) => LAND_OFFSET[1 + (slot - 1 + i) % 3]).concat(LAND_MORE);
+      out.push(order.find((o) => apart(o) && open(o)) || null);    // null: nowhere open (on the spot, as before)
     }
-    return { x, z };
+    return out;
+  }
+  function landFor(x, z, slot = mySlot()) {
+    if (!(slot > 0)) return { x, z };
+    const o = landSpots(x, z)[Math.min(slot, 3)];
+    return o ? { x: x + o[0], z: z + o[1] } : { x, z };
   }
   /** A position test over everyone: any player — or, with all, every player (or any one of them for 20 s). */
   function allTest(all, test) {
@@ -898,13 +940,27 @@ export function initStory() {
           const aim = live ? _v.set(live.pos.x, 1.3, live.pos.z) : t;
           if (safe(() => p.isLookingAt(aim, angle, dist), false)) return true;
           if (!duoOn() || !G.remote || !G.remote.remoteLooksAt) return false;
-          const r = G.players[1];
-          if (!aim.isVector3) { aim.getWorldPosition(_v2s); return safe(() => G.remote.remoteLooksAt(r, _v2s, angle, dist), false); }
-          return safe(() => G.remote.remoteLooksAt(r, aim, angle, dist), false);
+          const v = aim.isVector3 ? aim : aim.getWorldPosition(_v2s);
+          return G.players.some((r, i) => i > 0 && r && r.pos && r.local !== true && safe(() => G.remote.remoteLooksAt(r, v, angle, dist), false));
         }, fallback).then((v) => !!v);
       },
-      /** Duo: true while two people are on the shift (CONTRACT3). Solo: false. */
+      /** Co-op: true while two to four people are on the shift (CONTRACT3 / CONTRACT5). Solo: false. */
       get duo() { return duoOn(); },
+      /** How many are on the shift, me included (solo 1). */
+      get size() { return duoOn() ? Math.max(2, (G.net && G.net.size) | 0 || G.players.filter((q) => q && q.pos).length) : 1; },
+      /** My own view in ctx.players (solo: the player). */
+      get me() { const l = this.players; return l.find((q) => q && q.local !== false) || l[0] || player(); },
+      /** The host's view (by net.hostId; solo: the player). Whoever the host is now: it follows a migration. */
+      get host() {
+        const l = this.players, n = G.net;
+        if (!duoOn() || !n) return l[0] || player();
+        const hid = n.hostId || (n.isHost ? n.me && n.me.id : n.peer && n.peer.id);
+        return l.find((q) => q && hid != null && q.id === hid) || (n.isHost ? l.find((q) => q && q.local !== false) : l.find((q) => q && q.local === false)) || l[0] || player();
+      },
+      /** My slot on the ward (0-3; solo 0). */
+      get slot() { return duoOn() ? mySlot() : 0; },
+      /** Co-op landing: (x, z) moved by this player's slot offset (solo / slot 0: unchanged). */
+      landing(x, z) { return duoOn() ? landFor(x, z) : { x, z }; },
       /** Everyone on the shift: solo [G.player]; duo [{ local, pos, yaw, room, name, torch, hidden, seated, canSee … }, …]. */
       get players() { return G.remote && G.remote.players ? G.remote.players() : (player() ? [player()] : []); },
 
@@ -1057,7 +1113,7 @@ export function initStory() {
           eyeY: 1.2, lookLimit: { yaw: 1.2, pitch: 0.6 }, canExit: false, ...o,
         };
         if (o.exitTo && !o.exitTo.isVector3) { const e = standOf(o.exitTo); spot.exitTo = e ? new THREE.Vector3(e.x, 0, e.z) : undefined; }
-        if (G.net && G.net.isGuest && spot.id !== 'bed9' && !o.shared) guestSeat(spot);
+        if (G.net && G.net.duo && spot.id !== 'bed9' && !o.shared) slotSeat(spot, mySlot());
         p.sit(spot);
         return spot;
       },
@@ -1120,7 +1176,7 @@ export function initStory() {
         if (S.skipping && S.skipTarget === label) {
           S.skipping = false; S.skipTarget = null;
           const p = player();
-          if (at != null && p) { const s = standOf(at); if (s) { const g = duoOn() ? clearOfPartner(s.x, s.z) : s; p.teleport({ x: g.x, z: g.z }, yaw ?? s.yaw); } }
+          if (at != null && p) { const s = standOf(at); if (s) { const g = duoOn() ? landFor(s.x, s.z) : s; p.teleport({ x: g.x, z: g.z }, yaw ?? s.yaw); } }
           fx.fade = 0;
           safe(() => fixtureApi.snap && fixtureApi.snap());
           showClock(true); paintItems();
@@ -1269,13 +1325,55 @@ export function initStory() {
     events.emit('ui', { action: 'title' });
   }
 
+  /** Co-op, the early ending: who went in there → { id, name, me } | null. The sender's `by` when the message has it;
+   *  else the one in the airlock / Room 9 (nearest the inner door). The local player unless the inner door was just
+   *  held by someone else (the shared 'use' arrives as a remote interact a moment before its onInner runs here). */
+  function earlyBy(opts, fromRemote) {
+    const n = G.net, views = (Array.isArray(G.players) ? G.players : []).filter((q) => q && q.pos);
+    const meId = n && n.me && n.me.id;
+    const nameOf = (id) => {
+      const pr = n && n.peerById ? safe(() => n.peerById(id), null) : null;
+      const v = views.find((q) => q.id === id);
+      return (pr && pr.name) || (v && v.name) || (n && n.peer && n.peer.id === id && n.peer.name) || 'Someone';
+    };
+    if (opts && opts.by != null) return { id: opts.by, name: opts.by === meId ? (n.me && n.me.name) : nameOf(opts.by), me: opts.by === meId };
+    const R9 = ['room9_lobby', 'side_room_9'];
+    const d = (q) => Math.hypot(q.pos.x - 50.86, q.pos.z - 13.5) - (R9.includes(q.room) ? 100 : 0);
+    const local = views.find((q) => q.local !== false);
+    const remoteHeld = S.lastRemoteUse && S.lastRemoteUse.id === 'r9_inner' && performance.now() - S.lastRemoteUse.t < 1500;
+    if (!fromRemote && !remoteHeld && local && (R9.includes(local.room) || d(local) < 2.5)) return { id: meId, name: n && n.me && n.me.name, me: true };
+    let best = null;
+    for (const q of views) if (q.local === false && (!best || d(q) < d(best))) best = q;
+    if (!best) return fromRemote ? null : { id: meId, name: n && n.me && n.me.name, me: true };
+    return { id: best.id, name: (best.name) || nameOf(best.id), me: false };
+  }
+  events.on('interact', (e) => { if (e && e.remote && e.id) S.lastRemoteUse = { id: e.id, t: performance.now() }; });
+
   /** Hand over to nights/ending.js: the night's script stops, the world stays as it is. */
   async function runEnding(id, opts, fromRemote = false) {
-    // duo: endings are shared — whoever reaches one first tells the other (remote.js), who runs the same one once
+    // co-op: endings are shared — whoever reaches one first tells the others (remote.js), who run the same one once
     if (G.net && G.net.duo) {
       if (fromRemote && S.endingId === id && S.running) return;
+      // Room 9 early (CONTRACT5 §4): one player going in sends everyone into it. The other games first show
+      // "<name> went in there." for 2.5 s. (A second call while that toast is up — the shared 'use', the 'ending'
+      // message, Night 4's own "followed him in" — is the same ending: ignored.)
+      if (id === 'early' && S.earlyHold && S.earlyHold.gen === S.gen) return;
+      const by = id === 'early' ? earlyBy(opts, fromRemote) : null;
+      if (by) opts = { ...opts, by: by.id };
       if (!fromRemote && G.remote && G.remote.sendEnding) safe(() => G.remote.sendEnding(id, { night: G.night, ...opts }));
+      if (by && !by.me && S.running && !S.skipping && G.state !== 'ending' && G.state !== 'menu') {
+        const hold = S.earlyHold = { gen: S.gen };
+        S.endingId = id;
+        const h = hud();
+        if (h && h.toast) safe(() => h.toast(TEXT_WENT_IN(by.name), 2.5));
+        if (G.scares && G.scares.setWindow) safe(() => G.scares.setWindow(false));
+        await new Promise((r) => setTimeout(r, 2500));              // real time: the ward never pauses in co-op
+        if (S.earlyHold !== hold) return;
+        S.earlyHold = null;
+        if (hold.gen !== S.gen || !S.running || G.state === 'menu') return;   // the night went away meanwhile
+      }
     }
+    S.earlyHold = null;
     S.endingId = id;
     if (G.scares && G.scares.setWindow) safe(() => G.scares.setWindow(false));      // endings are authored: no random scares
     const old = S.scope;
@@ -1349,8 +1447,13 @@ export function initStory() {
     },
     update,
     /** Restart the current night fast-forwarded to a mark. Returns false when no night was ever started. */
-    skipTo(label, night = G.night || 1) {
+    skipTo(label, night) {
       if (!label) return false;
+      // co-op: the guest's catch-up (remote.js passes the night) never restarts a game whose shared ending is running
+      // (or about to: the 2.5 s "went in there" hold) — the early ending clears the marks, so a host mark sent just
+      // before it would otherwise look missed and pull this game back into the night
+      if (night != null && S.endingId && G.net && G.net.duo) return false;
+      night = night || G.night || 1;
       restoreStartFlags(night);
       begin(night, null, { skipTo: String(label) });
       return true;

@@ -17,7 +17,7 @@
 //   setFlashlight(on, { silent }) → bool   flickerFlashlight(seconds)   killFlashlight(seconds)
 //   isLookingAt(vec3 | Object3D, maxAngle = 0.35, maxDist = 30, needLOS = true) → bool
 //   canSee(vec3 | Object3D, maxDist = 40) → bool
-//   enterHide(spot) / exitHide()   sit(spot) / stand()
+//   enterHide(spot) / exitHide()   sit(spot) / stand()      hideTaken({x, z}, r = 0.8) (co-op: someone else hides there)
 //        spot { id, pos (feet), yaw, eyeY = 1.2, lookLimit: { yaw: 1.2, pitch: 0.6 } | number, exitTo?, canExit = true,
 //               slats?, exitPrompt?, allowInteract?, hides?, roll?, pitch? }  — read live: the story may flip canExit later
 //        Same camera, same clamped look, same exit. The ONE difference: enterHide() makes the player count as hidden
@@ -46,6 +46,9 @@ import { findBest, trigger, holdTick, promptOf } from './interact.js';
 import { fx, lights, screenShake, getQuality } from './render.js';
 import { play, loop, setMuffle } from './audio.js';
 import { ROOMS, ANCHORS } from './leveldata.js';
+
+/** Co-op: the prompt on a hide spot another player is in (CONTRACT5 §4). */
+const TAKEN_TEXT = 'Someone is already in there.';
 
 /** Feel constants. Mutable on purpose (tests, tuning); read every frame. */
 export const PLAYER = {
@@ -886,6 +889,8 @@ export function initPlayer() {
   function enterSpot(s, viaSit) {
     if (!s || !s.pos) return false;
     if (spot === s) return true;
+    // co-op: never into a hide spot someone else is in (the prompt already says so; this is the last word)
+    if ((typeof s.hides === 'boolean' ? s.hides : !viaSit) && hideTaken(s.pos, s.takenR)) return false;
     if (walk) endWalk(false);
     if (spot) leaveSpot(false, true);
     spotReturn = { x: player.pos.x, y: player.pos.y, z: player.pos.z };
@@ -1165,6 +1170,16 @@ export function initPlayer() {
 
   /* ---------------------------------------------------------- interaction */
 
+  // co-op (CONTRACT5 §4 "Hiding"): one person per hide spot. Another player whose view is hidden within r of the
+  // spot (0.8 m; a narrower spot.takenR / handle.hideR for a row of lockers 0.45 m apart) has it: the prompt reads
+  // "Someone is already in there." and the spot does not open. Solo: never (G.players is [the local view]).
+  function hideTaken(at, r = 0.8) {
+    if (!at || !G.net || !G.net.duo || !Array.isArray(G.players)) return false;
+    const a = typeof at === 'function' ? at() : at;
+    if (!a || typeof a.x !== 'number') return false;
+    return G.players.some((q, i) => i > 0 && q && q.local !== true && q.hidden && q.pos && Math.hypot(q.pos.x - a.x, q.pos.z - a.z) <= r);
+  }
+
   function showPrompt(text, active, none) {
     text = text == null || text === '' ? null : String(text);
     if (text !== lastPrompt) {
@@ -1201,6 +1216,12 @@ export function initPlayer() {
     let best = null, text = null, exit = false;
     if (!spot || spot.allowInteract) best = findBest(eye, dir);
     if (best) text = promptOf(best);
+    if (best && best.hideAt && hideTaken(best.hideAt, best.hideR)) {
+      // co-op: that hide spot is someone else's right now
+      showPrompt(TAKEN_TEXT, false, false);
+      showHold(null);
+      return;
+    }
     else if (spot && spotCanExit(spot)) { exit = true; text = spotExitPrompt(spot); }
     showPrompt(text, !!best || exit, !!spot && !best && !exit);
 
@@ -1399,6 +1420,9 @@ export function initPlayer() {
     isLookingAt,
     canSee,
     enterHide(s) { return enterSpot(s, false); },
+    /** Co-op: is another player hidden at this spot ({x, z}; r = 0.8 m)? Solo: false. */
+    hideTaken(at, r) { return hideTaken(at, r); },
+    TAKEN_TEXT,
     exitHide() { return leaveSpot(true); },
     sit(s) { return enterSpot(s, true); },
     stand() { return leaveSpot(true); },

@@ -65,6 +65,12 @@ const R9_DOOR_AIM = V(47.75, 1.45, 13.5);
 const R9_READER = V(47.88, 1.25, 12.75);
 const DANI_READER = { x: 47.4, z: 12.85 };          // reaching past the player to the reader
 const DANI_AIRLOCK = { x: 49.05, z: 12.55 };        // in the airlock, by the coat, the outer door at her back
+// co-op (CONTRACT5 §4): where a laggard is brought in as the inner door opens, by slot. Inside room9_lobby
+// (x 48..51, z 12..15), ≥ 0.6 m apart, each clear by circleFree 0.3 (probed: harness/story4-probe.js), ≥ 0.75 m from
+// Dani's spot, west of the inner door's swing. Slot 0 is the duo landing (49.6, 14.1) moved 0.15 m west: that point
+// itself is only 0.15 m clear of the airlock's fittings.
+const AIRLOCK = [{ x: 49.45, z: 14.15 }, { x: 49.8, z: 13.35 }, { x: 48.85, z: 13.95 }, { x: 49.05, z: 13.3 }];
+const AIRLOCK_SPARE = [{ x: 48.7, z: 13.4 }, { x: 50.15, z: 13.1 }];   // (also clear by 0.3 m) when a slot's point is stood on
 const DANI_R9 = { x: 51.62, z: 13.05 };             // against the inner door (room side)
 const INNER_AIM = V(50.86, 1.25, 13.5);
 const BACK_AIM = V(51.15, 1.3, 16.5);
@@ -154,11 +160,16 @@ function nearestTo(ctx, x, z) {
   for (const q of people(ctx)) { const d = Math.hypot(q.pos.x - x, q.pos.z - z); if (d < bd) { bd = d; best = q; } }
   return best;
 }
-/** The current view of the same person as `q` (solo: the player itself; duo: by id, else by local/remote). */
+/** The current view of the same person as `q` (solo: the player itself; co-op: by id, else the local one by local). */
 function sameOne(ctx, q) {
   if (!q) return null;
   if (!ctx.duo) return q;
-  return people(ctx).find((v) => (q.id != null && v.id === q.id) || (q.id == null && (v.local === false) === (q.local === false))) || null;
+  const list = people(ctx);
+  if (q.id != null) return list.find((v) => v.id === q.id) || null;
+  // no id (an older net.js): the local view is unambiguous; a remote one only while there is exactly one
+  if (q.local !== false) return list.find((v) => v.local !== false) || null;
+  const rem = list.filter((v) => v.local === false);
+  return rem.length === 1 ? rem[0] : null;
 }
 /** Duo (CONTRACT3 rule 6): only the host's game moves the killer and decides the catches of the chase. */
 function decidesChase(ctx) { return !ctx.duo || !!(G.net && G.net.isHost); }
@@ -502,7 +513,13 @@ async function walk(ctx, S) {
   if (lagging) {
     p.frozen = true;
     await ctx.fade(1, 0.2);
-    p.teleport({ x: 49.6, z: 14.1 }, E);
+    // (CONTRACT5: each laggard to the airlock point of their own slot, so two or three of them never land together)
+    // (one already standing on that point, inside: the next free one — two spare places, then the other slots)
+    const mine = AIRLOCK[ctx.slot | 0] || AIRLOCK[0];
+    const inside = people(ctx).filter((q) => q.local === false && q.room === 'room9_lobby');
+    const al = [mine, ...AIRLOCK_SPARE, ...AIRLOCK.filter((a) => a !== mine)]
+      .find((a) => inside.every((q) => Math.hypot(q.pos.x - a.x, q.pos.z - a.z) > 0.5)) || mine;
+    p.teleport({ x: al.x, z: al.z }, E);
     if (p.pitch !== undefined) p.pitch = 0;
   }
   ctx.door('d_9_inner', { locked: false, prompt: null, onUse: null, open: true, by: opened === 'dani' ? 'dani' : 'player' });
@@ -699,7 +716,14 @@ async function inside(ctx, S) {
     ctx.waypoint(null);
   }
   // the door is about to be locked behind you: nobody is left standing in its swing or out in the airlock
-  if (p.room !== 'side_room_9' || p.pos.x < 51.6) p.teleport({ x: 52.4, z: p.pos.z > 13.5 ? 13.9 : 13.3 }, E);
+  if (p.room !== 'side_room_9' || p.pos.x < 51.6) {
+    // (co-op: never onto someone already standing there — the next free place along)
+    const first = p.pos.z > 13.5 ? 13.9 : 13.3;
+    const cands = [{ x: 52.4, z: first }, { x: 52.4, z: first > 13.5 ? 13.3 : 13.9 }, { x: 53.0, z: 13.9 }, { x: 53.0, z: 13.3 }];
+    const others = ctx.duo ? people(ctx).filter((q) => q.local === false) : [];
+    const pick = cands.find((c) => others.every((q) => Math.hypot(q.pos.x - c.x, q.pos.z - c.z) > 0.55)) || cands[0];
+    p.teleport(pick, E);
+  }
   await ctx.say('N5-27');                            // from behind
   // 10. the lock clicks; she stands against it, hands behind her back, crying, her voice steady
   ctx.sound('lock_click', { pos: V(51.1, 1.1, 13.5), volume: 1.0 });
@@ -743,8 +767,11 @@ async function inside(ctx, S) {
     return all;
   };
   const movedSince = () => people(ctx).reduce((m, q) => { const a = from0.get(keyOf(q)); return a ? Math.max(m, Math.hypot(q.pos.x - a.x, q.pos.z - a.z)) : m; }, 0);
-  // who he walks to in duo: the host's player (local on the host, the partner on the guest), the same on both screens
-  const hostView = () => people(ctx).find((q) => (G.net && G.net.isHost) ? q.local !== false : q.local === false) || p;
+  // who he walks to in co-op: the host's player (ctx.host, by net.hostId), the same on every screen
+  const hostView = () => {
+    const h = ctx.host;
+    return (h && h.pos && (sameOne(ctx, h) || h)) || people(ctx).find((q) => (G.net && G.net.isHost) ? q.local !== false : q.local === false) || p;
+  };
   const res = await ctx.until(() => {
     // (duo: the first of the two out of the back door starts the chase for both; solo: ctx.players is [the player])
     if ((ctx.players || [p]).some((q) => q && q.pos && (q.room === 'service_lobby' || (q.pos.z > 16.6 && q.pos.x < 51.1)))) return 'out';
@@ -1125,7 +1152,7 @@ function setupHiding(ctx, S) {
   const H = S.hide = { spot: null, at: 0, count: 0, flushed: false, paT: null };
   for (const id of Object.keys(HIDES)) {
     const h = HIDES[id];
-    ctx.tap({
+    const ht = ctx.tap({
       id: 'n5_hide_' + id, at: h.aim, y: h.y, prompt: PROMPTS.hide, radius: id.startsWith('bed') ? 2.0 : 1.9, angle: 0.55, priority: 4, once: false,
       enabled: () => !S.ended && !p.hidden && !p.seated && !p.frozen,
       onUse: () => {
@@ -1137,6 +1164,8 @@ function setupHiding(ctx, S) {
         return true;
       },
     });
+    // co-op (CONTRACT5): one person per hide spot — player.js reads "Someone is already in there." while another is in
+    if (ht && ht.handle) ht.handle.hideAt = { x: h.pos.x, z: h.pos.z };
   }
   // integrate: the locker / cupboard doors are solid and the hide camera sits behind them — while this client is inside
   // a slatted spot, the HUD slats are the door, so stop drawing the real leaves (night4 does the same for locker 6)

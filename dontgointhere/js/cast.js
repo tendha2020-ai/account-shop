@@ -136,6 +136,24 @@ export const CAST = {
     hair: 'short', hairColor: 0x2b211a, mask: false, badge: true, sleeves: 'short',
     meta: { base: 'casey', speaker: 'CASEY', walkSpeed: 1.3, extras: [] },
   },
+  // Co-op for 3-4 (CONTRACT5): the same HCA in the tunic of ward slots 1-3 (amber, sky, rose), so friends can tell
+  // each other apart. Plain copies of casey with another scrubs colour (same material class: no new shader). The
+  // tunics are a step deeper than the slot UI colours: the pale ones read as bare skin / a white shirt in a torch beam.
+  casey_1: {
+    role: 'orderly', height: 1.72, build: 0.98, scrubs: 0xd9963a, pants: 0x2c3438, shoes: 0xd6d8d0,
+    hair: 'short', hairColor: 0x2b211a, mask: false, badge: true, sleeves: 'short',
+    meta: { base: 'casey', speaker: 'CASEY', walkSpeed: 1.3, extras: [] },
+  },
+  casey_2: {
+    role: 'orderly', height: 1.72, build: 0.98, scrubs: 0x6a9cd8, pants: 0x2c3438, shoes: 0xd6d8d0,
+    hair: 'short', hairColor: 0x2b211a, mask: false, badge: true, sleeves: 'short',
+    meta: { base: 'casey', speaker: 'CASEY', walkSpeed: 1.3, extras: [] },
+  },
+  casey_3: {
+    role: 'orderly', height: 1.72, build: 0.98, scrubs: 0xd273a5, pants: 0x2c3438, shoes: 0xd6d8d0,
+    hair: 'short', hairColor: 0x2b211a, mask: false, badge: true, sleeves: 'short',
+    meta: { base: 'casey', speaker: 'CASEY', walkSpeed: 1.3, extras: [] },
+  },
 };
 
 const C_PATIENT = '#a9c9ea', C_SYSTEM = '#86d6dc';
