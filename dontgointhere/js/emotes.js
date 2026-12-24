@@ -56,7 +56,6 @@ class Run {
     character.emoting = true;
     character.setAnim('em_' + id, { fade: 0.2, speed: 0 });
     character.lookAt(null); character.setGaze(null);
-    if (id === 'quiet' && character.body && character.body.wear.has('phones')) { this.phones = true; quietly(() => character.body.setPart('phones', false)); }
     this.kit = quietly(() => takeProps(id), null);
     if (this.kit) character.group.add(this.kit.group);
     if (id === 'shadow') quietly(() => this.makeShade());
@@ -108,15 +107,9 @@ class Run {
       const eye = !this.preview && G.view && G.view.shot;                          // (whoever watches: not the player's own eyes)
       if (eye) ch.lookAt(eye); else if (G.camera) { G.camera.getWorldPosition(_g); ch.lookAt(_g); }
       if (this.id === 'statue') this.marble(b);
-      if (this.id === 'sharp') this.square(b < 12.72 || b > 15.5);
       if (this.kit) quietly(() => this.kit.step(b, s, ss(0, IN, age)));
       this.stepShade(t, 1 - ss(0, 0.35, age), dt);
     }
-  }
-  /** The pocket square is in the pocket or in his hand, never both. */
-  square(on) {
-    if (on === (this.pocket !== false)) return; this.pocket = on;
-    const B = this.character.body; if (B) quietly(() => B.setPart('square', on));
   }
   /** Marble from the shoes up on beat 6, off in chips on beat 14. */
   marble(b) {
@@ -150,9 +143,7 @@ class Run {
     ch.setFace(this.local || !ch.spec || !ch.spec.meta ? 'neutral' : ch.spec.meta.face || 'neutral', 1, 0.25);
     ch.bones.shoulderL.position.y = this.base[0]; ch.bones.shoulderR.position.y = this.base[1];
     if (this.stone) { this.stone = 0; quietly(() => avatars.setStone(ch, 0)); }
-    this.square(true);
     if (this.kit && this.kit.rest) quietly(() => this.kit.rest());
-    if (this.phones && ch.body) quietly(() => ch.body.setPart('phones', true));
   }
   leave(dt) {
     this.outT += dt; const u = this.outT;

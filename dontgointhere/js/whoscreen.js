@@ -27,13 +27,15 @@ const WIDE = 1.25;                                        // … and across, on 
 /** What the emotes need instead (measured, and a little more for what comes towards the camera). */
 const SPACE = { watch: [2.6, 1.9], statue: [2.5, 2.2], throne: [2.3, 2.7], sharp: [2.2, 1.6], drip: [2.2, 2.4], surf: [2.75, 3.2], boxing: [2.3, 2.1], quiet: [2.2, 1.3], flip: [2.5, 2.0], shadow: [2.2, 1.9] };
 const TURN = 0.35, IDLE = 4, WALK = 4, FILL = 0.16;
+/** How somebody stands for the first seconds after the card opens: a module with POSE { anim, face, yaw, hands }; view { top, tall, wide, eye, aside } (metres), if there is one: a portrait first, then the step back. */
+const STILL = { tendha: () => import('./pose_tendha.js'), lala: () => import('./pose_lala.js') }, stills = {}, HOLD = 5;
 const known = (ch) => (CHARACTERS.includes(ch) ? ch : 'casey');
 const now = () => performance.now() / 1000;
 
 export function initWho() {
   let el = null, scr = null, kit = null, cards = [], opened = null, at = 0, open_ = false, latched = null, dressed = false;
-  let stage = null, body = null, bodyKey = '', bodyAt = 0, act = null, actT = 0, yaw = 0, dragging = false, playing = null, startEmote, tapped = null, space = 0;
-  let shift = null;
+  let stage = null, body = null, bodyKey = '', bodyAt = 0, act = null, actT = 0, yaw = 0, dragging = false, playing = null, startEmote, tapped = null, space = 0, base = 0, eyeY = 1.2, aside = 0;
+  let shift = null, posing = null;
 
   /* ------------------------------------------------------------ the choice */
 
@@ -89,7 +91,8 @@ export function initWho() {
       G.scene.add(body.group);
     }
     if (bodyKey === key) return;
-    stopAct(0); stepTail(0);
+    stopAct(0); stepTail(0); unpose();
+    if (STILL[ch] && !stills[ch]) { stills[ch] = {}; STILL[ch]().then((m) => { stills[ch] = m.POSE; }, () => {}); }
     bodyKey = key; bodyAt = now(); space = 0; body._slot = undefined; body.group.visible = false;
     try { preloadAvatar(ch, 3); body.wearSlot(0, ch); if (body._armband) body._armband.visible = false; } catch (err) { console.warn('[who]', err); }
     act = null; tapped = null; yaw = -0.6;
@@ -109,13 +112,24 @@ export function initWho() {
     try { playing = startEmote(body, id, { t0: now() + 0.05, local: false, preview: true, music: !!music }); } catch (err) { console.warn('[who] emote', err); playing = null; }
     return !!playing;
   }
-  /** 4 s standing, 4 s walking, then the first emote, round and round; a tapped emote comes at once, with its tune. */
+  function pose(P) {
+    posing = P; yaw = P.yaw;
+    body.setAnim(P.anim, { fade: 0 }); body.setFace(P.face, 1, 0); for (const S of ['L', 'R']) body.setHand(S, P.hands[S]);
+    body.lookAt(G.camera.getWorldPosition(new THREE.Vector3()));
+  }
+  function unpose() {
+    if (!posing) return; posing = null;
+    if (body) { body.lookAt(null); body.setHand('L', null); body.setHand('R', null); }
+  }
+  /** The still first, where there is one; 4 s standing, 4 s walking, then the first emote, round and round; a tapped emote comes at once, with its tune. */
   function stepAct(dt) {
     const ch = CHARACTERS[at], list = emotesOf(ch);
     actT -= dt;
+    if (act === null && stills[ch] && stills[ch].anim) { act = 'still'; actT = HOLD; pose(stills[ch]); }
     if (act === null || actT <= 0) {
       if (act === 'emote') stopAct();
-      act = act === null || act === 'emote' || (act === 'run' && !list.length) ? 'idle' : act === 'idle' ? 'walk' : list.length ? 'emote' : 'run';
+      unpose();
+      act = act === null || act === 'still' || act === 'emote' || (act === 'run' && !list.length) ? 'idle' : act === 'idle' ? 'walk' : list.length ? 'emote' : 'run';
       tapped = null; paint();
       if (act === 'emote') { if (start(list[0].id, false)) { actT = loopSeconds(list[0]); } else { act = 'idle'; actT = IDLE; } }
       if (act === 'idle') { body.setAnim('idle', { fade: 0.35 }); actT = IDLE; }
@@ -128,6 +142,7 @@ export function initWho() {
     const e = emoteById(id);
     if (!e) return;
     if (tapped === id) { actT = 0; act = 'emote'; return; }                  // again: enough of it
+    unpose();
     if (!start(id, true)) return;
     tapped = id; act = 'emote'; actT = tuneSeconds(e); yaw = 0; paint();
   }
@@ -147,25 +162,27 @@ export function initWho() {
     const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight), r = cards[at].room.getBoundingClientRect();
     const h = Math.max(60, r.height), cx = r.left + r.width / 2, foot = r.bottom;
     const zoom = 2, half = Math.tan(((cam.fov || 68) * Math.PI) / 360) / zoom;
-    const [tall, wide] = (playing && SPACE[playing.id]) || [TALL, WIDE];
+    const still = stills[CHARACTERS[at]], near = (posing || (act === null && still && still.anim && still)) || null, view = near && near.view;
+    const [tall, wide] = (playing && SPACE[playing.id]) || (view ? [view.tall, view.wide] : [TALL, WIDE]);
     const goal = Math.max(tall, (wide * h) / Math.max(60, r.width));             // a narrow card: further off, so that arms fit
-    space = space ? space + (goal - space) * Math.min(1, dt * 6) : goal;         // (a step back when something big begins)
-    if (Math.abs(goal - space) < 0.004) space = goal;
+    const low = view ? Math.max(0, view.top - goal) : 0, eye = view ? view.eye : 1.2, ease = !space || view ? 1 : Math.min(1, dt * (goal - space > 0.6 ? 3 : 6));
+    space += (goal - space) * ease; base += (low - base) * ease; eyeY += (eye - eyeY) * ease; aside += ((view && view.aside || 0) - aside) * ease;         // (a step back when something big begins)
+    if (Math.abs(goal - space) < 0.004) { space = goal; base = low; eyeY = eye; aside = view && view.aside || 0; }
     const need = space;
     const D = (need / (2 * half)) * (H / h);
     const pxm = h / need;                                                   // pixels per metre at the body
-    const eyeY = 1.2;
     cam.position.set(STAGE.x, eyeY, STAGE.z + D);
     cam.rotation.set(0, 0, 0, 'YXZ');
-    const x = Math.round(W / 2 - cx), y = Math.round(H / 2 - (foot - 0.055 * h - eyeY * pxm));
+    const x = Math.round(W / 2 - cx + aside * pxm), y = Math.round(H / 2 - (foot - 0.055 * h * Math.max(0, 1 - base * 2) - (eyeY - base) * pxm));
     const key = W + ',' + H + ',' + x + ',' + y;
     if (shift !== key) { shift = key; cam.zoom = zoom; cam.setViewOffset(W, H, x, y, W, H); }
     stage.floor.visible = true;
     if (cards[at].fade < 1) cards[at].fade = Math.min(1, cards[at].fade + dt * 3);
-    if (!dragging) yaw += TURN * dt * (tapped ? 0 : 1);
+    if (!dragging && !posing) yaw += TURN * dt * (tapped ? 0 : 1);
     const ok = ready();
     body.group.visible = ok;
     for (let i = 0; i < cards.length; i++) cards[i].el.classList.toggle('is-loading', i === at && !ok);
+    el.classList.toggle('is-near', base > 0.05);
     body.group.rotation.set(0, Math.PI + yaw, 0);                             // (a body looks along -z: the picture is taken from +z)
     if (ok) stepAct(dt);
     stepTail(dt);
@@ -300,6 +317,6 @@ export function initWho() {
 const F = (d) => '<svg viewBox="0 0 60 120" aria-hidden="true">' + d + '</svg>';
 const FIGURE = {
   casey: F('<path d="M30 8c6 0 9 4 9 10s-3 11-9 11-9-5-9-11 3-10 9-10z"/><path d="M17 34h26c4 1 6 4 7 9l4 26-6 1-6-20v22H18V50l-6 20-6-1 4-26c1-5 3-8 7-9z"/><path d="M18 74h24l1 41H33l-3-30-3 30H17z"/>'),
-  tendha: F('<path d="M30 5c6 0 9 4 9 10s-3 11-9 11-9-5-9-11 3-10 9-10z"/><path d="M20 30l10 5 10-5c5 1 8 4 9 9l3 30-5 1-5-19 4 30-16-7-16 7 4-30-5 19-5-1 3-30c1-5 4-8 9-9z"/><path d="M19 78l11-5 11 5 1 38h-9l-3-31-3 31h-9z"/>'),
-  lala: F('<path d="M30 14c9 0 13 5 13 12 0 4-2 7-4 9-2 3-5 4-9 4s-7-1-9-4c-2-2-4-5-4-9 0-7 4-12 13-12z"/><path d="M20 42h20c6 1 9 5 9 10l1 22-6 1-3-17 2 22H17l2-22-3 17-6-1 1-22c0-5 3-9 9-10z"/><path d="M17 82h26v13H33l-3-6-3 6H17zM18 97h7l1 18h-8zM35 97h7v18h-8z"/>'),
+  tendha: F('<path d="M21 13c0-6 5-9 10-9 5 0 9 3 9 8l-1 3c0 6-4 11-9 11s-9-5-9-11z"/><path d="M8 7l12-5 6 1-7 5-6 4-1 14 6 5 5-1h14c5 1 8 4 9 9l3 30-5 1-5-19 2 27H19l2-34-6-3c-5-3-8-6-8-10z"/><path d="M19 77h22l1 39h-9l-3-32-3 32h-9z"/>'),
+  lala: F('<path d="M20 22l-6-1 5-4-5-4 7 0-4-6 7 3-1-7 5 5 2-7 3 7 5-6-1 7 7-3-4 6 7 0-5 4 5 4-6 1c0 6-4 11-10 11s-11-5-11-10z"/><path d="M19 32c4 4 18 4 22 0l4 4c5 2 7 5 8 10l3 26-8 2-3-18v22H15V56l-3 18-8-2 3-26c1-5 3-8 8-10z"/><path d="M17 80h26l-1 28H32l-2-22-2 22H18zM16 110h12v6H15zM32 110h12l1 6H32z"/>'),
 };

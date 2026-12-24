@@ -157,14 +157,14 @@ export const CAST = {
   },
   // The makers' own two (js/avatars.js): bodies a player can choose. To the story they are Casey. Never spawned as actors.
   tendha: {
-    role: 'doctor', height: 1.84, build: 0.94, top: 0x5e1f2b, scrubs: 0xe9dfc8, pants: 0x26262b, shoes: 0x3d1216,
-    hair: 'bun', hairColor: 0x1f1612, skin: 0xc79a7c, mask: false, badge: false,
-    meta: { base: 'tendha', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'neutral' },
+    role: 'doctor', height: 1.84, build: 0.94, top: 0x26292c, scrubs: 0xece6da, pants: 0x1b1b1e, shoes: 0x121214,
+    hair: 'short', hairColor: 0x2c2926, skin: 0xe6c79f, mask: false, badge: false,
+    meta: { base: 'tendha', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'tendha' },
   },
   lala: {
-    role: 'doctor', female: true, height: 1.66, build: 0.96, top: 0x5b3f8c, scrubs: 0xe8745c, pants: 0x1f5a5c, shoes: 0xe9dfc8,
-    hair: 'bun', hairColor: 0x1b1413, skin: 0xa8714f, mask: false, badge: false,
-    meta: { base: 'lala', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'smile' },
+    role: 'doctor', height: 1.73, build: 0.99, headScale: 1.08, top: 0x3a3e4d, scrubs: 0x3a3e4d, pants: 0x21232c, shoes: 0x7a1f1d,
+    hair: 'short', hairColor: 0xbb7c7a, skin: 0xe2b795, mask: false, badge: false,
+    meta: { base: 'lala', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'lala' },
   },
 };
 

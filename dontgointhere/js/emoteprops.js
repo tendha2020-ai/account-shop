@@ -308,27 +308,13 @@ const KITS = {
     },
   },
 
-  /* ----------------------------------------------------------------------------------- a square of cream silk */
+  /* ------------------------------------------------------------------------------------------- only a glint of gold */
   sharp: {
-    build(k) { k.soft(80); k.fx(8); k.h = [0, 0, 0, 0, 0, 0]; k.P = new Float32Array(36 * 3); },
+    build(k) { k.fx(8); },
     step(k, b, s) {
-      const S = k.S, N = 5, P = k.P, H = J.hR; S.begin();
-      if (b > 12.72 && b < 15.62) {
-        const out = ss(12.72, 13.0, b) * (1 - ss(15.3, 15.6, b)), rub = win(13.5, 13.75, 14.4, 14.65, b), t = b * s.spb;
-        on(H, -0.012, -0.030, -0.030); const x = v3[0], y = v3[1], z = v3[2];
-        // it trails behind the hand
-        if (s.dt > 0.099 || !k.h[3]) { k.h[0] = x; k.h[1] = y; k.h[2] = z; k.h[3] = 1; } const e = 1 - Math.exp(-s.dt * 11); k.h[0] += (x - k.h[0]) * e; k.h[1] += (y - k.h[1]) * e; k.h[2] += (z - k.h[2]) * e;
-        const lx = Math.max(-0.16, Math.min(0.16, (k.h[0] - x) * 1.6)), ly = Math.max(-0.05, Math.min(0.16, (k.h[1] - y) * 1.4)), lz = Math.max(-0.16, Math.min(0.16, (k.h[2] - z) * 1.6)), l = 0.23 * out * (1 - 0.62 * rub);
-        for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
-          const u = i / N, v = j / N, d = (u + v) / 2, w = (u - v), o = (j * (N + 1) + i) * 3;         // held by a corner, it hangs in folds
-          P[o] = x + w * l * 0.62 * (0.35 + 0.65 * d) + lx * d * d + 0.012 * sin(w * 9 + t * 9) * d; P[o + 1] = y - d * l * 1.25 + ly * d * d; P[o + 2] = z + lz * d * d + 0.030 * sin(w * 7 + d * 3 + t * 7) * d * out - rub * 0.015;
-        }
-        const edge = (i, j) => i === 0 || j === 0 || i === N - 1 || j === N - 1; edge.c = rgb(0xc9b48a); S.sheet(P, N, N, CREAM, edge);
-      } else k.h[3] = 0;
-      S.end();
       const F = k.F; F.begin();
       for (const [n, L] of [[2, 0], [4, 1], [9, 0], [10, 1], [11, 0], [12, 1]]) { on(L ? J.hL : J.hR, 0, -0.030, -0.045); spark(F, b, n, s.spb, v3[0], v3[1], v3[2], 0.085); }
-      on(J.head, 0.035, 0.030, -0.125); spark(F, b, 14.62, s.spb, v3[0], v3[1], v3[2], 0.07, [1, 1, 0.95], 0.35);
+      on(J.hR, 0.010, -0.070, -0.010); spark(F, b, 13.08, s.spb, v3[0], v3[1], v3[2], 0.10, [1, 0.86, 0.42], 0.4); spark(F, b, 14.62, s.spb, v3[0], v3[1], v3[2], 0.07, [1, 0.86, 0.42], 0.35);
       F.end();
     },
   },
@@ -498,9 +484,9 @@ KITS.boxing = {
   },
 };
 
-/* ------------------------------------------------------------------------------------ LALA 3: her headphones */
-/** The band and the cups press her curls down: which points of the hair, where they are and where they go (metres from the head joint). The numbers are those of the headphones in `step`. */
-const BAND = { z: -0.006, y: 0.136, a: 0.130, b: 0.142, cup: 0.062, in: 0.116 };
+/* ------------------------------------------------------------------------------------ LALA 3: the headphones */
+/** The band and the cups press the spikes down: which points of the hair, where they are and where they go (metres from the head joint). The numbers are those of the headphones in `step`. */
+const BAND = { z: -0.006, y: 0.130, a: 0.104, b: 0.111, cup: 0.070, in: 0.096 };
 function curls(body) {
   const h = body && body.hair; if (!h) return null;
   const sk = body.skeleton, m = sk.boneInverses[sk.bones.findIndex((b) => b.name === 'head')], attr = h.geometry.attributes.position, P = body.data.hair.pos, I = [], D = []; if (!m || attr.array === P) return null;
@@ -527,17 +513,16 @@ KITS.quiet = {
     k.phones = k.mesh(g); k.soft(40); k.fx(16);
   },
   step(k, b, s) {
-    const u = J.k / 1.656, up = ss(2.12, 2.5, b) * (1 - ss(15.55, 15.95, b)), W = k.phones;
-    // round the neck, the cups forward on the collar → over the curls, on the ears
-    const n = on(J.chest, 0, 0.150 * u, -0.030 * u), nx = n[0], ny = n[1], nz = n[2], h = on(J.head, 0, 0.088 * u, -0.006 * u), over = sin(up * PI) * 0.11;
+    const u = J.k / 1.709, up = ss(2.12, 2.5, b) * (1 - ss(15.55, 15.95, b)), W = k.phones;
+    // round the neck, the cups forward on the folds of the hood → over the spikes, on the ears
+    const n = on(J.chest, 0, 0.158 * u, -0.045 * u), nx = n[0], ny = n[1], nz = n[2], h = on(J.head, 0, 0.088 * u, -0.006 * u), over = sin(up * PI) * 0.11;
     W.position.set(mix(nx, h[0], up), mix(ny, h[1], up) + over, mix(nz, h[2], up) + over * 0.4);
     _q.set(J.chest.q[0], J.chest.q[1], J.chest.q[2], J.chest.q[3]).multiply(_q2.setFromAxisAngle(_p.set(1, 0, 0), 1.35)); W.quaternion.set(J.head.q[0], J.head.q[1], J.head.q[2], J.head.q[3]); _q.slerp(W.quaternion, up); W.quaternion.copy(_q);
-    W.scale.setScalar(u * mix(0.92, 1.52, up)); W.scale.y *= 1 + 0.06 * up; W.scale.x *= 1 + 0.38 * sin(up * PI);
+    W.scale.setScalar(u * mix(1.12, 1.20, up)); W.scale.y *= 1 + 0.06 * up; W.scale.x *= 1 + 0.38 * sin(up * PI);
     if (s.ch && s.ch.body && (!k.curls || k.curls.body !== s.ch.body)) k.curls = curls(s.ch.body);
     press(k.curls, ss(0.45, 0.85, up));
-    const worn = up <= 0.10; W.visible = !worn; if (s.ch && s.ch.body && s.ch.body.data.file === 'lala') s.ch.body.setPart('phones', worn);          // round the neck they are the ones of her own body
     const S = k.S; S.begin(); _u.set(-0.095, -0.03, 0).applyQuaternion(W.quaternion).multiplyScalar(W.scale.x).add(W.position); on(J.chest, -0.115 * u, -0.15 * u, -0.085 * u);
-    if (!worn) S.tube(hang(_u.x, _u.y, _u.z, v3[0], v3[1], v3[2], 0.10 * (1 - up) + 0.02, 7), 7, 0.0022, rgb(0x7fd0b0)); S.end();
+    S.tube(hang(_u.x, _u.y, _u.z, v3[0], v3[1], v3[2], 0.10 * (1 - up) + 0.02, 7), 7, 0.0022, rgb(0x7fd0b0)); S.end();
     const F = k.F; F.begin();
     for (const [a, z, r] of [[3, 8, 0.30], [13, 15, 0.13]]) for (let i = a; i <= z; i++) {
       const t = (b - i) * s.spb, side = (i - a) % 2 ? 1 : -1; if (t < 0 || t > 1.0) continue;
@@ -645,7 +630,7 @@ class Kit {
   }
   _add(g, m, name) { const q = new THREE.Mesh(g, m); q.name = name; q.castShadow = false; q.receiveShadow = m !== mats().fx; q.frustumCulled = false; q.raycast = () => {}; this.group.add(q); this.meshes.push(q); return q; }
   mesh(list, shiny = false) { const m = mats(); return this._add(bake(list), shiny ? m.shiny : m.solid, 'emote:part'); }
-  soft(n) { this.S = new Soft(n * 2); this.S.thin = /surf|flip|sharp|statue/.test(this.id); this._add(this.S.g, mats().solid, 'emote:soft'); }
+  soft(n) { this.S = new Soft(n * 2); this.S.thin = /surf|flip|statue/.test(this.id); this._add(this.S.g, mats().solid, 'emote:soft'); }
   fx(n) { this.F = new Fx(n); const q = this._add(this.F.g, mats().fx, 'emote:fx'); q.renderOrder = 8; }
   /** in: 0 … 1 how much of it is there */
   step(b, s, k = 1) {

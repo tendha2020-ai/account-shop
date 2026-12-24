@@ -19,14 +19,14 @@ import { makeCharacter } from './characters.js';
 
 export const LOOKS = {
   tendha: {
-    key: 'tendha', name: 'TENDHA', line: 'the night manager', height: 1.84, build: 0.94, file: 'tendha', face: 'neutral',
-    hands: { file: 'hands_long', skin: 0xc9c0b2, sleeve: 0x6b2432, cuff: 0xf1e8d2, extra: 'ring' },
-    colors: { jacket: 0x5e1f2b, shirt: 0xe9dfc8, trousers: 0x26262b, shoes: 0x3d1216, hair: 0x1f1612 },
+    key: 'tendha', name: 'TENDHA', line: 'the night manager', height: 1.84, build: 0.94, file: 'tendha', face: 'tendha',
+    hands: { file: 'hands_tendha', skin: 0xffeade, sleeve: null, cuff: null, extra: null },
+    colors: { jacket: 0x232629, shirt: 0xece6da, trousers: 0x1b1b1e, shoes: 0x121214, hair: 0x2c2926 },
   },
   lala: {
-    key: 'lala', name: 'LALA', line: 'the relay runner', height: 1.66, build: 0.96, file: 'lala', face: 'smile',
-    hands: { file: 'hands_long', skin: 0x93877e, sleeve: 0x65469a, cuff: 0xf1e8d2, extra: 'plaster' },
-    colors: { jacket: 0x5b3f8c, shirt: 0xe8745c, trousers: 0x1f5a5c, shoes: 0xe9dfc8, hair: 0x1b1413 },
+    key: 'lala', name: 'LALA', line: 'the relay runner', height: 1.73, build: 0.99, file: 'lala', face: 'lala',
+    hands: { file: 'hands_long', skin: 0xf6eae0, sleeve: 0x4a5063, cuff: 0x32353f, extra: null },
+    colors: { jacket: 0x3a3e4d, shirt: 0x3a3e4d, trousers: 0x21232c, shoes: 0x7a1f1d, hair: 0xbb7c7a },
   },
 };
 const CASEY_SLEEVE = [0x9fcdab, 0xd9963a, 0x6a9cd8, 0xd273a5];          // = cast.js casey, casey_1 … casey_3
@@ -70,7 +70,8 @@ export function setArmband(character, slot) {
     character.bones.shoulderL.add(b);
   }
   const k = character.m.k / 1.85, big = character.height > 1.75;
-  b.position.set(0.004, -character.m.upper * 0.60, big ? -0.014 : 0.002); b.scale.set((big ? 0.074 : 0.072) * k, 0.030, (big ? 0.092 : 0.077) * k);   // round the sleeve as measured: velvet stands out in front
+  b.position.set(big ? 0.008 : 0.004, -character.m.upper * (big ? 0.46 : 0.60), 0.002); b.scale.set((big ? 0.075 : 0.072) * k, 0.030, (big ? 0.082 : 0.077) * k);   // round the sleeve as measured (his is rolled up)
+  if (character.height === LOOKS.lala.height) { b.position.z = -0.007; b.scale.set(0.080 * k, 0.030, 0.087 * k); }                       // a wide sleeve
   b.material.color.setHex(SLOT_COLOR[slot] ?? SLOT_COLOR[0]); b.visible = true;
 }
 

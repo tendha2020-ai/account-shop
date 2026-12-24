@@ -13,7 +13,7 @@
 
 import { THREE, G, events, clamp, clamp01, lerp, damp } from './core.js';
 import { fx } from './render.js';
-import { castKey } from './avatars.js';
+import { castKey, LOOKS } from './avatars.js';
 
 const PI = Math.PI, HI = 0, FAR = 1;
 const sst = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -27,15 +27,15 @@ const WEAR = {
   pym: ['pym', ['legs']], edie: ['edie', ['legs']], okoro: ['okoro', ['legs']], aggie: ['aggie', ['legs']], aggie_coat: ['aggie_coat', []],
   unknown: ['unknown', ['legs']], new_starter: ['newstarter', []],
   casey: ['casey_0', []], casey_1: ['casey_1', []], casey_2: ['casey_2', []], casey_3: ['casey_3', []],
-  tendha: ['tendha', ['square']], lala: ['lala', ['phones']],
+  tendha: ['tendha', []], lala: ['lala', []],
 };
 const GROUPS = {
   core: ['dani', 'gideon'], n1: ['pym', 'edie', 'okoro', 'aggie', 'unknown'], n2: ['edie', 'okoro', 'aggie', 'unknown'],
   n3: ['edie', 'okoro', 'aggie'], n4: ['okoro', 'aggie', 'aggie_coat'], n5: ['dani_n5', 'okoro'], f: ['newstarter'],
 };
 const LATER = new Set(['unknown']);                       // bed 8, behind a door of his own: the night does not wait for him
-const BLOODY = /^(dani|dani_n5|gideon|casey_\d|hands|hands_long|tendha|lala)$/;
-const CHOSEN = /^(casey|tendha|lala|hands_long)/;        // the players' own bodies: in no night's group, fetched when somebody has chosen them
+const BLOODY = /^(dani|dani_n5|gideon|casey_\d|hands|hands_long|hands_tendha|tendha|lala)$/;
+const CHOSEN = /^(casey|tendha|lala|hands_long|hands_tendha)/;        // the players' own bodies: in no night's group, fetched when somebody has chosen them
 const HANDS = /^hands/;
 
 const files = new Map();          // file → { state: 'loading' | 'ready' | 'failed', data, users, promise }
@@ -209,7 +209,7 @@ function provideOwn() {
     const ch = castKey(G.settings && G.settings.character);
     if (ch === 'casey') return loadFile('hands', load, 2);
     const body = G.settings.thirdPerson ? loadFile(ch, load, 2.9) : null;
-    if (!(await loadFile('hands_long', load, 2.9))) await loadFile('hands', load, 3);       // (theirs did not come: the usual ones, in their colours)
+    if (!(await loadFile(LOOKS[ch].hands.file, load, 2.9))) await loadFile('hands', load, 3);       // (theirs did not come: the usual ones, in their colours)
     await body;
   }, { critical: true });
 }
@@ -218,7 +218,7 @@ events.on('character', provideOwn);
 events.on('net', () => {
   const net = G.net;
   if (!net || !G.assets) return;
-  if (net.mode === 'solo') { const me = G.settings && G.settings.character; for (const k of [...files.keys()]) if (CHOSEN.test(k) && k !== me && !(k === 'hands_long' && /^(tendha|lala)$/.test(me))) freeFile(k); return; }
+  if (net.mode === 'solo') { const me = G.settings && G.settings.character; for (const k of [...files.keys()]) if (CHOSEN.test(k) && k !== me && !(k === 'hands_long' && me === 'lala') && k !== 'hands_' + me) freeFile(k); return; }
   for (const p of net.peers || []) { const w = WEAR[castKey(p.ch, p.slot)]; if (w && !files.has(w[0])) loadFile(w[0], (q, o) => G.assets.load(q, o), 2); }
 });
 
@@ -337,13 +337,34 @@ function tuckCoat(g, part, on) {
 /* ============================================================================================== materials */
 
 /** The darkest skins get more of the light that comes back off the room (fill): away from a lamp their faces were black shapes. A class, for the clones. */
-const DARK_SKIN = { okoro: 0.6, casey_1: 1.1, lala: 0.8 };
+const DARK_SKIN = { okoro: 0.6, casey_1: 1.1 };
+/** Polished gold, and an eye that gives off light: for the files that have them (uGold), wherever their picture is that yellow or that white. The metal mirrors a dark room with two windows,
+ *  drawn from the way the surface is turned, as bright as the light that falls on it and never quite black. In everybody's shader, so it is no program of its own. */
+const GOLD = `
+	if ( uGold > 0.5 ) {
+		vec3 dgC = diffuseColor.rgb;
+		float dgM = ( 1.0 - smoothstep( 0.035, 0.10, dgC.b / max( dgC.r, 0.001 ) ) ) * smoothstep( 0.10, 0.20, dgC.g / max( dgC.r, 0.001 ) ) * smoothstep( 0.05, 0.14, dgC.r );
+		float dgI = smoothstep( 0.62, 0.68, dgC.g / max( dgC.r, 0.001 ) ) * ( 1.0 - smoothstep( 0.16, 0.24, dgC.b / max( dgC.r, 0.001 ) ) ) * smoothstep( 0.4, 0.6, dgC.r );      // a golden eye is no metal
+		dgM *= 1.0 - dgI;
+		if ( dgM > 0.0 ) {
+			vec3 dgV = normalize( vViewPosition ), dgR = reflect( - dgV, normal );
+			float dgH = dgR.y * 0.82 - dgR.x * 0.58 + 0.10 * sin( dgR.x * 3.0 + dgR.z * 2.0 );      // a wide window above and to the left, a dim floor, a dark line between them
+			float dgA = 0.24 + 0.38 * ( 1.0 - smoothstep( -0.85, -0.10, dgH ) ) + 0.90 * smoothstep( 0.02, 0.60, dgH ), dgB = smoothstep( 0.52, 0.80, dgH );
+			dgA *= 0.45 + 0.55 * smoothstep( 0.0, 0.35, dot( normal, dgV ) );
+			float dgL = min( dot( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3( 0.5, 0.4, 0.1 ) ) / max( 0.02, dot( dgC, vec3( 0.5, 0.4, 0.1 ) ) ), 1.0 );
+			vec3 dgG = mix( vec3( 0.075, 0.022, 0.0012 ), vec3( 1.0, 0.43, 0.012 ), clamp( dgA, 0.0, 1.0 ) ) + vec3( 0.55, 0.48, 0.12 ) * dgB;
+			reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, dgG * ( 0.035 + 1.20 * dgL ), dgM );
+			reflectedLight.indirectDiffuse *= 1.0 - dgM;
+			reflectedLight.directSpecular *= mix( vec3( 1.0 ), vec3( 2.2, 1.35, 0.35 ), dgM );
+		}
+		totalEmissiveRadiance += vec3( 0.95, 0.93, 0.86 ) * smoothstep( 0.86, 0.95, dgC.b ) + dgC * dgI * 0.42;
+	}`;
 const lifted = (Base) => class extends Base {
-  copy(m) { super.copy(m); this.fill = m.fill; return this; }
+  copy(m) { super.copy(m); this.fill = m.fill; this.gold = m.gold; return this; }
   onBeforeCompile(sh) {
-    sh.uniforms.uSkinFill = { value: this.fill || 0 };
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSkinFill;')
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= 1.0 + uSkinFill * ( 1.0 - smoothstep( 0.10, 0.28, dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) ) );');
+    sh.uniforms.uSkinFill = { value: this.fill || 0 }; sh.uniforms.uGold = { value: this.gold || 0 };
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSkinFill;\nuniform float uGold;')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= 1.0 + uSkinFill * ( 1.0 - smoothstep( 0.10, 0.28, dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) ) );' + GOLD);
   }
   customProgramCacheKey() { return 'person-body'; }
 };
@@ -380,7 +401,7 @@ function hairMaterial(map, low) {
 }
 function materialsFor(data) {
   data.matBody = bodyMaterial(data.map, data.normalMap, data.roughnessMap, data.low);
-  data.matBody.fill = DARK_SKIN[data.file];
+  data.matBody.fill = DARK_SKIN[data.file]; data.matBody.gold = /^(hands_)?tendha$/.test(data.file) ? 1 : 0;
   data.matHair = data.hairMap ? hairMaterial(data.hairMap, data.low) : null;
   if (data.matHair && !data.low && /^(tendha|lala)$/.test(data.file)) data.matHair.roughness = 0.88;      // their dark hair went grey under the ceiling lamps
 }
@@ -452,7 +473,7 @@ export const FACES = {
   sad: { sad: 0.62, browUp: 0.75 }, cry: { sad: 0.9, browUp: 1, squint: 0.22, blink: 0.12, open: 0.12 }, fear: { browUp: 0.95, open: 0.22, blink: -0.22, sad: 0.2 },
   stern: { browDown: 1.15, sad: 0.30, squint: 0.28 }, sorry: { browUp: 0.7, sad: 0.32, smile: 0.08 }, asleep: { blink: 1, open: 0.05 },
   terror: { browUp: 1.6, sad: 0.35, open: 0.46, blink: -0.3 },      // held close, in bad light: it has to read through glasses
-  slack: { slack: 1, open: 0.05 },
+  slack: { slack: 1, open: 0.05 }, tendha: { smile: 0.12, browUp: 0.05 }, lala: { smile: 0.36, browDown: 0.12 },
 };
 const FACE_KEYS = [...Object.keys(M), 'slack'];
 
@@ -1152,7 +1173,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       group.add(m); m.bind(skel, new THREE.Matrix4());
       return m;
     };
-    arms = mk('arms', skin); sleeves = mk('sleeve', sleeveHex ?? 0xffffff); sleeves.visible = sleeveHex != null;
+    arms = mk('arms', skin); if (data.body.lods[0].groups.sleeve) { sleeves = mk('sleeve', sleeveHex ?? 0xffffff); sleeves.visible = sleeveHex != null; }
     if (data.body.lods[0].groups.cuff) cuffs = mk('cuff', cuffHex ?? 0xffffff);
     const L = (n) => { const i = data.bones.indexOf(n); return new THREE.Vector3(data.pos[i * 3], data.pos[i * 3 + 1], data.pos[i * 3 + 2]); };
     own.fore = L('handR').distanceTo(L('elbowR'));

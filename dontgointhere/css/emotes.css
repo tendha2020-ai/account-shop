@@ -117,6 +117,10 @@ body.dg-wheel-open .dg-tut, body.dg-emoting .dg-tut { opacity: 0 !important; tra
 .dg-item.dg-who__emote.is-playing::after { content: ''; flex: none; width: 6px; height: 6px; margin-left: 10px; border-radius: 50%; background: #9fe0b4; box-shadow: 0 0 8px rgba(159, 224, 180, .8); }
 .dg-item.dg-who__take { align-self: flex-start; min-height: 46px; letter-spacing: .1em; border-color: rgba(196, 214, 198, .4); background: rgba(16, 24, 19, .8); }
 .dg-who__take.is-now .dg-item__label::after { content: ' (now)'; color: var(--dim); }
+/* a portrait first: whoever is cut off by the lower edge of the card is not seen again under it */
+.dg-who__foot { position: relative; }
+.dg-who__foot::before { content: ''; position: absolute; z-index: -1; left: -50px; right: -50px; top: calc(0px - clamp(6px, 1.6vh, 16px)); height: 50vh; background: #020302; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.dg-who.is-near .dg-who__foot::before { opacity: 1; transition: none; }
 .dg-who__card.is-loading::before { content: 'Coming up the stairs'; position: absolute; left: 0; width: 52%; top: 48%; text-align: center; font-size: 12px; letter-spacing: .12em; color: #7f8b81; }
 .dg-who__foot { flex: none; display: flex; align-items: center; justify-content: center; gap: 14px; }
 .dg-who__note { margin: 0 !important; font-size: 12px; line-height: 1.4; color: #8b968c; }
