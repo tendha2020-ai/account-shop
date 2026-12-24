@@ -1030,7 +1030,7 @@ const VIEW = {
   reach: { p: [0.10, -0.16, -0.50], r: [92 * D, 6 * D, 62 * D], c: 'open' },
   press: { p: [0.045, -0.105, -0.50], r: [94 * D, 8 * D, 60 * D], c: 'point' },
   hold_hand: { p: [0.11, -0.215, -0.46], r: [86 * D, 14 * D, -58 * D], c: 'cup' },
-  held: { p: [0.05, -0.17, -0.60], r: [0.28, -1.294, -1.675], c: 'held' },          // offered palm up, and somebody has it (higher: clear of the words)
+  held: { p: [0.05, -0.17, -0.63], r: [0.28, -1.294, -1.675], c: 'held' },          // offered palm up, and somebody has it (higher: clear of the words)
   grip_rail: { p: [0.17, -0.225, -0.44], r: [82 * D, 4 * D, 82 * D], c: 'grip' },
   wall_palm: { p: [0.17, -0.10, -0.47], r: [138 * D, 0, 88 * D], c: 'flat' },
   wall_knock: { p: [0.10, -0.075, -0.46], r: [120 * D, 0, 70 * D], c: 'fist' },

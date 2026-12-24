@@ -212,12 +212,15 @@ export function handTo(actor, side, target, { seconds = 0.6, elbow = 0.35, turn 
 }
 /** The hand itself: which way its fingers point and which way its palm faces (world). The forearm takes most of the twist. */
 const _hx = new THREE.Vector3(), _hy = new THREE.Vector3(), _hz = new THREE.Vector3(), _hm = new THREE.Matrix4(), _hq = new THREE.Quaternion(), _hr = new THREE.Quaternion(), _ht = new THREE.Quaternion(), UPY = new THREE.Vector3(0, 1, 0);
-function turnHand(side, el, ha, fingers, palmDir, k) {
+function handQ(side, fingers, palmDir, out) {
   _hy.copy(fingers).normalize().negate();                         // the bone runs along -Y to the fingers; the right palm is -X, the left +X
   _hx.copy(palmDir).multiplyScalar(side === 'R' ? -1 : 1);
   _hx.addScaledVector(_hy, -_hx.dot(_hy)).normalize();
   _hz.crossVectors(_hx, _hy);
-  _hq.setFromRotationMatrix(_hm.makeBasis(_hx, _hy, _hz));
+  return out.setFromRotationMatrix(_hm.makeBasis(_hx, _hy, _hz));
+}
+function turnHand(side, el, ha, fingers, palmDir, k) {
+  handQ(side, fingers, palmDir, _hq);
   _hr.copy(el.getWorldQuaternion(_ht).invert()).multiply(_hq);
   let a = 2 * Math.atan2(_hr.y, _hr.w);
   if (a > Math.PI) a -= 2 * Math.PI; else if (a < -Math.PI) a += 2 * Math.PI;
@@ -227,6 +230,15 @@ function turnHand(side, el, ha, fingers, palmDir, k) {
   ha.quaternion.slerp(_hr, k);
   ha.updateMatrixWorld(true);
 }
+/** For handTo(): where the wrist has to be for this hand's finger and thumb to meet at `point` ({ fingers, palm }: how it is turned). */
+export function pinchAt(actor, side, point, way, out = new THREE.Vector3()) {
+  const ha = actor && actor.character && actor.character.bones && actor.character.bones['hand' + side];
+  const a = fingertip(actor, side, 'in', _pa), b = fingertip(actor, side, 'th', _pb);
+  if (!ha || !a || !b) return out.copy(point);
+  ha.worldToLocal(a.add(b).multiplyScalar(0.5));
+  return out.copy(point).sub(a.applyQuaternion(handQ(side, way.fingers, way.palm, _hq)));
+}
+const _pa = new THREE.Vector3(), _pb = new THREE.Vector3();
 /** The end of one of somebody's fingers ('in' 'mi' 'ri' 'pi' 'th'), in the world; null while they have no hands to speak of. */
 export function fingertip(actor, side, finger, out = new THREE.Vector3()) {
   const x = actor && actor.character && actor.character.body && actor.character.body.x, b = x && x[finger + 'B' + side];

@@ -19,7 +19,7 @@
 import { THREE, G, clamp } from '../core.js';
 import * as TEXT from '../text.js';
 import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, approach, eastOf, fridgeDone } from './common.js';
-import { act, face, holdBeat, fingertip, key, cue, sound, narrow, holdView, handTo, palm, headOf, over, reduceMotion } from './stage.js';
+import { act, face, holdBeat, fingertip, pinchAt, key, cue, sound, narrow, holdView, handTo, palm, headOf, over, reduceMotion } from './stage.js';
 
 const { OBJ, PROMPTS, SPECIAL, LOOKS } = TEXT;
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
@@ -574,8 +574,8 @@ export async function run(ctx) {
    */
   // two hands and then three, as whoever is holding sees them. Metres from the held palm: right, up, toward the holder
   const HANDS = {
-    wrist: [-0.085, 0.060, 0.0], fingers: [0.95, -0.15, 0.20], palm: [0.10, -1, 0.05],
-    his: { side: 'L', at: [0.26, 0.72], fingers: [-0.55, -0.80, 0.05], palm: [-0.55, 0.10, -0.80], elbow: -0.9 },
+    wrist: [-0.065, 0.070, 0.01], fingers: [0.97, -0.20, 0.10], palm: [0.10, -1, 0.05],
+    his: { side: 'L', at: [0.26, 0.72], fingers: [-0.90, -0.45, 0.20], palm: [-0.20, -0.50, -0.80], elbow: -0.9 },
     grip: [0.45, 0.95, 0.48, 0.95, 0.50, 0.95, 0.55, 0.95, -0.35, -0.45, 0.35], open: [-0.18, 0.10],
   };
   /**
@@ -682,14 +682,10 @@ export async function run(ctx) {
         // his finger and thumb go to the end of each of hers in turn, and lift it: the little one first
         let which = 'pi';
         const sd = HANDS.his.side;
-        const gt = V(0, 0, 0), g1 = V(0, 0, 0), g2 = V(0, 0, 0), gf = V(0, 0, 0), gp = V(0, 0, 0), gl = V(0, 0, 0);
-        const pinch = () => {
-          const tip = fingertip(rider, 'R', which, gt) || gt.copy(held());
-          const hand = gideon.character.bones['hand' + sd], a = fingertip(gideon, sd, 'in', g1), b = fingertip(gideon, sd, 'th', g2);
-          if (!hand || !a || !b) return tip.addScaledVector(dir([0.8, 0.4, 0], g1), 0.12);
-          return tip.add(hand.getWorldPosition(gl)).sub(a.add(b).multiplyScalar(0.5));          // from where his fingers meet, back to his wrist
-        };
-        const g2h = handTo(gideon, sd, pinch, { seconds: 0.6, elbow: HANDS.his.elbow, turn: () => ({ fingers: dir(HANDS.his.fingers, gf), palm: dir(HANDS.his.palm, gp) }) });
+        const gt = V(0, 0, 0), gf = V(0, 0, 0), gp = V(0, 0, 0), gw = V(0, 0, 0);
+        const hisTurn = () => ({ fingers: dir(HANDS.his.fingers, gf), palm: dir(HANDS.his.palm, gp) });
+        const pinch = () => pinchAt(gideon, sd, fingertip(rider, 'R', which, gt) || gt.copy(held()), hisTurn(), gw);
+        const g2h = handTo(gideon, sd, pinch, { seconds: 0.6, elbow: HANDS.his.elbow, turn: hisTurn });
         const fingers = (async () => { for (let i = 0; i < 4; i++) {
           which = ['pi', 'ri', 'mi', 'in'][i];
           await ctx.sleep(0.45);
