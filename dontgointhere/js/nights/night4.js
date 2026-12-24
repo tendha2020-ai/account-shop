@@ -642,6 +642,7 @@ export async function run(ctx) {
         gideon.stoop = 0.3;
         gideon.lookAt(took.mine ? palm('L').clone() : out.clone());
         act(gideon, 'unpick_fingers', 'work_bent', { fade: 0.4 });
+        const fill = key(ctx, 'n4_gideon', { pos: V(c.x + f * 1.0, 1.5, c.z + 0.45), color: 0xc9d2c4, intensity: 0.2, distance: 2.6, fade: 0.5 });      // from beside your head: his coat is cloth, not a black hole
         const onto = clasp(gideon, 'R', 'L', 0.10, 0.05);
         const g2h = handTo(gideon, 'R', () => (took.mine ? onto() : out), { seconds: 0.6 });
         const fingers = (async () => { for (let i = 0; i < 4; i++) { await ctx.sleep(0.75); if (!procAbort) { sound(ctx, ['fingers_unpick', 'cloth'], { pos: V(out.x, 1, out.z), volume: 0.55 }); if (took.mine) p.cameraKick(-0.006, 0.3); } } })();
@@ -649,6 +650,7 @@ export async function run(ctx) {
         await ctx.wait(fingers, 1.5);
         face(rider, 'cry');                                          // the last one goes, and so does she
         g2h.off(0.4);
+        fill.off(1.2);
         gideon.stoop = 0;
       }
       if (took.mine) {

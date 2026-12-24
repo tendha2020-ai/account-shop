@@ -265,7 +265,7 @@ function parse(buf) {
 /** The triangles of the parts that are worn, as one index buffer (shared by everybody dressed the same). */
 function indexFor(part, lod, wear) {
   const l = part.lods[Math.min(lod, part.lods.length - 1)];
-  const names = Object.keys(l.groups).filter((g) => g === 'main' || wear.has(g) || (g === 'nobib' && !wear.has('apron')));      // (the coat under the apron is left out: it cannot come through)
+  const names = Object.keys(l.groups).filter((g) => g === 'main' || g === 'nobib' || wear.has(g));
   const cut = l.groups.legs && !wear.has('legs') && part.below;                 // in bed: nothing of what hangs from the legs either
   const key = lod + '|' + names.join(',') + (cut ? '|cut' : '');
   let a = part.cache.get(key);
@@ -288,6 +288,31 @@ function indexFor(part, lod, wear) {
   return a;
 }
 
+/** The coat under the apron ('nobib'): how far each of its vertices moves in, toward the middle of the body. None at its edge, so nothing tears. */
+function underApron(part) {
+  if (part.under) return part.under;
+  const inside = new Set(), rest = new Set(), rim = new Map(), P = part.pos, at = (i) => P[i * 3] + '|' + P[i * 3 + 1] + '|' + P[i * 3 + 2];
+  for (const l of part.lods) for (const g in l.groups) { const [s, c] = l.groups[g]; for (let i = s; i < s + c; i++) { if (g === 'nobib') inside.add(l.idx[i]); else rest.add(at(l.idx[i])); } }
+  for (const i of inside) { const k = at(i); if (rest.has(k)) rim.set(k, i); }
+  const out = [];
+  for (const i of inside) {
+    if (i < part.nf || rim.has(at(i))) continue;
+    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
+    let near = 1;
+    for (const j of rim.values()) near = Math.min(near, Math.hypot(P[j * 3] - x, P[j * 3 + 1] - y, P[j * 3 + 2] - z));
+    const k = Math.min(0.03, near * 0.4) / Math.max(0.03, Math.hypot(x, z));
+    out.push([i, x * k, z * k]);
+  }
+  return (part.under = out);
+}
+/** While the apron is worn that cloth lies a little further in: it cannot come through, and leaves no hole beside the apron when he bends. */
+function tuckCoat(g, part, on) {
+  const a = g.attributes.position, P = part.pos;
+  if (a.array === P) return;                                    // (shared by everybody in this file; nobody with an apron has that)
+  for (const [i, x, z] of underApron(part)) { a.array[i * 3] = P[i * 3] - (on ? x : 0); a.array[i * 3 + 2] = P[i * 3 + 2] - (on ? z : 0); }
+  a.needsUpdate = true;
+}
+
 /* ============================================================================================== materials */
 
 function bodyMaterial(map, normalMap, roughnessMap, low) {
@@ -302,7 +327,7 @@ function bodyMaterial(map, normalMap, roughnessMap, low) {
 }
 function hairMaterial(map, low) {
   const o = { map, emissiveMap: map, emissive: 0x000000, alphaTest: 0.36, side: THREE.DoubleSide };
-  const m = low ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial({ ...o, roughness: 0.62, metalness: 0 });
+  const m = low ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial({ ...o, roughness: 0.5, metalness: 0 });
   m.name = 'person_hair';
   return m;
 }
@@ -521,7 +546,9 @@ class Body {
     this.lod = l; this.redress();
   }
   redress() {
-    this.mesh.geometry.setIndex(indexFor(this.data.body, this.lod, this.wear));
+    const body = this.data.body, apron = this.wear.has('apron');
+    this.mesh.geometry.setIndex(indexFor(body, this.lod, this.wear));
+    if (apron !== !!this.tucked && body.lods[0].groups.nobib) { this.tucked = apron; tuckCoat(this.mesh.geometry, body, apron); }
     if (this.hair) this.hair.geometry.setIndex(indexFor(this.data.hair, this.lod, this.wear));
   }
   /** Put a part on or take it off: 'mask_up', 'mask_chin', 'apron', 'gloves', 'bare', 'legs'. */

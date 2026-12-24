@@ -740,6 +740,7 @@ async function inside(ctx, S) {
   const workOff = () => work.splice(0).forEach((h) => h.off(0.5));
   ctx.onCleanup(workOff);
   const bedLight = ctx.skipping ? null : key(ctx, 'n5_bedside', { pos: V(56.95, 1.72, 14.05), color: 0xffd2a0, intensity: 0.62, distance: 3.4, fade: 1.2 });      // the two of them, from your side of the bed
+  const workLight = ctx.skipping ? null : key(ctx, 'n5_work', { pos: V(56.75, 1.12, 13.05), color: 0xffcf9c, intensity: 0.3, distance: 2.2, fade: 1.2 });      // …and what there is of his face, from below: the lamp is behind him
   if (set.joe) { set.joe.lookAt('player'); face(set.joe, 'fear', 1, 0.3); }              // he has seen you
   await beat(0.6);
   // 4. the hand: past the south edge of the curtain, real and lit, gripping the rail. Beside it the tray, the mint wrapper.
@@ -817,7 +818,7 @@ async function inside(ctx, S) {
   await ctx.sleep(3.0);
   // 8. the head turn: toward the curtain, toward you. "You're not at your tea, Birdie."
   if (g) { g.lookAt('player'); }
-  bedLight?.off(2.5);
+  bedLight?.off(2.5); workLight?.off(2.5);
   if (holding && holding.mine) { holding.over = true; holding.off(); narrow(ctx, 0); p.speedMul = ROOM9.roomSpeed / 2.4; p.hands.pose('L', null); }
   cue(ctx, 'reveal');
   ctx.dread(1);

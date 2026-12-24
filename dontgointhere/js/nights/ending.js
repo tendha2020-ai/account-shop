@@ -572,7 +572,7 @@ async function theRide(ctx, K, info) {
     if (S.moving) S.x = Math.min(X1, S.x + V0 * dt * (S.x > 52 ? Math.max(0.15, (X1 - S.x) / 2.2) : 1));
     // his face first; then what is coming; the wheels find every joint in the lino
     const over = S.t < 4.2 && gideon ? safe(() => gideon.character.headWorldPos(_hd), null) : null;      // while he bends down to you, you are looking at him
-    const want = over ? clamp(Math.PI / 2 - 0.13 + Math.atan2(S.x - over.x, Math.max(0.3, over.y - 0.98)), 1.4, 2.0) : S.t < 8 ? 1.8 : 1.45;
+    const want = over ? clamp(Math.PI / 2 - 0.13 + Math.atan2(S.x - over.x, Math.max(0.3, over.y - 0.98)), 1.4, 2.0) : S.t < 8 ? 1.8 : 1.72;      // (never so far up that his face hangs there without shoulders)
     if (S.t < 0.2) lie.pitch = want; else lie.pitch += (want - lie.pitch) * (1 - Math.exp(-(over ? 3.5 : 0.9) * dt));
     lie.roll = held ? 0 : 0.008 * Math.sin(S.t * 2.1);
     FX.blur = Math.max(0.12, 0.5 - 0.12 * S.t);
