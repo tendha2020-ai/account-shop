@@ -137,7 +137,7 @@ export const LINES = {
   'N3-12': { who: 'CASEY', text: 'A closed room.', note: null },
   'N3-13': { who: 'AGGIE', text: "Closed rooms don't have the wireless on, love.", note: null },
   'N3-14': { who: 'DANI', text: "Black lid's Edie's tonight. She'll take it from you. She thinks you're Margaret.", note: null },
-  'N3-15': { who: 'CASEY', text: "Her chart's already got a three a.m. entry. In my initials.", note: null },
+  'N3-15': { who: 'CASEY', text: "Her chart's got a three a.m. entry. The fridge log's signed. Both in my initials.", note: null },
   'N3-16': { who: 'DANI', text: "I pre-fill them. Everyone does. Saves you doing it at three when you're dead on your feet. I'm trying to make it easy for you.", note: null },
   'N3-17': { who: 'CASEY', text: 'Nine night shifts. Five weeks. I started on Monday.', note: 'thought', dir: 'thought, on reading the bank sheet' },
   'N3-18': { who: 'DANI', text: 'Fridges again, sorry. Lift key.', note: null },
@@ -150,8 +150,7 @@ export const LINES = {
   'N3-25': { who: 'DANI', text: '...Come and sit down. Not here.', note: null },
   'N3-26': { who: 'DANI', text: 'Mum died in Room 9. Three years ago this week. Seven minutes past three.', note: null },
   'N3-27': { who: 'DANI', text: 'It took her eleven weeks and it was not peaceful, whatever the card said. Dad sat with her every night after his round.', note: null },
-  'N3-28': { who: 'DANI', text: "When she went, they shut the room. There's no asbestos. He asked them to, and after thirty years they let him.", note: null },
-  'N3-29': { who: 'DANI', text: 'He kept her wireless. He kept her monitor. Every night he switches it on and sits with the sound till the line goes flat. Then he turns it off and comes out.', note: null },
+  'N3-29': { who: 'DANI', text: "There's no asbestos. He asked them to shut it. He kept her wireless in there, and her monitor. Every night he sits with the sound till the line goes flat. Then he turns it off and comes out.", note: null },
   'N3-30': { who: 'CASEY', text: 'And Edie?', note: null },
   'N3-31': { who: 'DANI', text: "Edie's in her bed. He takes the chair through 9 to the bed lift, it's the short way. I swear on Mum.", note: null },
   'N3-32': { who: 'DANI', text: "Monday the review people will have that door open and he'll have to stop. Two more nights. Please. Don't go in there. Let him have it.", note: null },
@@ -239,7 +238,7 @@ export const LINES = {
   'N5-31': { who: 'GIDEON', text: "Mind the floor, Birdie. It's wet up this end.", note: null, dir: 'bark, in pursuit' },
   'N5-32': { who: 'GIDEON', text: "No rush. I've all night.", note: null, dir: 'bark, searching' },
   'N5-33': { who: 'DANI', text: "Birdie. It's me. Come back to the end room, please. Nobody's cross.", note: 'pa', dir: 'PA' },
-  'N5-34': { who: 'DANI', text: "The doors won't open. I'm sorry. I did that this afternoon.", note: 'pa', dir: 'PA' },
+  'N5-34': { who: 'DANI', text: "The doors won't open. I'm sorry. I did that this afternoon.", note: 'muffled', dir: 'through the ward-door glass' },
   'N5-35': { who: 'DANI', text: "I did the stairs as well. I'm sorry.", note: 'pa', dir: 'PA' },
   'N5-36': { who: 'DANI', text: '[Room name], Dad. ...Sorry, Birdie.', note: 'pa', dir: 'PA', template: true },
   'N5-37': { who: 'DANI', text: "That's enough now. Don't make him run. His knees.", note: 'pa', dir: 'PA' },
@@ -260,10 +259,9 @@ export const LINES = {
   'F-02c': { who: 'DANI', text: 'Thank you for not running. He hates it when they run.', note: null, dir: 'stood still in Room 9' },
   'F-02d': { who: 'DANI', text: "You kept the rule. I'm sorry. It doesn't matter.", note: null, dir: 'refused to go with her' },
   'F-03': { who: 'DANI', text: 'Mind their head, Dad.', note: null },
-  'F-04': { who: 'DANI', text: "Don't try to move. It's just the first one. It takes your arms and legs. You've slept right round. It's Saturday night.", note: null },
-  'F-05': { who: 'DANI', text: "Security looked for you all day. I told them you'd run down Stair A. Tomorrow I'll find you in here.", note: null },
-  'F-06': { who: 'DANI', text: "There's a review. Monday. Fourteen people at seven minutes past three, and a door log, and a drug fridge. They were always going to find a name. It was his, or it was somebody's.", note: null },
-  'F-07': { who: 'DANI', text: "You'd been let go for a death already. No mum. No flat. Post coming to my address. You signed whatever I put in front of you, because it was me.", note: null },
+  'F-04': { who: 'DANI', text: "Don't try to move. That's just the first one. It takes your arms and legs. You've slept right round. It's Saturday.", note: null },
+  'F-06': { who: 'DANI', text: "There's a review on Monday. Fourteen people, seven minutes past three, and a door log. They were always going to find a name. It was his, or it was somebody's.", note: null },
+  'F-07': { who: 'DANI', text: "You'd been let go for a death already. No mum. No flat. You signed whatever I put in front of you, because it was me.", note: null },
   'F-08': { who: 'DANI', text: "I didn't pick you because I don't love you. I picked you because you'd come.", note: null },
   'F-09': { who: 'GIDEON', text: 'She cried, you know. Filling your form in. I said we could find a stranger.', note: null },
   'F-10': { who: 'DANI', text: 'A stranger would have asked questions on Monday.', note: null },
@@ -295,6 +293,29 @@ export const LINES = {
   'PA-2': { who: 'PA', text: 'Visiting time is now over. Would all visitors please make their way to the main entrance.', note: 'pa' },
   'PA-3': { who: 'PA', text: 'Estates to Larkspur Ward. Estates to... [breaks up]', note: 'pa' },
   'PA-4': { who: 'PA', text: '[the microphone is open]', note: 'pa', voice: false },
+
+  // Contract 6: added after the script so that seq() ranges above stay intact.
+  'N1-51': { who: 'DANI', text: "See where the lino changes? That's you. No further.", note: null, dir: 'light, then not' },
+  'N1-52': { who: 'DANI', text: 'Birdie.', note: null, dir: 'flat, one breath' },
+  'N2-34': { who: 'GIDEON', text: "Nobody should go without someone saying their name. I've called him Peter. Hold that a minute.", note: null, dir: 'soft, busy with the comb' },
+  'N2-35': { who: 'GIDEON', text: 'There. Handsome.', note: null, dir: 'pleased, to the man' },
+  'N2-36': { who: 'DANI', text: "I've counted it for you. Eleven. It just wants your initials.", note: null, dir: 'breezy' },
+  'N2-37': { who: 'DANI', text: "You've caught your hand on something. Give it here.", note: null, dir: 'kind, distracted' },
+  'N3-34': { who: 'GIDEON', text: "Hold that a minute. Ro'd have my hide if I lost it down a sink.", note: null, dir: 'smiling' },
+  'N3-35': { who: 'GIDEON', text: 'Thin walls, these rooms.', note: null, dir: 'mild, does not look up' },
+  'N3-36': { who: 'EDIE', text: 'Margaret?', note: 'muffled', dir: 'small, hopeful' },
+  'N3-37': { who: 'GIDEON', text: 'Only the pipes, Edie. Only the pipes.', note: 'muffled', dir: 'soothing' },
+  'N4-47': { who: 'GIDEON', text: 'Say goodnight to Birdie, Agnes.', note: null, dir: 'warm' },
+  'N4-48': { who: 'GIDEON', text: 'There now. Let go, sweetheart. One more. There.', note: null, dir: 'gentle, finger by finger' },
+  'N5-47': { who: 'DANI', text: 'Here. Put this on. You always get cold.', note: null, dir: 'too quick' },
+  'N5-48': { who: 'GIDEON', text: "Let them have their walk, Danielle. It's a long ward.", note: null, dir: 'ordinary voice' },
+  'N5-49': { who: 'DANI', text: "Sorry, Birdie. He can't see in the dark.", note: 'pa', dir: 'crying, steady' },
+  'F-27': { who: 'DANI', text: 'Seventy-two. Same as Tuesday.', note: null, dir: 'counting under her breath' },
+  'F-28': { who: 'NEW STARTER', text: "There's someone in there. Their bell's going.", note: 'distant', dir: 'worried' },
+  'SC-01': { who: 'GIDEON', text: 'Mind your backs, Birdie.', note: null, dir: 'cheerful, out of the dark' },
+  'SC-02': { who: 'DANI', text: "Didn't hear me, did you?", note: null, dir: 'at your ear, amused' },
+  'SC-03': { who: 'EDIE', text: "Is it seven past? Don't let go till it's seven past.", note: null, dir: 'frightened' },
+  'SC-04': { who: 'AGGIE', text: 'Is it seven past yet?', note: null, dir: 'hoarse, wide awake' },
 };
 
 const LINE_IDS = Object.keys(LINES);
@@ -351,7 +372,7 @@ export const PA = {
 };
 
 /** Night → what the PA says that night. On Night 5 it is Dani. */
-export const PA_BY_NIGHT = { 1: ['PA-1'], 2: ['PA-2'], 3: ['PA-3'], 4: ['PA-4'], 5: seq('N5-33', 'N5-37') };
+export const PA_BY_NIGHT = { 1: ['PA-1'], 2: ['PA-2'], 3: ['PA-3'], 4: ['PA-4'], 5: ['N5-33', 'N5-35', 'N5-36', 'N5-37', 'N5-49'] };
 
 /** The station phone. N2: it rings once and stops; lifting the receiver gives a dial tone (no lines). */
 export const PHONE = {
@@ -707,7 +728,8 @@ export const MORTUARY_CARDS = {
   2: ['PYM, W. \u2014 4E \u2014 T.O.D. 03:07 TUE', 'EMPTY', 'EMPTY', 'EMPTY', 'EMPTY', 'RESERVED'],
   3: ['PYM, W. \u2014 4E \u2014 T.O.D. 03:07 TUE', 'UNKNOWN MALE \u2014 4E/8 \u2014 T.O.D. 03:07 WED', 'EMPTY', 'EMPTY', 'EMPTY', 'RESERVED'],
 };
-const cardsBody = (night) => MORTUARY_CARDS[night].map((c, i) => (i + 1) + '   ' + c).join('\n');
+// (Wednesday: somebody has written a name on card 2, in pencil)
+const cardsBody = (night) => MORTUARY_CARDS[night].map((c, i) => (i + 1) + '   ' + c + (night === 3 && i === 1 ? '\n> Peter' : '')).join('\n');
 const padBody = (night) => PAD[night].map((p) => p.lines.map((l, i) => (p.underline.includes(i) ? '*' + l + '*' : l)).join('\n')).join('\n---\n');
 
 const D = (id, where, title, style, body, text, more = {}) => ({
@@ -951,6 +973,8 @@ export const PROMPT_LIST = [
   'Sit down', 'Stand up', 'Take biscuits', 'Call lift', 'B', '4', 'Sign log (hold)', 'Wipe', 'Mop (hold)', 'Wash hands (hold)',
   'Turn off tap', 'Answer', 'Ring Dani', 'Cancel bell', 'Open curtain', 'Hide', 'Come out', 'Listen', 'Switch lights to day',
   'Clock out', 'Go home', 'Push (hold)', 'Call for help (hold)', 'Call bell',
+  'Put your ear to the wall (hold)', 'Bang on the wall (hold)', 'Give it back (hold)', 'Nod (hold)', 'Take her hand (hold)',
+  'Take his hand (hold)', 'Give her your hand (hold)', 'Cancel (hold)', 'Take it', 'Squeeze her hand (hold)',
 ];
 
 /** The same prompts by name. */
@@ -964,6 +988,10 @@ export const PROMPTS = {
   cancelBell: 'Cancel bell', openCurtain: 'Open curtain', hide: 'Hide', comeOut: 'Come out', listen: 'Listen',
   lightsToDay: 'Switch lights to day', clockOut: 'Clock out', goHome: 'Go home', push: 'Push (hold)',
   callForHelp: 'Call for help (hold)', callBell: 'Call bell',
+  // contract 6: hands
+  earToWall: 'Put your ear to the wall (hold)', bangWall: 'Bang on the wall (hold)', giveBack: 'Give it back (hold)',
+  nod: 'Nod (hold)', takeHerHand: 'Take her hand (hold)', takeHisHand: 'Take his hand (hold)',
+  giveHand: 'Give her your hand (hold)', cancelHold: 'Cancel (hold)', takeIt: 'Take it', squeezeHand: 'Squeeze her hand (hold)',
 };
 
 /** Prompts and refusals that belong to one door or one thing. */

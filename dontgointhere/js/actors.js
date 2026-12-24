@@ -54,6 +54,7 @@
 
 import { THREE, G, events, clamp, clamp01, lerp, damp, smoothstep, angleDelta, dampAngle } from './core.js';
 import { makeCharacter } from './characters.js';
+import { initPeople, stepContacts } from './people.js';
 import * as audio from './audio.js';
 import { ANCHORS } from './leveldata.js';
 
@@ -288,6 +289,7 @@ let registry = null;          // Map id → actor (the live one, for resolvePoin
 
 /** Create the actor registry. Sets G.actors. */
 export function initActors() {
+  try { initPeople(); } catch (err) { console.warn('[people]', err); }      // the real bodies and their files (people.js)
   const list = [];
   let listCopy = null;
   const byId = new Map();
@@ -452,7 +454,9 @@ export function initActors() {
     a._animHold = 0.2;                    // the update's own gait logic stays out of it
     const pursue = n.state === 'pursue';
     if (a._humOn !== pursue) a.hum(pursue);
-    a.stoop = n.state === 'stagger' ? 0.42 : 0;
+    const off = n.state === 'stagger';      // (the state carries no time: this screen counts for itself, as the host does)
+    a._offT = off ? (a._offT || 0) + dt : 0;
+    a.stoop = off ? (a._offT < 1.7 ? 0.10 : a._offT < CHASE.staggerTime - 0.5 ? 0.40 : 0) : 0; a._headUp = off;
     if (n.state !== a._netState) {
       const prev = a._netState || 'idle';
       a._netState = n.state;
@@ -904,18 +908,16 @@ export function initActors() {
       character.setAnim(name, opts);
       return a;
     };
-    /** Subtitle + murmured voice from where the actor stands. */
+    /** Subtitle + the recorded voice from where the actor stands. */
     a.say = (text, opts = {}) => {
       const who = a.speaker || a.id;
-      let p = null;
       try {
         if (G.story && typeof G.story.sayText === 'function') return Promise.resolve(G.story.sayText(who, text, { actor: a, ...opts }));
-        if (G.hud && G.hud.subtitle) p = G.hud.subtitle(who, text, opts.seconds);
-        character.headWorldPos(_v);
-        const v = audio.voice(who, text, { mode: opts.mode, pos: opts.mode === 'pa' || opts.mode === 'phone' ? undefined : _v.clone() });
-        p = p || v;
+        const flat = opts.mode === 'pa' || opts.mode === 'phone';
+        const v = G.voices ? G.voices.say(who, text, { mode: opts.mode, actorId: a.id, pos: flat ? undefined : character.headWorldPos(_v).clone() }) : null;
+        if (G.hud && G.hud.subtitle) return Promise.resolve(G.hud.subtitle(who, text, opts.seconds || (v && v.d ? v.d + 0.35 : undefined)));
       } catch (err) { if (G.debug) console.warn('[actors] say', err); }
-      return Promise.resolve(p);
+      return Promise.resolve(null);
     };
 
     /** A wheeled thing pushed ahead of the actor (offset.z < 0) — or trailing in front of his face when he walks backwards. */
@@ -977,7 +979,7 @@ export function initActors() {
       on = !!on;
       if (on === a._humOn) return a;
       a._humOn = on;
-      if (!on && a._hum) { a._hum.stop(0.35); a._hum = null; }
+      if (!on && a._hum) { a._hum.stop(0.35); a._hum = null; a._humQuiet = false; }
       return a;
     };
 
@@ -1023,7 +1025,7 @@ export function initActors() {
       if (!c) return a;
       a._chase = null;
       a.hum(false);
-      a.stoop = 0;
+      a.stoop = 0; a._headUp = false;
       a.stride = 1;
       if (a._lookMode === 'chase') a.lookAt(null);
       events.emit('chase', { state: 'end', prev: c.state, by: a.id, legacy: 'end' });
@@ -1074,7 +1076,7 @@ export function initActors() {
       const c = a._chase;
       if (!c || c.state !== 'hold') return a;
       c.holdAt = null; c.grabT = 0; c.staggerT = 0; c.done = false;
-      a.stoop = 0;
+      a.stoop = 0; a._headUp = false;
       setChaseState(a, c, chaseSees(a, c, true) ? 'pursue' : 'sweep');
       return a;
     };
@@ -1355,15 +1357,16 @@ export function initActors() {
       if (c.grabT > 0) {                                   // holding the sleeve
         c.grabT -= dt;
         a.speed = 0;
-        if (player.has) turnToward(a, yawTo(a.pos.x, a.pos.z, player.x, player.z), 5, dt);
+        if (player.has) turnToward(a, yawTo(a.pos.x, a.pos.z, player.x, player.z), 9, dt);
         return;
       }
       if (c.staggerT > 0) {                                // lost his grip: bent over, getting his breath
         c.staggerT -= dt;
         a.speed = 0;
-        a.stoop = c.staggerT > 0.5 ? 0.42 : 0;
+        a.stoop = c.staggerT > 0.5 ? (c.staggerT > c.o.staggerTime - 1.7 ? 0.10 : 0.40) : 0;      // first he only stands there and looks at you
+        a._headUp = true;
         if (c.staggerT <= 0) {
-          a.stoop = 0;
+          a.stoop = 0; a._headUp = false;
           c.lx = player.x; c.lz = player.z; c.known = true;
           setChaseState(a, c, chaseSees(a, c, true) ? 'pursue' : 'investigate');
         }
@@ -1566,7 +1569,7 @@ export function initActors() {
     const fr = ch.phase - Math.floor(ch.phase);
     if (a.limp && !a._dragDone && fr > 0.7 && fr < 0.95) {
       a._dragDone = true;
-      if (a.visible && ch.anim !== 'drag') sound(a, 'cloth', 0.55, 0.55);            // the sole scuffing through
+      if (a.visible && ch.anim !== 'drag') audio.step(a.id, { pos: a.pos, gait: 'drag', volume: a.softSteps ? 0.25 : 0.55 });            // the sole scuffing through
     }
     if (idx !== a._stepIdx) {
       a._stepIdx = idx;
@@ -1575,8 +1578,7 @@ export function initActors() {
       if (!a.visible) return;
       const run = ch.anim === 'run';
       const soft = a.softSteps ? 0.45 : 1;
-      if (a.limp) sound(a, 'step_npc', (left ? 0.45 : 1) * soft, left ? 1.12 : 0.94);
-      else sound(a, 'step_npc', (run ? 1 : 0.8) * soft, a.stepRate || 1);
+      audio.step(a.id, { pos: a.pos, foot: left ? 'L' : 'R', gait: a.limp ? 'limp' : run ? 'run' : 'walk', volume: (a.limp || run ? 1 : 0.8) * soft, rate: a.stepRate });
       if (a.keys) sound(a, a.keys === 'dani' ? 'keys_dani' : 'keys_gideon', a.limp && left ? 0.35 : 0.6, 0.94 + ((idx * 37) % 13) / 100);
       events.emit('step', { who: a.id, run, pos: a.pos });
     }
@@ -1584,9 +1586,15 @@ export function initActors() {
 
   function stepHum(a) {
     if (a._humOn && a.visible) {
-      if (!a._hum) { try { a._hum = audio.loop('hum_waltz', { pos: a.pos, volume: 1, maxDist: 34, bubble: true }); } catch (err) { a._hum = null; } }
-      if (a._hum) { a.character.headWorldPos(_v); a._hum.setPos(_v); }
-    } else if (a._hum) { a._hum.stop(0.35); a._hum = null; }
+      if (!a._hum) { try { a._hum = audio.loop('hum_waltz', { pos: a.pos, volume: 1, maxDist: 34, bubble: true, ceil: 0.58 }); } catch (err) { a._hum = null; } }
+      if (a._hum) {
+        a.character.headWorldPos(_v); a._hum.setPos(_v);
+        // one mouth: the tune breaks off while he speaks and comes back a breath later
+        if (G.voices && G.voices.speaking && G.voices.speaking(a.id)) a._humBack = G.time + 0.9;
+        const quiet = G.time < (a._humBack || 0);
+        if (quiet !== !!a._humQuiet) { a._humQuiet = quiet; a._hum.setVolume(quiet ? 0 : 1, quiet ? 0.18 : 0.8); }
+      }
+    } else if (a._hum) { a._hum.stop(0.35); a._hum = null; a._humQuiet = false; }
   }
 
   /* ---- far light ----
@@ -1604,7 +1612,7 @@ export function initActors() {
       let c = F.map.get(m);
       if (!c) {
         c = m.clone();
-        c.userData = { farClone: true, base: m.emissive.clone().multiplyScalar(m.emissiveIntensity ?? 1), albedo: m.map ? new THREE.Color(1, 1, 1) : m.color.clone() };
+        c.userData = { farClone: true, base: m.emissive.clone().multiplyScalar(m.emissiveIntensity ?? 1), albedo: m.map ? m.color.clone() : m.vertexColors ? new THREE.Color(0.12, 0.12, 0.11) : m.color.clone() };
         if (m.map && !m.emissiveMap) c.emissiveMap = m.map;
         c.emissiveIntensity = 1;
         c.emissive.copy(c.userData.base);
@@ -1616,7 +1624,7 @@ export function initActors() {
   }
   function farEnable(a) {
     if (a._far) return a._far;
-    const F = a._far = { map: new Map(), mats: [], swaps: [], k: 0, L: 0, t: 0, applied: 0 };
+    const F = a._far = { map: new Map(), mats: [], swaps: [], k: 0, L: 0, t: 0, applied: 0, body: a.character.body };
     farCollect(a.character.group, F);
     return F;
   }
@@ -1630,6 +1638,7 @@ export function initActors() {
   }
   function stepFar(a, dt) {
     if (!a.farLight || a._culled || !a.visible) return;
+    if (a._far && a._far.body !== a.character.body) { farRestore(a._far, a.character.group); for (const m of a._far.mats) m.dispose(); a._far = null; if (a.character.body) a.character.body.ownMaterials(); }
     const F = farEnable(a);
     const d = Math.hypot(a.pos.x - eyePoint.x, a.pos.z - eyePoint.z);
     const w = smoothstep(a.farFrom ?? 9, (a.farFrom ?? 9) + 8, d);
@@ -1704,6 +1713,7 @@ export function initActors() {
     if (a._prop) placeProp(a, dt);
     stepHum(a);
 
+    if (ch.body) ch.setMouth(G.voices && G.voices.mouth ? G.voices.mouth(a.id) || 0 : 0);
     ch.update(dt);
     // bone tweaks layered on the animation
     a._stoopNow = damp(a._stoopNow, a.stoop, 5, dt);
@@ -1711,7 +1721,7 @@ export function initActors() {
       const s = a._stoopNow;
       ch.bones.spine.quaternion.multiply(_q.setFromAxisAngle(_ax, -s * 0.9));
       ch.bones.chest.quaternion.multiply(_q.setFromAxisAngle(_ax, -s * 0.7));
-      ch.bones.head.quaternion.multiply(_q.setFromAxisAngle(_ax, -s * 0.5));
+      ch.bones.head.quaternion.multiply(_q.setFromAxisAngle(_ax, s * (a._headUp ? 1.35 : -0.5)));      // (bent double, his face still turned up to you)
     }
     if (a.postPose && !a._culled && a.visible) { try { a.postPose(ch, dt, now); } catch (err) { console.error('[actors] postPose', a.id, err); a.postPose = null; } }
     stepFar(a, dt);
@@ -1864,6 +1874,7 @@ export function initActors() {
       for (const a of list) if (a._box) a._box.enabled = false;
       for (const a of list) updateActor(a, dt);
       for (const a of list) updateBox(a);
+      stepContacts(list);
       playerHiddenWas = player.hidden;
       for (const t of remotes) t.hidWas = t.hidden;
       if (G.net && G.net.isHost && anyRemote()) netBroadcast(dt);

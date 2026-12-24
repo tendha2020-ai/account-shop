@@ -15,6 +15,8 @@ import { initActors } from './actors.js';
 import { initStory } from './story.js';
 import { spawnCast } from './cast.js';
 import * as signature from './signature.js';
+import * as assets from './assets.js';            // files (G.assets): sounds, voices, people, surfaces
+import './voices.js';                             // what people say (G.voices)
 import { initLegacy } from './legacy.js';
 import { initScares } from './scares.js';
 import { initNet, connectUi } from './net.js';
@@ -35,9 +37,10 @@ const storyLog = [];             // the last 200 game events (window.__dgit.log)
 
 /* -------------------------------------------------------------------- boot */
 
+// The bar is honest: its first half is the code arriving (index.html counts the files as they land), the second half
+// is the work below, each step moving it only once it is done.
 function progress(p, text) {
-  const bar = $('bootBar');
-  if (bar) bar.style.width = Math.round(p * 100) + '%';
+  if (window.__bootShow) window.__bootShow(0.5 + 0.5 * p);
   if (text && $('bootText')) $('bootText').textContent = text;
 }
 
@@ -60,15 +63,21 @@ function sign(step) {
 async function boot() {
   loadSettings();
   sign('signBootScreen');
-  progress(0.08, 'Clocking in');
+  progress(0.02, 'Clocking in');
   await nextFrame();
 
   const canvas = $('view');
   render.initRenderer(canvas);
+  G.render = render;
+  assets.initAssets(render.getQuality());        // before anybody can ask for a file
+  progress(0.1);
+  await nextFrame();
   textures.initTextures(render.getQuality());
   if (characters.setMaterialProvider) {
     try { characters.setMaterialProvider(textures.mat, { color: textures.matColor }); } catch (e) { console.warn(e); }
   }
+  progress(0.2);
+  await nextFrame();
   audio.initAudio();
   input.initInput(canvas, $('touch'));
   hud = initHud($('hud')) || G.hud;
@@ -87,6 +96,8 @@ async function boot() {
   initActors();
   initStory();
   try { (await import('./blood.js')).initBlood(); } catch (err) { console.warn('[blood]', err); }   // the blood (blood.js)
+  progress(0.72);
+  await nextFrame();
   try { initLegacy(); } catch (err) { console.warn('[legacy]', err); }   // the ward remembers you (legacy.js)
   try { initScares(); } catch (err) { console.warn('[scares]', err); }   // the Scare Director (scares.js)
   try { initNet(); } catch (err) { console.warn('[net]', err); }         // playing together (net.js); inert in solo
@@ -156,6 +167,7 @@ function showMenu() {
   });
   render.fx.fade = 0;
   audio.setAmbience('calm', 2);
+  assets.fetchForMenu(save ? save.night : 1);
   try { G.legacy?.applyTitle(); } catch (err) { console.warn('[legacy]', err); }   // Room 9's door, 03:07
 }
 
@@ -389,15 +401,20 @@ function wireUi() {
   });
   window.addEventListener('blur', () => { if (G.state === 'playing' && !G.debug) pause(); });
 
-  // Lightning: audio.thunder() announces the flash and the picture answers, softly (and barely at all with
-  // "Reduce flashes" on). A double flicker, the second one weaker.
+  // Lightning: audio.thunder() announces the flash and the picture answers (barely at all with "Reduce flashes" on).
+  // A double flicker, the second one weaker.
   events.on('thunder', (e) => {
     if (G.state !== 'playing' && G.state !== 'cutscene') return;
     const k = clamp(e && e.intensity != null ? e.intensity : 0.8, 0, 1) * (G.settings.reduceFlashes ? 0.2 : 1);
-    render.fx.flash = Math.max(render.fx.flash, 0.07 + 0.13 * k);
-    setTimeout(() => {
-      if (G.state === 'playing' || G.state === 'cutscene') render.fx.flash = Math.max(render.fx.flash, 0.04 + 0.08 * k);
-    }, 140);
+    // the light comes in through the windows and lights the rooms behind them; the screen itself hardly whitens
+    const strike = (v) => {
+      if (G.state !== 'playing' && G.state !== 'cutscene') return;
+      render.lightningThroughWindows(v);
+      try { G.level?.props?.get('window_bay_a')?.userData?.api?.flash?.(v); } catch { /* the panes share one sky */ }
+      render.fx.flash = Math.max(render.fx.flash, 0.035 * v);
+    };
+    strike(k);
+    setTimeout(() => strike(0.55 * k), 420);             // the second flicker: well under three a second
   });
 }
 
@@ -477,6 +494,7 @@ function step(now, draw) {
   cam.getWorldDirection(camDir);
   audio.setListener(cam.position, Math.atan2(-camDir.x, -camDir.z));
 
+  assets.tick(rdt);
   hud.update?.(rdt);
   if (G.debug && hud.debug) {
     const s = render.stats();

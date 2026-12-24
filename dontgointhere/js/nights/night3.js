@@ -5,6 +5,8 @@
 // At 03:07 Casey is mopping Side Room 8: Gideon wheels Edie past the door window, a pink slipper drops in the hall,
 // and through the shared wall a monitor slows, holds one long tone and is switched off mid-note. Then he comes out
 // and washes his hands at the sink beside you. Dani tells the true story of her mother and lies about Edie.
+// The wall can be listened at and knocked on (n3_ear, n3_bang), his ring can be handed back (n3_ring), and in the
+// relatives' room there is one thing to say or not say to Dani (n3_nod). None of them is waited for without an end.
 //
 // Beats (ctx.mark → __dgit.skipTo): arrive, clockin, handover, obs, fridge, tray, blacklid, mortuary,
 //   n3:alarm (E3-10), n3:clean (E3-11/12), n3:pass (E3-13), n3:wall (E3-14), n3:wash (E3-15), n3:gideon (E3-16),
@@ -16,7 +18,8 @@ import { THREE, G } from '../core.js';
 import * as TEXT from '../text.js';
 import { makeHeldItem } from '../characters.js';
 import { BEDS } from '../leveldata.js';
-import { ritual, SPOTS, daniTo, okoroWrites } from './common.js';
+import { ritual, SPOTS, daniTo, okoroWrites, trayWaits } from './common.js';
+import { act, cue, face, handTo, headOf, holdBeat, holdView, inHand, key, narrow, over, palm, prop, sound, fromHerPocket, reduceMotion } from './stage.js';
 
 const { OBJ, PROMPTS, LOOKS } = TEXT;
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
@@ -203,14 +206,12 @@ export async function run(ctx) {
   await ctx.wait(tableauGone, 1);
 
   /* ------------------------------------------------------------------ E3-05..07: fridge (10), tray, black lid to Bed 2 */
-  if (dani) daniTo(ctx, SPOTS.daniHallTreat);
-  const { tray } = await R.drugFridge(10, {
-    onSigned: (c) => {
-      // S26: the earlier rows, readable from tonight
-      c.tap({ id: 'read_fridge_log', at: ['fridge_log'], y: 1.25, prompt: PROMPTS.read, priority: 0, radius: 1.9, angle: 0.4, once: false, onUse: () => { c.doc('DOC-06'); } });
-    },
-  });
-  const { cup } = await R.trayToCounter({ tray, lines: ['N3-14', 'N3-15', 'N3-16'] });
+  trayWaits(ctx);
+  if (dani) daniTo(ctx, SPOTS.daniCounter);
+  await R.fridgeSigned(10);
+  // S26: the earlier rows, readable from tonight
+  ctx.tap({ id: 'read_fridge_log', at: ['fridge_log'], y: 1.25, prompt: PROMPTS.read, priority: 0, radius: 1.9, angle: 0.4, once: false, onUse: () => { ctx.doc('DOC-06'); } });
+  const { cup } = await R.cupFromCounter({ lines: ['N3-15', () => face(dani, 'smile', 0.8), 'N3-16', () => face(dani, 'neutral'), 'N3-14'], objective: OBJ.blackLid(2) });
 
   if (edie) { edie.repose = false; edie.setBedPose('sit_up'); }
   if (dani) daniTo(ctx, { x: 23.3, z: 13.15, yaw: N });          // she comes as far as Bay A with the lift key
@@ -390,6 +391,7 @@ export async function run(ctx) {
   if (tap) { tap.stop(0.8); tap = null; }
 
   /* ------------------------------------------------------------------ E3-17: Dani, the slipper */
+  let slipperAway = () => {};
   ctx.mark('n3:dani', { at: SPOT.sinkUse });
   await ctx.wait(daniComing, 14);
   if (dani) {
@@ -398,7 +400,9 @@ export async function run(ctx) {
     ctx.removeProp(ctx.propGroup('n3_slipper'));
     ctx.sound('cloth', { pos: V(SLIPPER_AT.x, 0.4, SLIPPER_AT.z), volume: 0.4 });
     dani.setAnim('idle', { fade: 0.35 });
+    if (!ctx.skipping) slipperAway = inHand(ctx, dani, 'L', prop(ctx, ['slipper'], { at: SLIPPER_AT, y: 0.5, opts: { side: 'right' } }), { y: -0.12, rx: 1.4 });
   } else ctx.removeProp(ctx.propGroup('n3_slipper'));
+  face(dani, 'stern', 0.8);
   await ctx.say(['N3-23', 'N3-24', 'N3-25']);
 
   /* ------------------------------------------------------------------ E3-18: the Relatives' Room */
@@ -412,7 +416,23 @@ export async function run(ctx) {
     await ctx.walk(dani, { x: 36.5, z: 14.2 }, { arriveYaw: S, timeout: 14 });
     ctx.door('d_rel', { open: true, by: 'dani' });
     await ctx.sleep(0.4);
-    await ctx.walk(dani, { x: 37.4, z: 19.35 }, { timeout: 8 });
+    await ctx.walk(dani, { x: 37.5, z: 19.3 }, { arriveYaw: S, timeout: 8 });
+    // you catch her at it: something pink, pushed down under the cushion
+    if (!ctx.skipping) {
+      const CUSH = V(37.75, 0.5, 20.05);
+      dani.setAnim('work_bent', { fade: 0.3 });
+      const push = handTo(dani, 'L', CUSH, { seconds: 0.5 });
+      await ctx.until(() => anyone(ctx, (q) => q.room === 'relatives_room'), 25);
+      if (seen(ctx, 37.75, 20.0, 0.6)) cue(ctx, 'found_2');
+      await ctx.sleep(0.8);
+      sound(ctx, ['sleeve', 'cloth'], { pos: CUSH, volume: 0.6 });
+      push.to(V(37.75, 0.42, 20.25));
+      await ctx.sleep(0.45);
+      slipperAway();
+      push.off(0.4);
+      await ctx.sleep(0.3);
+    }
+    slipperAway();
     dani.place('rel_dani_seat', { yaw: N, y: 0 });
     dani.setAnim('sit', { fade: 0.4 });
     dani.solid = false;
@@ -421,11 +441,14 @@ export async function run(ctx) {
   })();
   await ctx.inRoom('relatives_room');
   ctx.objective(null);
-  await ctx.wait(settled, 12);
-  await ctx.sleep(0.6);
-  await ctx.say(['N3-26', 'N3-27', 'N3-28', 'N3-29', 'N3-30', 'N3-31', 'N3-32']);
+  await ctx.wait(settled, 14);
+  if (dani && !ctx.skipping) key(ctx, 'n3_rel', { pos: V(38.2, 1.75, 19.1), color: 0xffd9a0, intensity: 0.7, distance: 3.2 });
+  face(dani, 'sad', 0.8, 0.8);
+  await ctx.sleep(0.4);
+  await ctx.say('N3-26');
+  await relatives(ctx, dani, EC);
   ctx.clock('03:40');
-  await ctx.sleep(2.2);
+  await ctx.sleep(1.6);
 
   /* ------------------------------------------------------------------ E3-19: lights to day — the curtains, the wheel lines */
   ctx.mark('n3:morning', { at: 'rel_stand' });
@@ -460,7 +483,110 @@ export async function run(ctx) {
   /* ------------------------------------------------------------------ E3-20: clock out, go home */
   await R.clockOut({ before: (c) => { if (dani) daniTo(c, { x: 11.6, z: 13.0 }); } });
   ctx.flag('night3', true);
-  await R.goHome();
+  await R.goHome({ onShut: (c, { dani: d }) => fromHerPocket(c, d, ['slipper'], { opts: { side: 'right' }, hold: 1.8, pose: { y: -0.12, rx: 0.5 } }), hold: 0.8 });
+}
+
+/**
+ * Rosa's photograph; then he goes past the door with the empty chair, humming, and neither of you breathes; then the
+ * lie; then she needs you to nod.
+ */
+async function relatives(ctx, dani, EC) {
+  const p = ctx.player;
+  if (ctx.skipping || !dani) { await ctx.say(['N3-27', 'N3-29', 'N3-30', 'N3-31', 'N3-32']); return; }
+  const near = () => Math.hypot(p.pos.x - dani.pos.x, p.pos.z - dani.pos.z) < 3.4 && p.room === 'relatives_room';
+  // the photograph: out of her pocket and into your hand
+  const at = V(0, 0, 0);
+  const out = () => { const dx = p.pos.x - dani.pos.x, dz = p.pos.z - dani.pos.z, d = Math.hypot(dx, dz) || 1, L = Math.min(0.55, d * 0.5); return at.set(dani.pos.x + dx / d * L, 0.98, dani.pos.z + dz / d * L); };
+  // you come over to her for it (the sofa is at the end of the room; this is said between two people, not across it)
+  // (co-op: a place each, in a half ring in front of her; on one point you stood inside each other's heads)
+  const [ox, oz] = [[-0.2, -1.3], [-1.05, -1.1], [0.55, -1.25], [-0.65, -2.05]][ctx.duo ? (ctx.slot | 0) & 3 : 0];
+  const crowded = () => ctx.duo && ctx.players.some((q) => q && q.local === false && q.pos && Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < 0.6);
+  const over1 = () => (p.room === 'relatives_room' && !p.seated && (crowded() || Math.hypot(p.pos.x - dani.pos.x, p.pos.z - dani.pos.z) > (ctx.duo ? 2.2 : 1.5))
+    ? ctx.wait(p.walkTo({ x: dani.pos.x + ox, z: dani.pos.z + oz }, { speed: 1.5, yaw: Math.atan2(ox, oz) }), 2.6) : null);
+  // …and she sits forward, her elbows on her knees and her hands in each other
+  const hug = (on) => { dani.stoop = on ? 0.3 : 0; };
+  hug(true);
+  await over1();
+  let lookAway = near() ? holdView(ctx, () => headOf(dani, -0.12), 0.55) : () => {};
+  if (near()) narrow(ctx, reduceMotion() ? 6 : 16);
+  const pic = prop(ctx, ['photo_rosa'], { at: { x: dani.pos.x, z: dani.pos.z }, y: 0.9 });
+  const picAway = inHand(ctx, dani, 'R', pic, { y: -0.12, z: -0.03, rx: 0.9 });
+  const arm = handTo(dani, 'R', out, { seconds: 0.7 });
+  ctx.light('RR_lamp', true, { intensity: 0.8 });
+  const lamp = key(ctx, 'n3_relatives', { actor: dani, offset: { x: 0.55, y: 1.55, z: 0.75 }, color: 0xffc98a, intensity: 0.55, distance: 2.8, fade: 0.8 });
+  await ctx.sleep(1.1);
+  let held = null;
+  if (near()) {
+    picAway();
+    arm.off(0.6);
+    ctx.sound('paper', { pos: at, volume: 0.5 });
+    held = prop(ctx, ['photo_rosa'], { at: { x: p.pos.x, z: p.pos.z }, y: 1 });
+    if (held && G.camera) { G.camera.add(held); held.visible = true; }
+    p.hands.pose('L', 'ring_palm');
+    if (held) {                                                      // brought up to look at, then lowered again
+      const h = held, lift = (k) => { h.position.set(-0.085 - 0.03 * (1 - k), -0.085 - 0.075 * (1 - k), -0.36 - 0.03 * (1 - k)); h.rotation.set(1.42 - 0.55 * (1 - k), Math.PI + 0.12, 0.05); };
+      lift(0);
+      over(ctx, 0.6, (k) => lift(k)).then(() => ctx.sleep(3.2)).then(() => over(ctx, 0.8, (k) => lift(1 - k)));
+    }
+  } else { arm.off(1.2); ctx.after(2, picAway); }
+  const giveUp = () => { if (!held) return; const h = held; held = null; h.removeFromParent(); ctx.removeProp(h); p.hands.pose('L', null); };
+  ctx.onCleanup(giveUp);
+  await ctx.say('N3-27');
+  lookAway(); narrow(ctx, 0); hug(false);
+  // a wheel, and a tune, on the other side of the glass
+  ctx.door('d_rel', { open: false });
+  await ctx.sleep(0.5);
+  ctx.bubble(1);
+  dani.autoLook = false;
+  dani.lookAt(V(36.5, 1.5, 15));
+  face(dani, 'fear', 0.8, 0.3);
+  if (ctx.cast.gideon && !seen(ctx, ctx.cast.gideon.pos.x, ctx.cast.gideon.pos.z, 1.4)) ctx.despawn('gideon');
+  const g = ctx.cast.gideon ? null : ctx.spawn('gideon', null, { x: 43.5, z: 13.55 });
+  let passing;
+  if (g) {
+    g.autoLook = false;
+    g.teleport({ x: 43.5, z: 13.55 }, W);
+    if (EC) { EC.chair.visible = true; g.attachProp(EC.chair, { offset: { x: 0, z: -0.95 }, sound: 'wheel_empty' }); }
+    g.hum(true);
+    await ctx.walk(g, { x: 36.75, z: 13.55 }, { anim: 'push', speed: 1.35, timeout: 9, openDoors: false });
+    // the wheel stops. The tune stops. He is standing at the glass
+    g.hum(false);
+    g.lookAt(headOf(dani));
+    ctx.dread(0.8);
+    { const v = near() ? holdView(ctx, V(36.6, 1.6, 14.4), 0.5) : null; if (v) ctx.after(1.5, v); }
+    await ctx.sleep(2.0);
+    g.lookAt(null);
+    g.hum(true);
+    passing = ctx.walk(g, { x: 29.5, z: 13.55 }, { anim: 'push', speed: 1.35, timeout: 9, openDoors: false });
+  } else {
+    const wheel = ctx.loop('wheel_empty', { pos: V(43, 0.2, 13.5), volume: 0.8, bubble: true }), hum = ctx.loop('hum_waltz', { pos: V(43, 1.5, 13.5), volume: 0.7, bubble: true });
+    passing = over(ctx, 9, (k) => { const v = V(43 - 14 * k, 0.9, 13.5); wheel.setPos(v); hum.setPos(v); });
+    passing.then(() => { wheel.stop(0.4); hum.stop(0.4); });
+  }
+  await passing;
+  if (g) { g.hum(false); ctx.until(() => !seen(ctx, g.pos.x, g.pos.z, 1.4), 20).then(() => { if (ctx.cast.gideon === g) ctx.despawn('gideon'); if (EC) EC.chair.visible = false; }); }
+  ctx.bubble(null);
+  sound(ctx, ['breath_out', 'breath_out_dani', 'sigh'], { pos: headOf(dani), volume: 0.7 });
+  dani.lookAt('player'); dani.autoLook = true;
+  face(dani, 'sad', 1, 0.6);
+  await ctx.sleep(0.4);
+  hug(true);
+  const knees = [handTo(dani, 'R', V(dani.pos.x - 0.03, 0.74, dani.pos.z - 0.46), { seconds: 0.8 }), handTo(dani, 'L', V(dani.pos.x + 0.04, 0.72, dani.pos.z - 0.45), { seconds: 0.8 })];
+  await over1();
+  if (near()) { lookAway = holdView(ctx, () => headOf(dani, -0.08), 0.6); narrow(ctx, reduceMotion() ? 6 : 18); }
+  await ctx.say(['N3-29', 'N3-30']);
+  giveUp();
+  hug(false); for (const k of knees) k.off(0.9);                     // she sits up for the next one
+  face(dani, 'neutral', 1, 0.5);                                     // the lie has no face on it at all
+  await ctx.say('N3-31');
+  // …and she looks at you until you do it
+  const nod = await holdBeat(ctx, { id: 'n3_nod', at: () => headOf(dani, -0.05), prompt: PROMPTS.nod, hold: 0.7, timeout: 6, radius: 5.5, angle: 0.75, pose: null });
+  if (nod.ok && nod.mine) { p.cameraKick(-0.05, 0.35); ctx.after(0.4, () => p.cameraKick(-0.035, 0.35)); }
+  if (nod.ok) face(dani, 'warm', 0.7, 0.8); else face(dani, 'stern', 0.4, 0.8);
+  narrow(ctx, 0); lookAway();
+  await ctx.sleep(0.7);
+  await ctx.say('N3-32');
+  ctx.after(4, () => lamp.off(1.5));
 }
 
 /* ============================================================================================================
@@ -579,20 +705,66 @@ async function passIn(ctx, st, EC, edie) {
 
 /** E3-14: the waltz, his hum and a monitor through Room 8's east wall; the beeps slow, one long tone, switched off. */
 async function throughTheWall(ctx, g) {
+  const p = ctx.player;
   const src = (dz, dy = 0) => V(SPOT.wall9.x, SPOT.wall9.y + dy, SPOT.wall9.z + dz);
   const radio = ctx.loop('radio_waltz', { pos: src(0.9, 0.1), volume: 0.5, muffled: true, bubble: true });
-  const hum = ctx.loop('hum_waltz', { pos: src(0.5, 0.4), volume: 0.55, muffled: true, bubble: true });
+  let hum = ctx.loop('hum_waltz', { pos: src(0.5, 0.4), volume: 0.55, muffled: true, bubble: true });
   let bpm = 70;
   const beep = ctx.loop('monitor_beep', { pos: src(-0.2), volume: 0.75, muffled: true, bubble: true, rate: bpm / 60 });
   ctx.dread(0.6);
-  await ctx.sleep(3.0);
-  ctx.say('N3-20', { wait: false, actor: g || undefined });          // small and grey: "There now, Edie…"
-  await ctx.sleep(3.5);
+  await ctx.sleep(1.2);
+  /* the ear to the wall (contract 6): offered, never needed. Eight seconds of nobody and the wall speaks up by itself */
+  const EAR = V(50.93, 1.45, 10.55);
+  const ear = await holdBeat(ctx, { id: 'n3_ear', at: EAR, prompt: PROMPTS.earToWall, hold: 0.9, timeout: 8, radius: 2.9, angle: 0.8, pose: 'wall_palm', side: 'R' });
+  const inRoom8 = () => anyone(ctx, (q) => q.room === 'side_room_8');
+  let release = () => {}, banged = false;
+  if (ear.ok && !ctx.skipping) {
+    ctx.bubble(1);                                                  // the rain, the vents, the ward: gone
+    hum.stop(0.2);
+    hum = ctx.loop('hum_waltz', { pos: src(0.7, 0.35), volume: 1.0, bubble: true });         // it is in the plaster; it is in your head
+    radio.setVolume(0.75, 0.3);
+    if (ear.mine) {
+      p.canRun = false;
+      const stand = { x: 50.42, z: 10.55 };
+      ctx.wait(p.walkTo(stand, { speed: 1.4 }), 1.6).then(() => { if (release) p.speedMul = 0; });
+      const eyes = holdView(ctx, V(50.9, 1.35, 8.2), 0.55);          // along the wall, your cheek against it
+      p.hands.pose('R', 'wall_palm');
+      narrow(ctx, reduceMotion() ? 5 : 10);
+      release = () => { release = null; eyes(); narrow(ctx, 0); p.hands.pose('R', null); p.speedMul = 1; p.canRun = true; };
+      ctx.onCleanup(() => { p.speedMul = 1; p.canRun = true; p.hands.pose('R', null); });
+    }
+    await ctx.sleep(1.8);
+    await ctx.say('N3-36', { wait: true });
+    await ctx.sleep(0.5);
+    await ctx.say('N3-20', { actor: g || undefined });
+    if (release) release(); else release = null;
+  } else {
+    await ctx.sleep(0.6);
+    ctx.say('N3-20', { wait: false, actor: g || undefined });        // small and grey: "There now, Edie…"
+    await ctx.sleep(2.0);
+  }
+  // you can do something about it. It makes no difference to anybody but you
+  const bang = !ctx.skipping && inRoom8() ? (async () => {
+    const b = await holdBeat(ctx, { id: 'n3_bang', at: EAR, prompt: PROMPTS.bangWall, hold: 0.7, timeout: 8, radius: 2.9, angle: 0.8, pose: 'wall_knock', side: 'R' });
+    if (!b.ok) return;
+    banged = true;
+    if (b.mine) p.hands.pose('R', 'wall_knock', 1.0);
+    for (let i = 0; i < 3; i++) { sound(ctx, ['knock_wall', 'thud', 'knock'], { pos: EAR, volume: 0.9 }); if (b.mine) p.cameraKick(0.012, 0.18); await ctx.sleep(0.27); }
+    hum.stop(0.02);                                                  // he has heard you
+    radio.setVolume(0.2, 0.2);
+    ctx.dread(0.85);
+    await ctx.sleep(3.0);
+    await ctx.say('N3-37', { actor: g || undefined });
+    await ctx.sleep(0.4);
+    hum = ctx.loop('hum_waltz', { pos: V(51.25, 1.62, 10.5), volume: 0.95, bubble: true });   // nearer the wall than he was
+    radio.setVolume(0.5, 0.5);
+  })() : Promise.resolve();
   for (let i = 0; i < 12; i++) {                                     // the beeps slow
     bpm = Math.max(18, bpm - 4.5);
     beep.setRate(bpm / 60);
     await ctx.sleep(0.9 + i * 0.06);
   }
+  if (banged) await ctx.wait(bang, 6);
   beep.stop(0);
   const flat = ctx.loop('flatline', { pos: src(-0.2), volume: 0.75, muffled: true, bubble: true });
   ctx.dread(0.8);
@@ -603,7 +775,9 @@ async function throughTheWall(ctx, g) {
   await ctx.sleep(0.25);
   radio.stop(0.12);
   // rain
-  await ctx.sleep(2.2);
+  await ctx.sleep(ctx.skipping ? 0 : 1.2);
+  ctx.bubble(null);
+  await ctx.sleep(1.0);
 }
 
 /** E3-16: the outer door opens behind you, an empty squeak, he parks the chair and washes his hands beside you. */
@@ -649,6 +823,7 @@ async function gideonOut(ctx, g, EC, { washed, closeWindow, tap }) {
   const t0 = G.time;
   await ctx.sleep(1.6);
   await ctx.say('N3-21', { actor: g });
+  if (atSink && !ctx.skipping) await theRing(ctx, g);
   // the eye goes to his face, but only to a face a full step away (closer than that the pull goes to the ceiling)
   if (slowed && p.lookTrack && p.pos && Math.hypot(g.pos.x - p.pos.x, g.pos.z - p.pos.z) >= 1.0) {
     p.lookTrack(V(g.pos.x, 1.72, g.pos.z), 0.45); ctx.after(3.2, () => p.lookTrack && p.lookTrack(null));
@@ -671,11 +846,13 @@ async function gideonOut(ctx, g, EC, { washed, closeWindow, tap }) {
       await ctx.walk(g, { x: c.x + 0.5, z: 14.45 }, { speed: 0.9, timeout: 4 });
     }
     await ctx.walk(g, { x: c.x + 0.95, z: c.z + 0.05 }, { arriveYaw: W, speed: 0.9, timeout: 6 });
+    if (ctx.cast.gideon !== g) return;
     g.attachProp(EC.chair, { offset: { x: 0, z: -0.95 }, sound: 'wheel_empty' });
     await ctx.walk(g, { x: 10.6, z: 13.7 }, { anim: 'push', speed: 1.1, timeout: 50 });
     await ctx.walk(g, 'wl_n', { anim: 'push', speed: 1.1, timeout: 10 });
     await ctx.walk(g, { x: 9.6, z: 21.5 }, { anim: 'push', speed: 1.1, timeout: 10 });
-    await ctx.until(() => !seen(ctx, g.pos.x, g.pos.z, 1.4), 30);
+    await ctx.until(() => ctx.cast.gideon !== g || !seen(ctx, g.pos.x, g.pos.z, 1.4), 30);
+    if (ctx.cast.gideon !== g) return;                               // (he has already been past the Relatives' Room again)
     ctx.despawn('gideon');
     EC.chair.visible = false;
   })();
@@ -691,7 +868,7 @@ function besideSpot(ctx) {
   let nd = Infinity;
   for (const q of ps) nd = Math.min(nd, Math.hypot(q.pos.x - sx, q.pos.z - sz));
   const gap = (c) => ps.reduce((m, q) => Math.min(m, Math.hypot(q.pos.x - c.x, q.pos.z - c.z)), Infinity);
-  if (nd >= 1.6) {
+  if (nd >= 2.3) {
     if (gap(SPOT.sinkUse) >= 0.8) return { spot: SPOT.sinkUse, atSink: false };
     return { spot: { x: sx, z: sz + 0.9, yaw: N }, atSink: false };
   }
@@ -706,6 +883,58 @@ function besideSpot(ctx) {
 }
 
 /** E3-17: Dani comes from Bay B, out of breath, to where the slipper lies (arrives about 6 s after he comes out). */
+/**
+ * He takes his wedding ring off to wash, and gives it to the person beside him, because where else would he put it.
+ * Give it back when he holds his hand out; or do not, and he takes it. He is never anything but nice about it.
+ */
+async function theRing(ctx, g) {
+  const p = ctx.player;
+  const mineToo = !!(p && p.pos) && Math.hypot(p.pos.x - SPOT.sinkUse.x, p.pos.z - SPOT.sinkUse.z) < 2.5;
+  const ear = () => { const q = everyone(ctx).filter((x) => x.pos).sort((a, b) => Math.hypot(a.pos.x - g.pos.x, a.pos.z - g.pos.z) - Math.hypot(b.pos.x - g.pos.x, b.pos.z - g.pos.z))[0]; return q || p; };
+  const at = V(0, 0, 0);
+  const reach = () => { const q = ear(), dx = q.pos.x - g.pos.x, dz = q.pos.z - g.pos.z, d = Math.hypot(dx, dz) || 1, L = Math.min(0.5, d * 0.55); return at.set(g.pos.x + dx / d * L, 1.08, g.pos.z + dz / d * L); };
+  const side = Math.cos(g.yaw) * (ear().pos.x - g.pos.x) - Math.sin(g.yaw) * (ear().pos.z - g.pos.z) > 0 ? 'R' : 'L';
+  const light = key(ctx, 'n3_ring', { pos: V(45.0, 2.0, 12.75), color: 0xe6f0ea, intensity: 0.6, distance: 2.8 });
+  face(g, 'smile', 0.9);
+  g.autoLook = true; g.lookAt('player');
+  g.setAnim('idle', { fade: 0.4 });
+  const ring = prop(ctx, ['wedding_ring'], { at: { x: g.pos.x, z: g.pos.z }, y: 1.08 });
+  const away = inHand(ctx, g, side, ring, { y: -0.1, z: -0.03 });
+  const arm = handTo(g, side, reach, { seconds: 0.7 });
+  const line = ctx.say('N3-34', { actor: g });
+  await ctx.sleep(1.4);
+  if (mineToo) { p.hands.pose('L', 'ring_palm'); p.hands.tremble(0.35); }
+  await ctx.sleep(0.8);
+  away();
+  sound(ctx, ['ring_down', 'click'], { pos: at, volume: 0.35 });
+  let held = null;
+  if (mineToo) {                                                     // it is warm, and it is very small
+    held = prop(ctx, ['wedding_ring'], { at: { x: p.pos.x, z: p.pos.z }, y: 1 });
+    const cam = G.camera;
+    const sock = p.hands.socket && p.hands.socket('L');
+    if (held && sock) { sock.add(held); held.position.set(0, -0.005, 0.012); held.rotation.set(Math.PI / 2, 0, 0.3); held.visible = true; }
+    else if (held && cam) { cam.add(held); held.position.set(-0.095, -0.185, -0.38); held.rotation.set(-0.5, 0, 0.2); held.visible = true; }
+  }
+  arm.off(0.5);
+  await line;
+  g.lookAt(null);
+  g.setAnim('work_bent', { fade: 0.4 });
+  await ctx.sleep(1.0);
+  await ctx.say('N3-35', { actor: g });
+  g.lookAt('player');
+  const arm2 = handTo(g, side, reach, { seconds: 0.6 });             // a wet palm, held out
+  const t = await holdBeat(ctx, { id: 'n3_ring', at: reach, prompt: PROMPTS.giveBack, hold: 0.8, timeout: 8, radius: 2.4, angle: 1.0, pose: 'ring_palm' });
+  if (!t.ok && mineToo) {                                            // he takes it out of your hand
+    arm2.to(() => palm('L', 0.42, 0.3, 0.1));
+    await ctx.sleep(0.6);
+    p.cameraKick(-0.01, 0.3);
+    ctx.sound('grab', { pos: at, volume: 0.25 });
+  }
+  if (held) { held.removeFromParent(); ctx.removeProp(held); }
+  if (mineToo) { p.hands.pose('L', null); p.hands.tremble(0); }
+  arm2.off(0.6);
+  light.off(1.5);
+}
 async function daniToSlipper(ctx, dani) {
   if (!dani) return;
   dani.stop();
@@ -713,4 +942,11 @@ async function daniToSlipper(ctx, dani) {
   if (dani.character && dani.character.anim === 'sit') dani.setAnim('idle');
   await ctx.sleep(1.5);
   await ctx.walk(dani, SPOT.daniSlipper, { run: true, speed: 2.3, arriveYaw: E, timeout: 14 });
+  if (ctx.skipping || anyone(ctx, (q) => q.pos && q.pos.x > 46.3)) return;
+  // over the line she would not put a foot across on Monday, as far as his door; she listens; and back to you
+  await ctx.walk(dani, { x: 47.45, z: 13.55 }, { speed: 1.9, arriveYaw: E, timeout: 4 });
+  cue(ctx, 'line', { volume: 0.5 });
+  face(dani, 'fear', 0.7);
+  await ctx.sleep(0.9);
+  await ctx.walk(dani, SPOT.daniSlipper, { speed: 1.7, arriveYaw: E, timeout: 5 });
 }

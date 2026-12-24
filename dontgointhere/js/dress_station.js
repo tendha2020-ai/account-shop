@@ -95,6 +95,7 @@ const C_Z = 11.7, D_Z = 11.36;      // counter line; staff desks (their back hal
 const UP_Z = 11.418;                // the counter's staff face: things fixed to the upstand between desk and counter top
 
 const stationProps = [
+  st('clutter', 12, 9, 0, { snap: false, opts: { set: 'station', origin: [12, 9] } }),
   // --- public counter (top 1.10) and the drawer pedestal in its hall face
   st('counter', (8.1 + 11.747) / 2, C_Z, S, { id: 'station_counter_w', opts: { w: 11.747 - 8.1, doors: false } }),
   st('drawer_unit', 12, C_Z, S, { id: 'drawer_unit' }),

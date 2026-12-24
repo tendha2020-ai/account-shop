@@ -2520,9 +2520,13 @@ function setSpeakers(map) {
   }
 }
 
-/** Card on black. style: 'night' (default) | 'time' | 'red' | 'quiet' | 'over' (no black). Resolves after `seconds`. */
-function titleCard({ big = '', small = '', seconds = 4, style = 'night' } = {}) {
+/** Card on black (with `until`: it stays up until that promise settles, a thin line showing `progress()` 0..1). style: 'night' (default) | 'time' | 'red' | 'quiet' | 'over' (no black). Resolves after `seconds`. */
+function titleCard({ big = '', small = '', seconds = 4, style = 'night', until = null, progress = null } = {}) {
   if (!R) return Promise.resolve();
+  let waiting = !!until;
+  if (until) Promise.resolve(until).then(() => { waiting = false; }, () => { waiting = false; });
+  if (!D.cardLine) { D.cardLine = document.createElement('i'); D.cardLine.className = 'dg-card__line'; D.cardLine.setAttribute('aria-hidden', 'true'); D.card.appendChild(D.cardLine); }
+  D.cardLine.classList.remove('is-on');
   const prev = S.card;
   if (prev) {
     cancel(prev.hold);
@@ -2551,7 +2555,15 @@ function titleCard({ big = '', small = '', seconds = 4, style = 'night' } = {}) 
   }
   return new Promise((resolve) => {
     card.resolve = resolve;
-    card.hold = after(Math.max(0.5, seconds), () => {
+    const close = () => {
+      if (waiting && S.card === card) {
+        const k = progress ? clamp01(+progress() || 0) : 0;
+        D.cardLine.classList.add('is-on');
+        D.cardLine.style.setProperty('--k', k.toFixed(3));
+        card.hold = after(0.12, close);
+        return;
+      }
+      D.cardLine.classList.remove('is-on');
       card.resolve = null;
       D.card.classList.remove('is-text');
       resolve();
@@ -2559,7 +2571,8 @@ function titleCard({ big = '', small = '', seconds = 4, style = 'night' } = {}) 
       card.out = after(0.45, () => {
         if (S.card === card) { S.card = null; D.card.classList.remove('is-on'); }
       });
-    });
+    };
+    card.hold = after(Math.max(0.5, seconds), close);
   });
 }
 
@@ -3070,9 +3083,10 @@ const DEFAULT_CREDITS = [
   { small: 'Made with' },
   'three.js',
   '',
-  { small: 'Everything you saw and heard' },
-  'was built in your browser as you played.',
-  'No models. No textures. No recordings.',
+  { small: 'The ward' },
+  'was put together in your browser as you played.',
+  'Voices are computer-generated.',
+  { text: 'Sounds, instruments, faces and surfaces: public-domain recordings and scans. ', link: 'Full list', href: 'assets/CREDITS.md' },
   '',
   '',
   'Thank you for covering the shift.',
@@ -3095,6 +3109,14 @@ function showCredits({ lines = null } = {}) {
   for (const line of list) {
     if (line && typeof line === 'object' && line.sig) {
       roll.appendChild(add(h('div', 'dg-credits__sig'), sigBadge()));
+    } else if (line && typeof line === 'object' && line.href) {
+      const a = h('a', 'dg-credits__link', line.link);
+      a.href = new URL('../' + line.href, import.meta.url).href;
+      a.target = '_blank'; a.rel = 'noopener';
+      for (const e of ['click', 'pointerdown', 'touchstart']) a.addEventListener(e, (ev) => ev.stopPropagation(), { passive: true });     // (a tap anywhere else skips)
+      const q = h('p', null, line.text || '');
+      q.appendChild(a);
+      roll.appendChild(q);
     } else if (line && typeof line === 'object') {
       roll.appendChild(h('p', line.big ? 'dg-credits__big' : 'dg-credits__small', String(line.big || line.small || line.text || '')));
     } else if (line === '' || line == null) {
@@ -3868,7 +3890,7 @@ export const hud = {
     get isOpen() { return isOpen(scr.settings); },
   },
   setObjective, setChecklist, setPrompt, setReticle,
-  subtitle, thought, titleCard,
+  subtitle, thought, titleCard, clearTutorials,
   setClock, setStamina, setItems, setWaypoint,
   showNote, toast, showEnding, showCredits, flashText,
   setVisible, debug, update,

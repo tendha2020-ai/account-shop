@@ -53,6 +53,7 @@
 //   the N2–N4 window (two-step prompt, 1.5 s holds, the early ending).
 // ============================================================================================================
 
+import { cue, sound } from './stage.js';
 import { THREE, G, events, clamp } from '../core.js';
 import * as TEXT from '../text.js';
 import { BEDS } from '../leveldata.js';
@@ -360,6 +361,8 @@ export function okoroWrites(ctx, id, opts = {}) {
   const e = TEXT.line(id);
   const api = ctx.api('pad_bed4');
   if (e && e.pad && api && api.setText) api.setText(e.pad);
+  if (e && e.pad) ctx.cast?.okoro?.items?.padWrite?.(e.pad);            // …and on the one he holds up
+  ctx.sound('pencil', { at: 'bed4_side', y: 0.95, volume: 0.9 });       // he never speaks: you hear him write
   return ctx.say(id, opts);
 }
 
@@ -503,7 +506,7 @@ export async function obsRound(ctx, beds, perBedHook = null, { from = '21:00', t
     const r = perBedHook ? perBedHook(b, 'obs', ctx) : null;
     targets.set(b, ctx.pos(chartAt(b), 1.0));
     ctx.waypoints([...targets.values()]);
-    if (r && typeof r.then === 'function') await ctx.wait(r, 20);
+    if (r && typeof r.then === 'function') await ctx.wait(r, 30);
     await ctx.tap({ id: 'chart_bed' + b, at: chartAt(b), prompt: PROMPTS.signChart, y: 1.0, radius: 2.7 });
     const chart = ctx.api('chart_bed' + b);
     if (chart && chart.setSigned) chart.setSigned(true);
@@ -575,6 +578,29 @@ export async function drugFridge(ctx, count, { tray = true, onCount = null, onSi
 }
 
 /**
+ * From Wednesday the fridge is done before you get there: tonight's row is written in your hand, the badge log has
+ * your badge on it. Sets the treatment room up like that (door open, `count` vials, light on) with the log readable.
+ *   opts { open = false (the fridge door stands open), door = true }
+ */
+export function fridgeDone(ctx, count, { open = false, door = true } = {}) {
+  const f = ctx.api('drug_fridge');
+  if (f) { f.setCount && f.setCount(count); f.setOpen && f.setOpen(open ? 1 : 0, true); }
+  if (door) {
+    ctx.door('d_treat', { locked: false, canOpen: null, prompt: null, onUse: null });
+    if (open) { ctx.door('d_treat', { open: true, instant: true }); ctx.door('d_station_treat', { locked: false, open: true, instant: true }); }
+  }
+  const r = ctx.api('reader_d_treat');
+  if (r) { r.setText && r.setText(TEXT.READERS.treatment); r.setLed && r.setLed('green'); }
+  ctx.flag('badgeOnFridgeLog', (ctx.flag('badgeOnFridgeLog') || 0) + 1);
+  ctx.flag('fridgeRowSigned' + ctx.night, true);
+}
+/** Tonight's row of the fridge log, as a toast. */
+export function fridgeRow(ctx, count, seconds = 3) {
+  const row = TEXT.FRIDGE_LOG.week[ctx.night - 1];
+  ctx.toast((row ? row.day : '') + '  ' + TEXT.FRIDGE_LOG.temp + '  ' + TEXT.FRIDGE_LOG.drug + ' ' + count + '  ' + TEXT.FRIDGE_LOG.initials, seconds);
+}
+
+/**
  * "Take the blue tray to Dani." Dani waits behind the station counter; "Put down tray" on it. She says `lines`
  * and hands over the black-lidded cup (HUD icon; carried in the hand). The tray is gone from the counter within a
  * minute of the player leaving it.
@@ -610,6 +636,47 @@ export async function trayToCounter(ctx, { tray = null, lines = [], cup = true }
     ctx.sound('pickup');
   }
   return { cup: cupProp };
+}
+
+/** Night 3: the count has been done, the row is written and signed. In your initials. Finding that is the whole job. */
+export async function fridgeSigned(ctx, count) {
+  ctx.mark('fridge', { at: 'h_treat' });
+  fridgeDone(ctx, count, {});
+  ctx.objective(OBJ.fridge, ['fridge_log']);
+  await ctx.tap({ id: 'fridge_log', at: ['fridge_log'], prompt: PROMPTS.read, y: 1.25 });
+  ctx.sound('paper', { at: ['fridge_log'] });
+  ctx.objective(null);
+  fridgeRow(ctx, count, 3.4);
+  await ctx.sleep(1.2);
+}
+
+/** The tray is already on the counter, the cup already poured (nights 2 to 4): take the cup. */
+export async function cupFromCounter(ctx, { lines = [], objective = null } = {}) {
+  ctx.mark('tray', { at: 'stFront' });
+  const top = ctx.pos(['counter_tray'], 1.2);
+  daniTo(ctx, SPOTS.daniCounter);
+  const tray = ctx.propGroup('n_tray') || trayWaits(ctx);
+  const cup = ctx.prop('cup_lidded', { at: { x: top.x + 0.3, z: top.z }, y: 1.1, opts: { lid: 'black' } });
+  const at = new THREE.Vector3(top.x + 0.2, 1.15, top.z);
+  if (objective) ctx.objective(objective, at); else ctx.waypoint(at);
+  await ctx.near(at, 4.5, {});
+  const said = play(ctx, lines);
+  await ctx.tap({ id: 'counter_tray', at, prompt: PROMPTS.take, radius: 2.3 });
+  if (cup) ctx.hold(cup);
+  ctx.item('cup', true);
+  ctx.sound('pickup');
+  ctx.objective(null);
+  let away = 0;
+  const stop = tray ? ctx.every(2, () => {
+    away = Math.hypot(ctx.player.pos.x - top.x, ctx.player.pos.z - top.z) > 7 ? away + 2 : 0;
+    if (away >= 20 && !ctx.player.canSee(top, 40)) { stop(); ctx.removeProp(tray); }
+  }) : () => {};
+  await said;
+  return { cup };
+}
+export function trayWaits(ctx) {
+  const top = ctx.pos(['counter_tray'], 1.2);
+  return ctx.prop('blue_tray', { id: 'n_tray', at: { x: top.x, z: top.z }, y: 1.1, rot: 0.2, opts: { syringe: true } });
 }
 
 /**
@@ -660,13 +727,14 @@ export async function mortuaryRun(ctx, hooks = {}, { holdSeconds = 2 } = {}) {
     const from = toBasement ? 'd_lift' : 'd_lift_b', to = toBasement ? 'd_lift_b' : 'd_lift';
     ctx.door(from, { open: false });
     ctx.sound('elevator_door');
-    await ctx.fade(1, 0.9);
+    const inside = toBasement && hooks.insideRide && !ctx.skipping && !ctx.duo;       // (alone: you see the car all the way down)
+    if (!inside) await ctx.fade(1, 0.9); else await ctx.sleep(1.4);
     const motor = ctx.loop('lift_motor', { volume: 0.7 });
     { const ind = ctx.api('lift_indicator_4'); if (ind && ind.setFloor) ind.setFloor(toBasement ? 'B' : '4', toBasement ? -1 : 1); }
     await ctx.sleep(1.6);
     const hook = toBasement ? hooks.onDescend : hooks.onAscend;
-    if (hook) await hook(ctx, { motor });
-    await ctx.sleep(1.2);
+    if (hook) await hook(ctx, { motor, inside });
+    if (inside) await ctx.fade(1, 0.5); else await ctx.sleep(1.2);
     p.teleport(toBasement ? 'b_lift_in' : 'lift_in');
     motor.stop(0.6);
     ctx.sound('elevator_ding');
@@ -804,7 +872,8 @@ export async function lightsToDay(ctx, revealHook = null, { clock = '07:00', aft
   const at = ['switch_panel'];
   ctx.objective(OBJ.lights, at);
   await ctx.tap({ id: 'switch_panel', at, prompt: PROMPTS.lightsToDay, y: 1.35 });
-  ctx.sound('switch', { at });
+  sound(ctx, ['lights_day', 'switch'], { at });
+  if (ctx.night < 5) cue(ctx, 'dawn_' + ctx.night);
   { const s = ctx.api('switch_panel'); if (s && s.setDay) s.setDay(true); }
   ctx.lights.day();
   ctx.clock(clock);
@@ -852,7 +921,7 @@ export async function goHome(ctx, { wave = true, onShut = null, hold = 3.2 } = {
   if (ctx.duo) await ctx.inRoom('lift_lobby', { all: true });
   else await ctx.until(() => p.room === 'lift_lobby' && p.pos.x < 7.3);
   ctx.objective(null);
-  ctx.door('d_ward', { prompt: TEXT.wardDoorText(ctx.night), onUse: () => true });
+  ctx.door('d_ward', { prompt: () => null, onUse: () => true });
   if (dani) {
     await ctx.walk(dani, SPOTS.daniPorthole, { arriveYaw: W, timeout: 3 });
     if (wave) dani.setAnim('wave');
@@ -966,6 +1035,8 @@ export function ritual(ctx) {
     obsRound: (beds, hook, o) => obsRound(ctx, beds, hook, o),
     drugFridge: (count, o) => drugFridge(ctx, count, o),
     trayToCounter: (o) => trayToCounter(ctx, o),
+    fridgeSigned: (count) => fridgeSigned(ctx, count),
+    cupFromCounter: (o) => cupFromCounter(ctx, o),
     blackLid: (bed, mode, o) => blackLid(ctx, bed, mode, o),
     mortuaryRun: (hooks, o) => mortuaryRun(ctx, hooks, o),
     teaAtThree: (o) => teaAtThree(ctx, o),

@@ -24,6 +24,7 @@
 //          makeEcgScreen, drawEcgScreen, texInfo, TEX_INFO, TEXTURE_NAMES, DECAL_NAMES, disposeTextures.
 
 import { THREE, G, makeRng, clamp, clamp01, lerp, smoothstep } from './core.js';
+import { initSurfaces, provideSurfaces, adoptColor, fit, fitPaint, windowMaterial } from './surfaces.js';   // the scans
 
 /* ------------------------------------------------------------------ state */
 
@@ -54,6 +55,8 @@ export function initTextures(q_ = 'medium') {
     warnOnce('requality', 'initTextures called again with a different quality; already built textures/materials keep the old tier');
   }
   quality = next;
+  initSurfaces(quality === 'low', quality === 'medium');      // the shader patch must be in before anything compiles
+  provideSurfaces();
   return quality;
 }
 
@@ -274,7 +277,7 @@ function genLino(S, o) {
 }
 
 function genTileFloor(S, o) {
-  const N = 10, tp = S / N, k = tp / 48;
+  const N = 20, tp = S / N, k = tp / 48;              // 10 cm quarry tiles over 2 m
   const rng = makeRng(o.seed);
   const col = newCanvas(S, S), cx = col.getContext('2d');
   const rgh = newCanvas(S, S), rx = rgh.getContext('2d');
@@ -294,7 +297,7 @@ function genTileFloor(S, o) {
       const edge = Math.min(lx, ly, tp - 1 - lx, tp - 1 - ly);
       if (lx < gw || ly < gw) {                      // grout
         const gsh = 0.75 + rng() * 0.3 - dv * 0.3;
-        r = 62 * gsh; g = 60 * gsh; b = 52 * gsh; ro = 0.92;
+        r = 96 * gsh; g = 94 * gsh; b = 84 * gsh; ro = 0.92;
       } else {
         const t = tint[ty * N + tx], h = hue[ty * N + tx];
         let sh = t * (0.96 + mott[i] * 0.07) + (rng() - 0.5) * 0.035;
@@ -471,7 +474,7 @@ function genWall(S, o) {
 }
 
 function genWallTile(S, o) {
-  const N = 15, tp = S / N, k = tp / 34;
+  const N = 20, tp = S / N, k = tp / 34;              // 15 cm tiles over 3 m
   const rng = makeRng(o.seed);
   const c = newCanvas(S, S), ctx = c.getContext('2d');
   const img = ctx.createImageData(S, S), d = img.data;
@@ -655,11 +658,11 @@ function waterRing(ctx, rng, x, y, r, strength) {
     }
     ctx.closePath();
   };
-  for (let ring = 0; ring < 3; ring++) {
-    const s = 1 - ring * 0.27;
+  for (let ring = 0; ring < 2; ring++) {
+    const s = 1 - ring * 0.38;
     shape(s);
     ctx.fillStyle = css([168, 138, 86], strength * (0.34 + ring * 0.1)); ctx.fill();
-    ctx.strokeStyle = css([110, 82, 40], strength * 0.75); ctx.lineWidth = Math.max(1, r * 0.035); ctx.stroke();
+    ctx.strokeStyle = css([110, 82, 40], strength * (ring ? 0.16 : 0.55)); ctx.lineWidth = Math.max(1, r * (ring ? 0.09 : 0.045)); ctx.stroke();
   }
   softBlob(ctx, x, y, r * 0.5, [120, 96, 54], strength * 0.5);
   ctx.restore();
@@ -1559,11 +1562,13 @@ function genStainCeiling(S, o) {
   const c = decalPixels(S, S, (x, y, u, v, out) => {
     const dx = u - 0.5, dy = v - 0.5, r = Math.sqrt(dx * dx + dy * dy) / 0.46;
     const f = ((Math.atan2(dy, dx) / 6.283 + 1) % 1) * n, i0 = Math.floor(f) % n, t = f - Math.floor(f);
-    const R = lerp(lobes[i0], lobes[(i0 + 1) % n], t * t * (3 - 2 * t)) * (0.92 + noise[y * S + x] * 0.16);
+    const R = lerp(lobes[i0], lobes[(i0 + 1) % n], t * t * (3 - 2 * t)) * (0.74 + noise[y * S + x] * 0.52);
     const d = r / R;
     const ring = (c0, w) => Math.exp(-Math.pow((d - c0) / w, 2));
-    const rims = Math.max(ring(0.96, 0.035), ring(0.7, 0.03) * 0.8, ring(0.43, 0.03) * 0.6);
-    let a = smoothstep(1.03, 0.97, d) * (0.24 + 0.2 * noise[y * S + x] + 0.2 * smoothstep(0.6, 0, d)) + rims * 0.5 * smoothstep(1.06, 1.0, d);
+    // one tide mark that comes and goes, the ghost of an older one inside it, and a wash between: not a map's contour lines
+    const br = speck[y * S + x], q = 0.5 + 0.5 * Math.sin(f / n * 6.283 * 2 + o.seed), old = 0.62 + 0.16 * Math.sin(f / n * 6.283 + 1.3);
+    const rims = Math.max(ring(0.95, 0.05) * smoothstep(0.25, 0.75, br * 0.7 + q * 0.5), ring(old, 0.09) * 0.34 * smoothstep(0.35, 0.8, br * 0.6 + (1 - q) * 0.5));
+    let a = smoothstep(1.05, 0.86, d) * (0.20 + 0.30 * noise[y * S + x] + 0.12 * br + 0.16 * smoothstep(0.7, 0, d)) + rims * 0.42 * smoothstep(1.08, 0.98, d);
     out[0] = lerp(132, 84, rims); out[1] = lerp(102, 58, rims); out[2] = lerp(52, 24, rims);
     // black mould at the wet heart of it
     const m = smoothstep(0.66, 0.8, speck[y * S + x]) * smoothstep(0.42, 0.1, d) * 0.7;
@@ -2609,10 +2614,11 @@ function genCeilingBare(S, o) {
 const TEX = {
   lino:        { w: 512, h: 512, low: 0.5, metres: [2, 2], aniso: 4, gen: (w) => genLino(w, { seed: 11, base: [126, 136, 121], rough: 0.3, stains: 5, scuffs: 13 }) },
   lino_dark:   { w: 512, h: 512, low: 0.5, metres: [2, 2], aniso: 4, gen: (w) => genLino(w, { seed: 23, base: [74, 80, 72], rough: 0.36, stains: 11, scuffs: 24 }) },
+  lino_old:    { w: 512, h: 512, low: 0.5, metres: [2, 2], aniso: 4, gen: (w) => genLino(w, { seed: 29, base: [118, 112, 88], rough: 0.46, stains: 16, scuffs: 30 }) },
   tile_floor:  { w: 480, h: 480, low: 0.5, metres: [2, 2], aniso: 4, gen: (w) => genTileFloor(w, { seed: 31 }) },
   wall_ward:   { w: 512, h: 512, low: 0.5, metres: [3, 3], aniso: 4, gen: (w) => genWall(w, { seed: 41, upper: [201, 200, 182], lower: [92, 124, 108], rail: [58, 82, 74], grime: 1, leaks: 4, drips: 9, damp: 5, cracks: 2, smudges: 7 }) },
   wall_plain:  { w: 512, h: 512, low: 0.5, metres: [3, 3], aniso: 4, gen: (w) => genWall(w, { seed: 53, upper: [186, 186, 170], lower: null, grime: 1.1, leaks: 5, drips: 12, damp: 6, cracks: 3, smudges: 8 }) },
-  wall_tile:   { w: 510, h: 510, low: 0.5, metres: [3, 3], aniso: 4, gen: (w) => genWallTile(w, { seed: 61, grime: 1 }) },
+  wall_tile:   { w: 520, h: 520, low: 0.5, metres: [3, 3], aniso: 4, gen: (w) => genWallTile(w, { seed: 61, grime: 1 }) },
   wall_dark:   { w: 510, h: 510, low: 0.5, metres: [3, 3], aniso: 4, gen: (w) => genWallDark(w, { seed: 71 }) },
   ceiling:     { w: 512, h: 512, low: 0.5, metres: [2.4, 2.4], aniso: 2, gen: (w) => genCeiling(w, { seed: 83, stains: 1 }) },
   door_birch:  { w: 256, h: 512, clamp: true, aniso: 2, gen: (w, h) => genDoorBirch(w, h, { seed: 101 }) },
@@ -2635,6 +2641,10 @@ const TEX = {
   noise:       { w: 128, h: 128, gen: (w) => genNoise(w, { seed: 211 }) },
   // decals (transparent)
   grime:         { w: 256, h: 256, clamp: true, decal: true, low: 0.5, gen: (w) => genGrime(w, { seed: 223 }) },
+  contact:       { w: 128, h: 128, clamp: true, decal: true, low: 0.5, gen: (w) => ({ color: decalPixels(w, w, (x, y, u, v, out) => {   // the dark under a thing that stands there
+    const dx = Math.max(0, Math.abs(u - 0.5) - 0.2) / 0.3, dy = Math.max(0, Math.abs(v - 0.5) - 0.2) / 0.3, r = Math.min(1, Math.hypot(dx, dy));
+    out[0] = 6; out[1] = 7; out[2] = 6; out[3] = 0.62 * (1 - r) * (1 - r) * (1 + r);
+  }) }) },
   grime_edge:    { w: 256, h: 128, decal: true, low: 0.5, gen: (w, h) => genGrimeEdge(w, h, { seed: 227 }) },
   mold:          { w: 256, h: 256, clamp: true, decal: true, low: 0.5, gen: (w) => genMold(w, { seed: 229 }) },
   blood_pool:    { w: 256, h: 256, clamp: true, decal: true, glossy: true, gen: (w) => genBloodPool(w, { seed: 233 }) },
@@ -2723,6 +2733,7 @@ export function tex(name, opts) {
   t.magFilter = THREE.LinearFilter;
   t.userData.metres = s.metres || null;
   texCache.set(key, t);
+  if (channel === 'color') adoptColor(base, t, { flip, onSwap: () => builds.delete(base) });   // the scan takes its place when it is in
   return t;
 }
 
@@ -2784,7 +2795,44 @@ const SCRUBS = {
   nurse: 0x4a6a98, doctor: 0xd4d4ca, bloody: 0x4a1a1c,
 };
 
+/** The window picture until the real one is in: top half the town at night, bottom half (the room in the glass) dark. */
+function paintWindow() {
+  const c = newCanvas(256, 256), full = c.getContext('2d');
+  full.fillStyle = '#0a0d0c'; full.fillRect(0, 0, 256, 256);
+  const c2 = newCanvas(256, 256), ctx = c2.getContext('2d'), w = 256, h = 256;
+  const rng = makeRng(909);
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, '#0a1220'); sky.addColorStop(0.55, '#16223a'); sky.addColorStop(0.8, '#2a2a34'); sky.addColorStop(1, '#141418');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
+  // low cloud lit from below by the town
+  for (let i = 0; i < 10; i++) {
+    const x = rng() * w, y = h * (0.35 + rng() * 0.3), r = 40 + rng() * 60;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(120,96,70,0.16)'); g.addColorStop(1, 'rgba(120,96,70,0)');
+    ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // the far wing of the hospital and the car park
+  ctx.fillStyle = '#06080b';
+  ctx.fillRect(0, h * 0.7, w, h * 0.3); ctx.fillRect(w * 0.08, h * 0.52, w * 0.4, h * 0.2); ctx.fillRect(w * 0.6, h * 0.6, w * 0.32, h * 0.12);
+  ctx.fillRect(w * 0.2, h * 0.44, w * 0.05, h * 0.1);
+  for (let i = 0; i < 9; i++) {
+    if (rng() < 0.6) continue;
+    ctx.fillStyle = rng() < 0.3 ? 'rgba(210,255,225,0.75)' : 'rgba(230,180,90,0.6)';
+    ctx.fillRect(w * 0.1 + (i % 5) * w * 0.07, h * 0.55 + Math.floor(i / 5) * h * 0.07, w * 0.035, h * 0.028);
+  }
+  for (let i = 0; i < 5; i++) {
+    const x = w * (0.1 + i * 0.2 + rng() * 0.06), y = h * (0.76 + rng() * 0.1), r = 16 + rng() * 14;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(255,170,70,0.95)'); g.addColorStop(0.2, 'rgba(255,150,60,0.4)'); g.addColorStop(1, 'rgba(255,140,50,0)');
+    ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  full.drawImage(c2, 0, 0, 256, 128);
+  return c;
+}
+
 const MATS = {
+  window_night: () => windowMaterial(paintWindow()),
+  lino_old: floorMat('lino_old'),
   lino: floorMat('lino'), lino_dark: floorMat('lino_dark'), tile_floor: floorMat('tile_floor'),
   wall_ward: surf('wall_ward', 0.72), wall_plain: surf('wall_plain', 0.85), wall_tile: surf('wall_tile', 0.34), wall_dark: surf('wall_dark', 0.9),
   ceiling: surf('ceiling', 1),
@@ -2857,6 +2905,7 @@ export function mat(name) {
     if (!m) { m = make({ color: 0x7a7f7a, roughness: 0.85, metalness: 0 }); m.name = '__fallback'; matCache.set('__fallback', m); }
   } else {
     m.name = name;
+    fit(name, m);
   }
   matCache.set(name, m);
   return m;
@@ -2868,6 +2917,10 @@ export function matClone(name) {
   m.name = name + ':clone';
   return m;
 }
+
+/** Worn-paint relief and gloss for a plain opaque paint or plastic (level.js hands its merged flat materials to this). */
+export const paintDetail = (m, metres) => fitPaint(m, metres);
+G.paintDetail = paintDetail;      // level.js reaches it through G
 
 /** Shared scrubs/cloth material for an arbitrary colour (cached per colour). */
 export function matColor(colorHex) {

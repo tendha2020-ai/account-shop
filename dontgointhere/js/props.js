@@ -77,6 +77,7 @@
 import { THREE, G, clamp, clamp01, lerp, damp, makeRng } from './core.js';
 import { mat, matClone, matColor, makeTextTexture, updateTextTexture, mergeStatic, makeEcgScreen, decal } from './textures.js';
 import { CEIL } from './leveldata.js';
+import { wantsChamfer, chamferBox, drapeGeometry, pillowGeometry, clothRows, pleat } from './propkit.js';
 
 const PI = Math.PI, TAU = PI * 2;
 
@@ -191,7 +192,7 @@ function add(p, geo, m, cast = true) {
 
 /** Box centred on (x, y, z). */
 function bx(p, m, w, h, d, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
-  const o = add(p, gBox(), m);
+  const o = add(p, wantsChamfer(m, w, h, d) ? chamferBox(w, h, d) : gBox(), m);
   o.scale.set(w, h, d);
   o.position.set(x, y, z);
   if (rx || ry || rz) o.rotation.set(rx, ry, rz);
@@ -510,73 +511,10 @@ function bodyHeight(x, z, covered) {
  * Cloth draped over a slab: w wide (X), from z0 to z1, lying at y = top + height(x, z); the long edges hang down
  * by `drop`, and so do the ends when end0 / end1 are set. height() values are blurred so the cloth tents.
  */
-function drapeGeo(key, { w, z0, z1, top, drop = 0.15, nx = 8, nz = 10, height = null, end0 = true, end1 = false, over = 0.014, blur = 1, uv = 1.3, wrinkle = 0.004, seed = 3 }) {
-  return cached(geos, 'drape:' + key, () => {
-    const hw = w / 2, rng = makeRng(seed);
-    const xs = [], xd = [];
-    xs.push(-hw - over, -hw - over * 0.55); xd.push(drop, 0.028);
-    for (let i = 0; i <= nx; i++) { xs.push(lerp(-hw + 0.025, hw - 0.025, i / nx)); xd.push(0); }
-    xs.push(hw + over * 0.55, hw + over); xd.push(0.028, drop);
-    const zs = [], zd = [];
-    if (end0) { zs.push(z0 - over, z0 - over * 0.55); zd.push(drop, 0.028); }
-    for (let j = 0; j <= nz; j++) { zs.push(lerp(z0 + (end0 ? 0.025 : 0), z1 - (end1 ? 0.025 : 0), j / nz)); zd.push(0); }
-    if (end1) { zs.push(z1 + over * 0.55, z1 + over); zd.push(0.028, drop); }
-    const NX = xs.length, NZ = zs.length;
-    let hf = new Float32Array(NX * NZ);
-    if (height) for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) hf[j * NX + i] = Math.max(0, height(xs[i], zs[j]));
-    for (let pass = 0; pass < blur; pass++) {
-      const nf = new Float32Array(NX * NZ);
-      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-        let s = 0, n = 0;
-        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-          const ii = i + di, jj = j + dj;
-          if (ii < 0 || jj < 0 || ii >= NX || jj >= NZ) continue;
-          const wgt = (di === 0 && dj === 0) ? 2 : 1;
-          s += hf[jj * NX + ii] * wgt; n += wgt;
-        }
-        nf[j * NX + i] = Math.max(hf[j * NX + i] * 0.92, s / n);
-      }
-      hf = nf;
-    }
-    const pos = new Float32Array(NX * NZ * 3), uvs = new Float32Array(NX * NZ * 2);
-    let ua = 0;
-    const us = [0];
-    for (let i = 1; i < NX; i++) { ua += Math.abs(xs[i] - xs[i - 1]) + Math.abs(xd[i] - xd[i - 1]); us.push(ua); }
-    let va = 0;
-    const vs = [0];
-    for (let j = 1; j < NZ; j++) { va += Math.abs(zs[j] - zs[j - 1]) + Math.abs(zd[j] - zd[j - 1]); vs.push(va); }
-    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-      const k = j * NX + i, dr = Math.max(xd[i], zd[j]);
-      let y = top + hf[k] * (dr > 0.1 ? 0.15 : dr > 0 ? 0.85 : 1) - dr;
-      if (dr > 0.1) y += (rng() - 0.5) * 0.02; else y += (rng() - 0.5) * 2 * wrinkle;
-      pos[k * 3] = xs[i]; pos[k * 3 + 1] = y; pos[k * 3 + 2] = zs[j];
-      uvs[k * 2] = us[i] * uv; uvs[k * 2 + 1] = vs[j] * uv;
-    }
-    const idx = [];
-    for (let j = 0; j < NZ - 1; j++) for (let i = 0; i < NX - 1; i++) {
-      const a = j * NX + i, b = a + 1, c = a + NX, d = c + 1;
-      idx.push(a, c, b, b, c, d);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
-  });
-}
+const drapeGeo = (key, opts) => cached(geos, 'drape:' + key, () => drapeGeometry(opts));
 
 /** A pillow: cushion with a dent where a head has been. */
-const gPillow = () => cached(geos, 'pillow', () => {
-  const g = gPuff(0.5, 12, 8).clone();
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    if (y > 0) p.setY(i, y * (1 - 0.42 * Math.exp(-(x * x + z * z) / 0.045)) * (1 + 0.25 * Math.abs(x)));
-  }
-  g.computeVertexNormals();
-  return g;
-});
+const gPillow = () => cached(geos, 'pillow', pillowGeometry);
 
 function chartMat() {
   return litCached('chart', () => makeTextTexture([
@@ -909,7 +847,7 @@ function buildMonitor(o) {
  * length s into out = [x, z, nx, nz] (n = horizontal unit normal). Cloth is anchored at s = 0 and bunches there.
  */
 function makeCloth(runs, yTop, yBot, material) {
-  const FULL = 1.16, ROWS = 4;
+  const FULL = 1.16, ROWS = clothRows(), FINE = ROWS > 4;
   let cols = 0;
   for (const r of runs) { r.k = Math.max(8, Math.round(r.len * FULL / 0.042 / 4) * 4); r.first = cols; cols += r.k + 1; }
   const pos = new Float32Array(cols * ROWS * 3), uv = new Float32Array(cols * ROWS * 2), idx = [];
@@ -939,7 +877,7 @@ function makeCloth(runs, yTop, yBot, material) {
         const zig = (i & 1) ? ((i & 2) ? -1 : 1) : 0;
         for (let j = 0; j < ROWS; j++) {
           const f = j / (ROWS - 1), v = ((r.first + i) * ROWS + j) * 3;
-          let off = zig * amp * (0.75 + 0.45 * f);
+          let off = zig * amp * (0.75 + 0.45 * f) * (FINE ? pleat(r.first + i, f) : 1);
           off += Math.sin(i * 1.7 + j * 2.1) * 0.006 * f;
           if (sway) off += sway * f * f * Math.sin(s * 2.6 + t * 4.2 + j * 0.6) * 0.09;
           pos[v] = out[0] + out[2] * off;
@@ -1836,7 +1774,7 @@ const gDisc = (seg = 20) => cached(geos, 'disc' + seg, () => new THREE.CircleGeo
 function buildWhiteboard(o) {
   const raw = new THREE.Group();
   const w = clamp(num(o.w, 1.8), 0.6, 4), h = clamp(num(o.h, 1.2), 0.4, 2), yc = num(o.y, 1.5), f = 0.03;
-  const cw = 1024, ch = clamp(Math.round(1024 * h / w), 128, 1024);
+  const cw = (G.render?.getQuality?.() || G.settings?.quality) === 'low' ? 608 : 1024, ch = clamp(Math.round(cw * h / w), 128, cw);
   const t = makeTextTexture(o.lines ?? [], { style: 'whiteboard', w: cw, h: ch, ...(o.text || {}) });
   bx(raw, 'white', w, h, 0.012, 0, yc, -0.006);
   qd(raw, litTex(t, 0.28), w - f, h - f, 0, yc, -0.0125, 0, PI, 0);
@@ -1952,12 +1890,15 @@ function clockFace(p, r, x, y, z, S, time) {
   const setTime = (h, m) => {
     h = ((Math.floor(num(h, 0)) % 24) + 24) % 24; m = clamp(Math.floor(num(m, 0)), 0, 59);
     if (h === ch && m === cm) return;
+    const drop = h === 3 && m === 7 && ch === 3 && cm === 6;
     ch = h; cm = m;
-    drawClock(ctx, S, h, m);
-    t.needsUpdate = true;
+    const show = (at) => { if (ch === h && cm === m) { drawClock(ctx, S, h, at); t.needsUpdate = true; } };
+    show(m);
+    // 03:07: the hand does not move on, it falls, and shivers to a stop
+    if (drop) [[0, 8.6], [70, 6.3], [150, 7.7], [240, 6.8], [340, 7]].forEach(([ms, at]) => setTimeout(show, ms, at));
   };
   setTime(time[0], time[1]);
-  const mesh = add(p, gDisc(20), litTex(t, 0.5), false);
+  const mesh = add(p, gDisc(20), litTex(t, 0.5, { userData: { keep: true } }), false);     // repainted for ever: must not go into the label atlas
   mesh.scale.set(r, r, 1); mesh.position.set(x, y, z); mesh.rotation.y = PI;
   return { mesh, setTime, get time() { return [ch, cm]; } };
 }
@@ -2287,62 +2228,8 @@ function buildPlant(o) {
 
 /* ================================================================== window */
 
-function windowMat() {
-  return cached(own, 'window', () => basicTex(canvasTex('window', 256, 256, (ctx, w, h) => {
-    const rng = makeRng(909);
-    const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, '#0a1220'); sky.addColorStop(0.55, '#16223a'); sky.addColorStop(0.8, '#2a2a34'); sky.addColorStop(1, '#141418');
-    ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
-    // low cloud lit from below by the town
-    for (let i = 0; i < 10; i++) {
-      const x = rng() * w, y = h * (0.35 + rng() * 0.3), r = 40 + rng() * 60;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, 'rgba(120,96,70,0.16)'); g.addColorStop(1, 'rgba(120,96,70,0)');
-      ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-    // the far wing of the hospital and the car park
-    ctx.fillStyle = '#06080b';
-    ctx.fillRect(0, h * 0.7, w, h * 0.3); ctx.fillRect(w * 0.08, h * 0.52, w * 0.4, h * 0.2); ctx.fillRect(w * 0.6, h * 0.6, w * 0.32, h * 0.12);
-    ctx.fillRect(w * 0.2, h * 0.44, w * 0.05, h * 0.1);
-    for (let i = 0; i < 9; i++) {
-      if (rng() < 0.6) continue;
-      ctx.fillStyle = rng() < 0.3 ? 'rgba(210,255,225,0.75)' : 'rgba(230,180,90,0.6)';
-      ctx.fillRect(w * 0.1 + (i % 5) * w * 0.07, h * 0.55 + Math.floor(i / 5) * h * 0.07, w * 0.035, h * 0.028);
-    }
-    for (let i = 0; i < 5; i++) {
-      const x = w * (0.1 + i * 0.2 + rng() * 0.06), y = h * (0.76 + rng() * 0.1), r = 16 + rng() * 14;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, 'rgba(255,170,70,0.95)'); g.addColorStop(0.2, 'rgba(255,150,60,0.4)'); g.addColorStop(1, 'rgba(255,140,50,0)');
-      ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-    // rain standing on the glass
-    for (let i = 0; i < 260; i++) {
-      const x = rng() * w, y = rng() * h, l = 2 + rng() * rng() * 26;
-      ctx.strokeStyle = 'rgba(190,205,225,' + (0.08 + rng() * 0.22) + ')'; ctx.lineWidth = 0.6 + rng();
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rng() - 0.5) * 2, y + l); ctx.stroke();
-      if (rng() < 0.3) { ctx.fillStyle = 'rgba(215,225,240,0.35)'; ctx.fillRect(x - 1, y + l, 2, 2); }
-    }
-    const v = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.75);
-    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
-    ctx.fillStyle = v; ctx.fillRect(0, 0, w, h);
-  }), 0x8a8a8a));
-}
-function rainMat() {
-  return cached(own, 'rain', () => {
-    const t = canvasTex('rain', 128, 256, (ctx, w, h) => {
-      const rng = makeRng(77);
-      ctx.clearRect(0, 0, w, h);
-      for (let i = 0; i < 46; i++) {
-        const x = rng() * w, y = rng() * h, l = 10 + rng() * 40;
-        const g = ctx.createLinearGradient(0, y, 0, y + l);
-        g.addColorStop(0, 'rgba(200,215,235,0)'); g.addColorStop(1, 'rgba(200,215,235,' + (0.25 + rng() * 0.4) + ')');
-        ctx.strokeStyle = g; ctx.lineWidth = 0.8 + rng() * 0.8;
-        for (const oy of [0, -h]) { ctx.beginPath(); ctx.moveTo(x, y + oy); ctx.lineTo(x + 1, y + l + oy); ctx.stroke(); }
-      }
-    }, { repeat: true });
-    return new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
-  });
-}
+/** The pane itself (textures.js / surfaces.js): the night outside, the lit room given back by the glass, rain running down. */
+const windowMat = () => mat('window_night');
 const windowState = { flash: 0, at: 0 };
 const nowS = () => (typeof performance !== 'undefined' ? performance.now() / 1000 : Date.now() / 1000);
 
@@ -2359,9 +2246,7 @@ function buildWindowNight(o) {
   bx(raw, paint, 0.05, h, 0.045, 0, yc, -0.025);
   bx(raw, paint, w, 0.045, 0.045, 0, yc + h * 0.22, -0.025);
   for (const sx of [-1, 1]) bx(raw, 'steel', 0.012, 0.012, 0.11, sx * w * 0.25, yc + h * 0.22 - 0.05, -0.075, 0.5, 0, 0);
-  qd(raw, windowMat(), w, h, 0, yc, -0.006, 0, PI, 0);
-  const rain = qd(raw, rainMat(), w, h, 0, yc, -0.009, 0, PI, 0);
-  rain.renderOrder = 1;
+  qd(raw, windowMat(), w, h, 0, yc, -0.036, 0, PI, 0);          // in front of the dado rail, which runs on behind the frame
   if (o.glow !== false) glow(raw, glowMat(0x5f7fa8, 0.07), w * 1.7, h * 1.6, 0, yc, -0.07, 0, PI, 0);
   // venetian blind, part lowered, a couple of slats bent
   const bl = clamp01(num(o.blinds, 0.38));
@@ -2381,8 +2266,6 @@ function buildWindowNight(o) {
     flash(strength = 1) { windowState.flash = Math.max(0, strength); windowState.at = nowS(); },
   };
   const update = (dt, t) => {
-    const time = Number.isFinite(t) ? t : G.time;
-    rainMat().map.offset.y = (time * 0.33) % 1;
     const age = nowS() - windowState.at, f2 = windowState.flash * Math.exp(-age * 4.5) * (age < 0.09 || (age > 0.16 && age < 0.24) || age > 0.3 ? 1 : 0.2);
     windowMat().color.setScalar(0.54 + (f2 > 0.004 ? f2 * 3.2 : 0));
   };
@@ -2395,7 +2278,7 @@ function buildRadiator(o) {
   const raw = new THREE.Group();
   const w = clamp(num(o.w, 1.0), 0.3, 3), paint = o.color ?? C.enamel, n = Math.max(3, Math.round(w / 0.075));
   const pitch = w / n, y0 = 0.16, h = 0.56, zc = -0.085;
-  for (let i = 0; i < n; i++) pf(raw, paint, pitch * 0.8, h, 0.11, (i - (n - 1) / 2) * pitch, y0 + h / 2, zc, 0, 0, 0, 0.5, 6, 4);
+  for (let i = 0; i < n; i++) pf(raw, paint, pitch * 0.8, h, 0.11, (i - (n - 1) / 2) * pitch, y0 + h / 2, zc, 0, 0, 0, 0.32, 8, G.isTouch ? 4 : 6);
   rod(raw, paint, -w / 2, y0 + h - 0.05, zc, w / 2, y0 + h - 0.05, zc, 0.022, 6);
   rod(raw, paint, -w / 2, y0 + 0.05, zc, w / 2, y0 + 0.05, zc, 0.022, 6);
   for (const sx of [-1, 1]) {
@@ -2650,7 +2533,7 @@ function buildBodyBag(o) {
 function buildMorgueFridge(o) {
   const raw = new THREE.Group();
   const cols = clamp(num(o.cols, 3) | 0, 1, 6), rows = clamp(num(o.rows, 2) | 0, 1, 3), d = clamp(num(o.d, 2.2), 0.6, 3);
-  const px = 0.8, py = 0.74, dw = 0.7, dh = 0.62, W = cols * px + 0.08, y0 = 0.22, H = y0 + rows * py + 0.14, fz = -d / 2, n = cols * rows;
+  const px = 0.8, py = 0.74, dw = 0.7, dh = 0.56, W = cols * px + 0.08, y0 = 0.22, H = y0 + rows * py + 0.14, fz = -d / 2, n = cols * rows;
   bb(raw, 'black', W - 0.06, y0, d - 0.08, 0, 0, 0.02);
   bb(raw, 'metal_brushed', W, H - y0, d, 0, y0, 0);
   bx(raw, 'steel', W + 0.02, 0.05, 0.03, 0, H - 0.025, fz - 0.01);
@@ -2661,10 +2544,11 @@ function buildMorgueFridge(o) {
   bx(raw, 'green_led', 0.008, 0.008, 0.004, W / 2 - 0.15, H - 0.085, fz - 0.011);
 
   // card holders: one atlas, one mesh
-  const CW = 128, CH = 64, cv = document.createElement('canvas');
-  cv.width = cols * CW; cv.height = rows * CH;
+  const CW = 128, CH = 60, cv = document.createElement('canvas');
+  cv.width = cols * CW * 2; cv.height = rows * CH * 2;
   const cx = cv.getContext('2d'), ct = new THREE.CanvasTexture(cv);
   ct.colorSpace = THREE.SRGBColorSpace;
+  cx.scale(2, 2);
   const cards = new Array(n).fill('');
   function drawCard(i) {
     const c = i % cols, r = Math.floor(i / cols), x = c * CW, y = r * CH;
@@ -2687,7 +2571,7 @@ function buildMorgueFridge(o) {
     const xc = ((cols - 1) / 2 - c) * px, yb = y0 + (rows - 1 - r) * py + 0.03, yc = yb + dh / 2;
     bx(raw, 'black', dw - 0.04, dh - 0.04, 0.004, xc, yc, fz - 0.002);
     // card on the rail above the door
-    const cw = 0.17, chh = 0.085, cy_ = yb + dh + 0.048, zf = fz - 0.004, k = cPos.length / 3;
+    const cw = 0.32, chh = 0.15, cy_ = yb + dh + 0.09, zf = fz - 0.004, k = cPos.length / 3;
     cPos.push(xc + cw / 2, cy_ - chh / 2, zf, xc - cw / 2, cy_ - chh / 2, zf, xc + cw / 2, cy_ + chh / 2, zf, xc - cw / 2, cy_ + chh / 2, zf);
     const u0 = c / cols, u1 = (c + 1) / cols, v1 = 1 - r / rows, v0 = 1 - (r + 1) / rows;
     cUv.push(u0, v0, u1, v0, u0, v1, u1, v1);
@@ -2721,7 +2605,7 @@ function buildMorgueFridge(o) {
   cg.setAttribute('uv', new THREE.Float32BufferAttribute(cUv, 2));
   cg.setIndex(cIdx);
   cg.computeVertexNormals();
-  add(raw, cg, litTex(ct, 0.8), false);
+  add(raw, cg, litTex(ct, 0.8, { userData: { keep: true } }), false);                        // cards are rewritten in play
 
   const ease = (v) => v * v * (3 - 2 * v);
   function pose(i) {

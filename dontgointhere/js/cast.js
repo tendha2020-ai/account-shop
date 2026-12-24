@@ -34,8 +34,9 @@
 // their own pillows; the blanket hides the legs, which are then not drawn at all.
 // A variant swap (spawnCast('dani', 'n5')) makes a NEW actor with the same id: re-issue follow() / startChase().
 
-import { THREE, G } from './core.js';
+import { THREE, G, events } from './core.js';
 import { makeCharacter } from './characters.js';
+import { dressPerson } from './people.js';
 import * as audio from './audio.js';
 import { BEDS } from './leveldata.js';
 
@@ -104,7 +105,7 @@ export const CAST = {
   // Bed 4. Broad, still; one arm dead on the blanket, the other holds the pad at arm's length. Pale gown, dark skin.
   okoro: {
     role: 'patient', height: 1.80, build: 1.26, hair: 'short', hairColor: 0x7c7a74, skin: 0x4c3327, scrubs: 0xc3cdc6,
-    meta: { base: 'okoro', speaker: 'OKORO', walkSpeed: 0.6, extras: ['pad', 'bedding'], bed: 4, pose: 'pad' },
+    meta: { base: 'okoro', speaker: 'OKORO', walkSpeed: 0.6, extras: ['pad', 'bedding'], bed: 4, pose: 'pad', slack: 'left' },
   },
   // Bed 6. Grey bob, glasses on a chain, newspaper held up like a shield. Oxygen tubing.
   aggie: {
@@ -120,7 +121,7 @@ export const CAST = {
   // Bed 8. A young man's shape under a sheet to the chest; tube and tape hide the face; the chest rises to the ventilator.
   unknown: {
     role: 'patient', height: 1.82, build: 1.0, hair: 'short', hairColor: 0x221b16, mask: true, maskColor: 0xd9d5c6, scrubs: 0xc3cdc6,
-    meta: { base: 'unknown', speaker: 'UNKNOWN', walkSpeed: 0.6, extras: ['tube', 'bedding'], bed: 8, pose: 'vent', sheet: true },
+    meta: { base: 'unknown', speaker: 'UNKNOWN', walkSpeed: 0.6, extras: ['tube', 'bedding'], bed: 8, pose: 'vent', sheet: true, asleep: true },
   },
   // Seen only from Bed 9, at 46 m: average height, hands in pockets, dark coat, red rucksack.
   new_starter: {
@@ -549,25 +550,47 @@ const EXTRAS = {
 
   /** Mr. Okoro's writing pad (in his good hand). The story may swap in the props2 `pad` with real text. */
   pad(ch, items) {
-    const g = geo('pad', () => merge([box(0.012, 0.25, 0.19, 0.01, -0.03, -0.07), box(0.016, 0.04, 0.11, 0.012, 0.085, -0.07)],
-      [new THREE.Color(0xe4e2d4), new THREE.Color(0x5c6a70)]));
-    const mesh = new THREE.Mesh(g, colorMat(ch, 0xffffff, { rough: 0.9, vertexColors: true }));
+    let cv = null;
+    const page = (lines) => {                              // big shaky capitals, as large as the page allows (the same words as on the pad on his table)
+      const g = cv.getContext('2d'), n = lines.length;
+      g.fillStyle = '#cfcbb9'; g.fillRect(0, 0, 192, 256); g.fillStyle = '#4a565b'; g.fillRect(176, 0, 16, 256);
+      g.fillStyle = 'rgba(70,90,120,0.22)'; for (let y = 46; y < 250; y += 15) g.fillRect(0, y, 174, 1);
+      g.fillStyle = '#17181c'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      lines.forEach((l, i) => {
+        let z = Math.min(64, 176 / n); const font = () => { g.font = '700 ' + z + 'px "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive'; };
+        font(); z *= Math.min(1, 158 / Math.max(1, g.measureText(l).width)); font();
+        g.save(); g.translate(87, 140 + (i - (n - 1) / 2) * Math.min(70, 190 / n)); g.rotate(-0.05 + 0.035 * (i % 2)); g.fillText(l, 0, 0); g.restore();
+      });
+    };
+    const m = texturedMat(ch, 'okoro_pad', (g) => { cv = g.canvas; page(['YES', 'NO']); }, 1, 1, 64, { w: 192, h: 256, fallback: 0xcfcbb9 });
+    cv = cv || (m.map && m.map.image);
+    const g = geo('pad', () => {
+      const b = box(0.012, 0.25, 0.19, 0.01, -0.03, -0.07), clip = box(0.018, 0.022, 0.12, 0.01, -0.147, -0.07);
+      // the writing goes on the side away from the palm, the right way up when the fingers point up; the rest is plain board
+      const u = b.attributes.uv, p = b.attributes.position, nn = b.attributes.normal;
+      for (let i = 0; i < u.count; i++) { if (nn.getX(i) < -0.5) u.setXY(i, (0.025 - p.getZ(i)) / 0.19 * 0.905, (0.095 - p.getY(i)) / 0.25); else u.setXY(i, 0.01, 0.99); }
+      for (let i = 0, c = clip.attributes.uv; i < c.count; i++) c.setXY(i, 0.96, 0.5);
+      return merge([b, clip]);
+    });
+    const mesh = new THREE.Mesh(g, m);
     mesh.name = 'pad';
     ch.attach(mesh, 'handR');
+    mesh.position.set(-0.037, -0.095, 0.045);              // flat on the palm, the fingers behind it, the thumb in front
     mesh.visible = false;
     items.pad = mesh;
+    items.padWrite = (t) => { if (cv && m.map) { page([].concat(t).filter(Boolean).flatMap((l) => (String(l).length > 9 ? String(l).split(' ') : [String(l)]))); m.map.needsUpdate = true; } };
   },
 
   /** Aggie's newspaper, held up like a shield (parented to the chest so it stays between her and you). */
   paper(ch, items) {
     const mat = texturedMat(ch, 'newspaper', (g, w, h) => {
-      g.fillStyle = '#c9c6b4'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#918e80'; g.fillRect(0, 0, w, h);
       g.fillStyle = '#2b2b28'; g.fillRect(w * 0.06, h * 0.05, w * 0.88, h * 0.09);
-      g.fillStyle = '#55554e';
+      g.fillStyle = '#3d3d38';
       for (let c = 0; c < 4; c++) for (let r = 0; r < 26; r++) { if ((r + c * 3) % 9 === 0) continue; g.fillRect(w * (0.06 + c * 0.225), h * (0.2 + r * 0.029), w * (0.19 - ((r * 7 + c) % 4) * 0.012), h * 0.011); }
-      g.fillStyle = '#7d7c72'; g.fillRect(w * 0.285, h * 0.2, w * 0.19, h * 0.2); g.fillRect(w * 0.735, h * 0.5, w * 0.19, h * 0.16);
+      g.fillStyle = '#5a5951'; g.fillRect(w * 0.285, h * 0.2, w * 0.19, h * 0.2); g.fillRect(w * 0.735, h * 0.5, w * 0.19, h * 0.16);
       g.fillStyle = 'rgba(60,50,30,0.18)'; g.fillRect(w * 0.495, 0, w * 0.012, h);
-    }, 1, 1, 128, { w: 256, h: 192, side: THREE.DoubleSide, fallback: 0xc9c6b4 });
+    }, 1, 1, 128, { w: 256, h: 192, side: THREE.DoubleSide, fallback: 0x918e80 });
     const g = geo('paper', () => merge([
       moved(new THREE.PlaneGeometry(0.30, 0.42), -0.148, 0, 0.012, 0, 0.16, 0), moved(new THREE.PlaneGeometry(0.30, 0.42), 0.148, 0, 0.012, 0, -0.16, 0),
     ]));
@@ -578,28 +601,69 @@ const EXTRAS = {
     items.paper = mesh;
   },
 
-  /** The new starter's red rucksack. */
+  /** The new starter's red rucksack: canvas, seams, a zip, webbing straps that go over the shoulders in a curve. */
   rucksack(ch, items) {
-    const g = geo('rucksack', () => merge([
-      moved(loft([[-0.25, 0.150, 0.045, 0.105], [-0.17, 0.165, 0.05, 0.14], [0.05, 0.158, 0.05, 0.135], [0.17, 0.13, 0.045, 0.10], [0.21, 0.07, 0.03, 0.05]], 8, { capTop: true, capBot: true }), 0, 0, 0.06),
-      box(0.20, 0.13, 0.05, 0, -0.10, 0.215),                                              // front pocket
-      box(0.034, 0.30, 0.014, -0.105, 0.03, -0.20, 0.10), box(0.034, 0.30, 0.014, 0.105, 0.03, -0.20, 0.10),         // straps on the chest
-      box(0.034, 0.014, 0.22, -0.105, 0.172, -0.085, -0.22), box(0.034, 0.014, 0.22, 0.105, 0.172, -0.085, -0.22),   // over the shoulders
-    ]));
-    const mesh = new THREE.Mesh(g, colorMat(ch, 0xc4161a, { rough: 0.75, emissive: 0x5a0808, emissiveIntensity: 0.5 }));
+    const strap = (x) => {                                                                  // webbing, bent over the shoulder in short lengths
+      const P = [[0.02, -0.20, 0.080], [0.03, 0.10, 0.055], [0.0, 0.196, 0.030], [0.0, 0.222, -0.050], [0.0, 0.206, -0.142], [0.004, 0.132, -0.222], [0.012, 0.010, -0.252], [0.030, -0.110, -0.236], [0.056, -0.195, -0.150]], out = [];
+      for (let i = 0; i < P.length - 1; i++) {
+        const [ax, ay, az] = P[i], [bx, by, bz] = P[i + 1], dy = by - ay, dz = bz - az, L = Math.hypot(dy, dz);
+        out.push(box(0.044, L + 0.012, 0.012, Math.sign(x) * (Math.abs(x) + (ax + bx) / 2), (ay + by) / 2, (az + bz) / 2, Math.atan2(dz, dy)));
+      }
+      return out;
+    };
+    const g = geo('rucksack', () => {
+      const parts = [
+        moved(loft([[-0.262, 0.125, 0.030, 0.075], [-0.245, 0.150, 0.045, 0.112], [-0.17, 0.163, 0.050, 0.140], [-0.05, 0.164, 0.052, 0.146], [0.06, 0.158, 0.050, 0.138], [0.14, 0.142, 0.048, 0.118], [0.19, 0.112, 0.040, 0.086], [0.215, 0.066, 0.026, 0.046]], 16, { capTop: true, capBot: true }), 0, 0, 0.06),
+        moved(loft([[-0.215, 0.092, 0.02, 0.030], [-0.19, 0.112, 0.02, 0.055], [-0.10, 0.114, 0.02, 0.058], [-0.045, 0.106, 0.02, 0.046], [-0.025, 0.088, 0.02, 0.022]], 12, { capTop: true, capBot: true }), 0, 0, 0.180),
+        ...strap(-0.105), ...strap(0.105),
+        box(0.05, 0.012, 0.012, 0, 0.232, 0.055), box(0.012, 0.03, 0.012, -0.026, 0.220, 0.055), box(0.012, 0.03, 0.012, 0.026, 0.220, 0.055),      // the loop it hangs by
+      ];
+      // every part gets its own corner of the picture: 0 body, 1 pocket, 2 webbing
+      parts.forEach((p, i) => { const uv = p.attributes.uv; for (let k = 0; k < uv.count; k++) { const u = uv.getX(k), v = uv.getY(k); if (i === 0) uv.setXY(k, 0.02 + u * 0.96, 0.52 + v * 0.46); else if (i === 1) uv.setXY(k, 0.02 + u * 0.56, 0.04 + v * 0.42); else uv.setXY(k, 0.66 + u * 0.12, 0.06 + v * 0.38); } });
+      return merge(parts);
+    });
+    const mat = texturedMat(ch, 'rucksack', (c, w, h) => {
+      let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+      c.fillStyle = '#8e1a1a'; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#5a1012'; c.fillRect(w * 0.62, h * 0.5, w * 0.38, h * 0.5);                          // webbing
+      for (let i = 0; i < 900; i++) { const v = rnd(); c.fillStyle = v < 0.5 ? 'rgba(30,2,4,0.13)' : 'rgba(255,150,130,0.07)'; c.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1); }
+      for (let i = 0; i < 26; i++) { const x = rnd() * w * 0.96, y = rnd() * h * 0.46; const g2 = c.createRadialGradient(x, y, 1, x, y, 10 + rnd() * 18); g2.addColorStop(0, i % 3 ? 'rgba(30,4,6,0.22)' : 'rgba(205,90,80,0.12)'); g2.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g2; c.fillRect(0, 0, w, h * 0.5); }
+      const shade = (x, y, ww, hh) => { const q = c.createLinearGradient(0, y, 0, y + hh); q.addColorStop(0, 'rgba(10,0,2,0.05)'); q.addColorStop(0.7, 'rgba(10,0,2,0.05)'); q.addColorStop(1, 'rgba(10,0,2,0.5)'); c.fillStyle = q; c.fillRect(x, y, ww, hh); };
+      shade(0, 0, w, h * 0.5); shade(0, h * 0.5, w * 0.6, h * 0.5);
+      const seam = (x0, y0, x1, y1) => { c.strokeStyle = 'rgba(25,2,4,0.6)'; c.lineWidth = 2; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); c.strokeStyle = 'rgba(230,160,140,0.35)'; c.lineWidth = 1; c.setLineDash([3, 2]); c.beginPath(); c.moveTo(x0 + 2, y0 + 2); c.lineTo(x1 + 2, y1 + 2); c.stroke(); c.setLineDash([]); };
+      seam(0, h * 0.13, w, h * 0.13); seam(0, h * 0.42, w, h * 0.42); for (const x of [0.24, 0.74]) seam(w * x, 0, w * x, h * 0.48);
+      c.fillStyle = '#17181a'; c.fillRect(0, h * 0.075, w, h * 0.018); c.fillRect(0, h * 0.60, w * 0.6, h * 0.018);          // zips
+      c.fillStyle = '#8c8f90'; for (let x = 0; x < w; x += 3) { c.fillRect(x, h * 0.081, 1, 2); if (x < w * 0.6) c.fillRect(x, h * 0.606, 1, 2); }
+      for (let x = w * 0.62; x < w; x += 3) { c.fillStyle = 'rgba(0,0,0,0.22)'; c.fillRect(x, h * 0.5, 1, h * 0.5); }
+    }, 1, 1, 128, { w: 256, h: 256, rough: 0.88, fallback: 0x8e1a1a });
+    if (!mat.userData.red) { mat.userData.red = true; mat.emissive = new THREE.Color(0x2a0405); mat.emissiveIntensity = 0.35; }      // still the one red thing at the end of a dark hall
+    const mesh = new THREE.Mesh(g, mat);
     mesh.name = 'rucksack';
     mesh.castShadow = true;
     ch.attach(mesh, 'back');
     items.rucksack = mesh;
   },
 
-  /** Aggie's handbag, held by its handles (rests on her lap when she sits). */
+  /** Aggie's handbag, held by its handles (rests on her lap when she sits): soft leather, a brass clasp. */
   handbag(ch, items) {
-    const g = geo('handbag', () => merge([
-      box(0.11, 0.19, 0.27, 0, -0.20, -0.03), box(0.115, 0.05, 0.275, 0, -0.105, -0.03),
-      box(0.012, 0.11, 0.012, 0, -0.05, -0.11, 0.45), box(0.012, 0.11, 0.012, 0, -0.05, 0.05, -0.45),
-    ]));
-    const mesh = new THREE.Mesh(g, colorMat(ch, 0x3a2418, { rough: 0.55 }));
+    const g = geo('handbag', () => {
+      // loft runs upwards; the bag is thin in x and long in z
+      const bag = moved(loft([[-0.300, 0.040, 0.112], [-0.292, 0.054, 0.128], [-0.24, 0.060, 0.136], [-0.17, 0.052, 0.128], [-0.12, 0.034, 0.112], [-0.095, 0.017, 0.100], [-0.088, 0.010, 0.094]], 16, { capTop: true, capBot: true, n: 3.2 }), 0, 0, -0.03);
+      const parts = [bag], tint = [0x4a2c1c], col = new THREE.Color();
+      for (const x of [-0.012, 0.012]) for (let i = 0; i < 8; i++) {                       // two arched handles
+        const a0 = PI * i / 8, a1 = PI * (i + 1) / 8, z0 = -0.03 - Math.cos(a0) * 0.062, z1 = -0.03 - Math.cos(a1) * 0.062, y0 = -0.098 + Math.sin(a0) * 0.092, y1 = -0.098 + Math.sin(a1) * 0.092;
+        parts.push(box(0.009, Math.hypot(z1 - z0, y1 - y0) + 0.004, 0.009, x, (y0 + y1) / 2, (z0 + z1) / 2, Math.atan2(z1 - z0, y1 - y0))); tint.push(0x2c1a11);
+      }
+      parts.push(box(0.030, 0.010, 0.196, 0, -0.090, -0.03)); tint.push(0x9a7a3c);                                 // the frame
+      parts.push(ball(0.012, 0.009, 0.009, 0, -0.080, -0.022, 0, 0, 0, 6, 5), ball(0.012, 0.009, 0.009, 0, -0.080, -0.038, 0, 0, 0, 6, 5)); tint.push(0xb08c48, 0xb08c48);
+      parts.forEach((p, i) => {
+        const P = p.attributes.position, c = new Float32Array(P.count * 3);
+        for (let k = 0; k < P.count; k++) { col.setHex(tint[i]); const y = P.getY(k), z = P.getZ(k); if (!i) col.multiplyScalar(0.62 + 0.42 * Math.min(1, Math.max(0, (y + 0.30) / 0.13)) + 0.12 * Math.sin(z * 70 + y * 40)); col.toArray(c, k * 3); }
+        p.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      });
+      return mergeColored(parts);
+    });
+    const mesh = new THREE.Mesh(g, colorMat(ch, 0xffffff, { rough: 0.5, vertexColors: true }));
     mesh.name = 'handbag';
     ch.attach(mesh, 'handL');
     items.handbag = mesh;
@@ -697,6 +761,159 @@ function mergeColored(list) {
   return out;
 }
 
+/* ----------------------------------------------------------------- covers */
+
+/** Blanket, sheet and pillow in one picture: a cellular hospital blanket on the left, cotton on the right. */
+function linenMat(ch) {
+  return texturedMat(ch, 'linen', (g, w, h) => {
+    const px = g.createImageData(w, h), d = px.data;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4, n = (Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1, half = w / 2;
+      let r, q, b;
+      if (x < half) {                                      // holes in rows, every second row moved over by half
+        const cy = y / 8, cx = x / 8 + (Math.floor(cy) & 1 ? 0.5 : 0), u = cx - Math.floor(cx) - 0.5, v = cy - Math.floor(cy) - 0.5;
+        const hole = Math.exp(-(u * u + v * v) * 26), rib = 0.5 + 0.5 * Math.cos(v * Math.PI * 2), m = 1 - 0.34 * hole - 0.07 * rib + 0.05 * n;
+        r = 112 * m; q = 138 * m; b = 150 * m;
+      } else {
+        const m = 1 + 0.03 * n + 0.012 * Math.sin(x * 2.1) + 0.012 * Math.sin(y * 2.3);
+        r = 206 * m; q = 207 * m; b = 198 * m;
+      }
+      d[i] = r; d[i + 1] = q; d[i + 2] = b; d[i + 3] = 255;
+    }
+    g.putImageData(px, 0, 0);
+  }, 1, 1, 256, { side: THREE.DoubleSide, fallback: 0x9fb4b2, rough: 0.95 });
+}
+
+events.on('warmup', ({ set } = {}) => {
+  if (!set) return;
+  const low = (G.render?.getQuality?.() || G.settings?.quality) === 'low', g = new THREE.PlaneGeometry(0.01, 0.01);
+  const linen = linenMat(low ? { _skin: { isMeshLambertMaterial: true } } : null);
+  // (as they will be drawn: actors.js gives everything a patient has a faint light of its own, through the same picture)
+  for (const side of [THREE.DoubleSide, THREE.FrontSide]) {
+    const m = linen.clone(); m.side = side; m.emissive.set(0x000000); m.emissiveMap = m.map;
+    const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; set.add(mesh);
+  }
+});
+
+const NX = 27, NZ = 40, HALF = 0.455;
+/**
+ * The covers of one patient: a cloth of NX × NZ points laid over the body as it lies (its own skinned vertices), so that
+ * knees, feet and hands show through and nothing pokes out. Changing pose moves the cloth over in half a second.
+ */
+function makeDrape(ch, sheet) {
+  const H = ch.height, foot = -H / 2 - 0.13, cloth = NX * (NZ + 1), pillow = 3 * 2 * 11 * 9, N = cloth + pillow;
+  const now = new Float32Array(N * 3), goal = new Float32Array(N * 3), uv = new Float32Array(N * 2), idx = [];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(now, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX - 1; i++) { const a = j * NX + i, b = a + 1, c = a + NX, e = c + 1; idx.push(a, c, b, b, c, e); }
+  for (let p = 0; p < 3; p++) for (let f = 0; f < 2; f++) for (let j = 0; j < 8; j++) for (let i = 0; i < 10; i++) {
+    const o = cloth + (p * 2 + f) * 99, a = o + j * 11 + i, b = a + 1, c = a + 11, e = c + 1;
+    if (f) idx.push(a, c, b, b, c, e); else idx.push(a, b, c, b, e, c);
+  }
+  g.setIndex(idx);
+  const mesh = new THREE.Mesh(g, linenMat(ch));
+  mesh.name = 'covers'; mesh.castShadow = false; mesh.receiveShadow = true; mesh.visible = false; mesh.raycast = () => {};
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.3, 0), 1.5);
+  ch.group.add(mesh);
+  const cache = new Map(), v = new THREE.Vector3(), m4 = new THREE.Matrix4(), inv = new THREE.Matrix4();
+  let moving = 0, first = true;
+
+  function lay(pose, kind) {
+    const P = BED_POSES[pose] || {}, out = new Float32Array(N * 3), h = new Float32Array(NX * NZ), b = ch.body, geo = b.mesh.geometry;
+    const hip = ch.bones.hips.position.z;
+    const top = kind === 'lap' ? hip + 0.235 * ch.m.k / 1.72 : kind === 'mound' ? H * 0.27 : H * 0.235;
+    const names = b.data.bones, on = (S) => { const a = P['arm' + S]; return !!a; };
+    const skip = names.map((n) => { const S = n.slice(-1); return /^(head|neck|eye)/.test(n) || (/^(shoulder|elbow|foreTw|hand|th[AB]|in[AB]|mi[AB]|ri[AB]|pi[AB])/.test(n) && on(S)); });
+    const si = geo.attributes.skinIndex, dz = (top - foot) / (NZ - 1), dx = 2 * HALF / (NX - 1);
+    ch.group.updateMatrixWorld(true); inv.copy(ch.group.matrixWorld).invert();
+    b.skeleton.update();
+    for (let i = 0; i < b.data.body.n; i++) {
+      if (skip[si.getX(i)]) continue;
+      b.mesh.getVertexPosition(i, v);
+      const jz = Math.round((v.z - foot) / dz), ix = Math.round((v.x + HALF) / dx);
+      if (jz < 0 || jz >= NZ || ix < 1 || ix >= NX - 1) continue;
+      const c = jz * NX + ix; if (v.y > h[c]) h[c] = v.y;
+    }
+    // cloth has thickness, does not go into holes, and hangs in a line between two high places
+    let a = h.slice();
+    const at = (A, j, i) => A[Math.max(0, Math.min(NZ - 1, j)) * NX + Math.max(0, Math.min(NX - 1, i))];
+    for (let j = 0; j < NZ; j++) for (let i = 1; i < NX - 1; i++) { let t = 0; for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) t = Math.max(t, at(h, j + y, i + x) - 0.012 * (x * x + y * y)); a[j * NX + i] = t; }
+    for (let r = 0; r < 26; r++) {
+      const s = a.slice();
+      for (let j = 0; j < NZ; j++) for (let i = 1; i < NX - 1; i++) {
+        const e = (at(s, j - 1, i) + at(s, j + 1, i) + at(s, j, i - 1) + at(s, j, i + 1)) / 4;
+        a[j * NX + i] = r < 22 ? Math.max(a[j * NX + i], e - 0.0035) : Math.max(h[j * NX + i], s[j * NX + i] * 0.5 + e * 0.5);
+      }
+    }
+    const sd = ch.seed;
+    for (let j = 0; j <= NZ; j++) for (let i = 0; i < NX; i++) {
+      const c = (j * NX + i) * 3, J = Math.min(j, NZ - 1), u = i / (NX - 1) * 2 - 1, z = foot + J * dz, up = a[J * NX + i];
+      const edge = Math.min(1, (1 - Math.abs(u)) * 5), lift = Math.min(1, up * 9);
+      const fold = (Math.sin(u * 7 + z * 9 + sd + 1.5 * Math.sin(z * 5 + sd)) * 0.5 + Math.sin(u * 15 - z * 13 + sd * 2) * 0.3 + Math.sin(z * 31 + u * 5 + Math.sin(u * 9) * 2) * 0.2) * 0.0075;
+      const cuff = top - z < 0.15 ? 0.006 : 0;
+      out[c] = u * HALF; out[c + 1] = Math.max(0.032, up + 0.013 + (fold + 0.004) * edge * lift + cuff * edge); out[c + 2] = z + (J === NZ - 1 ? 0.012 * Math.sin(u * 11 + sd) * lift : 0);
+      if (j === NZ) { out[c + 1] = Math.max(0.0, out[c + 1] - 0.045); out[c + 2] -= 0.012; }                      // the edge turned under
+    }
+    // pillows: behind the shoulders, behind the head, and one underneath the two; none when lying flat (the bed has its own)
+    for (let p = 0; p < 3; p++) for (let f = 0; f < 2; f++) for (let j = 0; j < 9; j++) for (let i = 0; i < 11; i++) {
+      const c = (cloth + (p * 2 + f) * 99 + j * 11 + i) * 3, x = i / 5 - 1, y = j / 4 - 1;
+      if (kind !== 'lap') { out[c] = 0; out[c + 1] = -0.02; out[c + 2] = H * 0.42; continue; }
+      const t = Math.pow(Math.max(0, (1 - x * x) * (1 - y * y)), 0.5), pin = 1 - 0.07 * (1 - x * x) * y * y, cr = 1 - 0.17 * x * x * y * y;     // (corners drawn in, a full middle)
+      const th = p === 1 ? 0.115 : 0.125, dent = p < 2 && f === 0 ? 0.062 * Math.exp(-(x * x * 7 + y * y * 3)) : 0;
+      v.set(x * 0.325 * cr * (1 - 0.06 * (1 - y * y)), y * 0.215 * pin * cr, (f ? 1 : -1) * th * t + dent * t + 0.009 * Math.sin(x * 8 + y * 5 + p * 2 + sd) * (0.35 + 0.65 * t)
+        + 0.045 * x * x + 0.075 * Math.max(0, y) * Math.max(0, y) + 0.02 * x * y);                                   // sagging: the sides and the top edge fall back
+      const bone = p === 0 ? ch.bones.chest : p === 1 ? ch.bones.head : ch.bones.chest;
+      m4.multiplyMatrices(inv, bone.matrixWorld);
+      const off = p === 0 ? [0, -0.01, 0.175] : p === 1 ? [0.012, -0.035, 0.195] : [0, -0.13, 0.36];
+      v.x += off[0]; v.y += off[1]; v.z += off[2]; v.applyMatrix4(m4);
+      out[c] = v.x; out[c + 1] = Math.max(0.004, v.y); out[c + 2] = v.z;
+    }
+    return { pos: out, h: a, top, dz, dx };
+  }
+  function paint(L) {
+    // texture: 16 × 32 blanket cells of 11 mm, square on the cloth: folded over every five columns (on a column, or the
+    // weave smears), and along the bed by the length of the cloth itself, so that slopes do not pull it into dashes; the
+    // turned-back sheet at the top (or all of it) is cotton
+    for (let i = 0; i < NX; i++) {
+      let run = 0;
+      for (let j = 0; j <= NZ; j++) {
+        const n = j * NX + i, c = n * 2, J = Math.min(j, NZ - 1), s = sheet || L.top - (foot + J * L.dz) < 0.15;
+        if (j) run += Math.min(0.09, Math.hypot(L.pos[n * 3 + 1] - L.pos[(n - NX) * 3 + 1], L.pos[n * 3 + 2] - L.pos[(n - NX) * 3 + 2]));
+        uv[c] = s ? 0.55 + 0.4 * i / (NX - 1) : 0.01 + 0.48 * Math.abs((((i + 2) / 5) % 2) - 1); uv[c + 1] = run * 2.84;
+      }
+    }
+    for (let i = cloth; i < N; i++) { const n = i - cloth; uv[i * 2] = 0.55 + 0.4 * (n % 11) / 10; uv[i * 2 + 1] = 0.1 + 0.8 * ((n / 11 | 0) % 9) / 8; }
+    g.attributes.uv.needsUpdate = true;
+  }
+  let L = null;
+  return {
+    mesh,
+    cover(pose, kind) {
+      if (!pose || !kind) { mesh.visible = false; ch._cover = null; first = true; return; }
+      ch._cover = null;
+      let c = cache.get(pose);
+      if (!c) { ch._settle(() => { c = lay(pose, kind); }); if (!c) return; cache.set(pose, c); }
+      L = c; goal.set(c.pos); paint(c);
+      ch._cover = (x, z) => {
+        const j = Math.max(0, Math.min(NZ - 1, Math.round((z - foot) / L.dz))), i = Math.max(0, Math.min(NX - 1, Math.round((x + HALF) / L.dx)));
+        return L.h[j * NX + i] + 0.013;
+      };
+      if (first) { now.set(goal); g.attributes.position.needsUpdate = true; g.computeVertexNormals(); moving = 0; first = false; } else moving = 1;
+      mesh.visible = true;
+    },
+    step(k, breath) {
+      mesh.scale.y = 1 + breath * 0.45;
+      if (!moving || !mesh.visible) return;
+      let far = 0;
+      for (let i = 0; i < now.length; i++) { const d = goal[i] - now[i]; now[i] += d * k; if (d > far) far = d; else if (-d > far) far = -d; }
+      if (far < 0.0015) { now.set(goal); moving = 0; }
+      g.attributes.position.needsUpdate = true; g.computeVertexNormals();
+    },
+    dispose() { g.dispose(); mesh.removeFromParent(); },
+  };
+}
+
 /* ------------------------------------------------------------------ poses */
 
 const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0), AZ = new THREE.Vector3(0, 0, 1);
@@ -709,18 +926,59 @@ function armQuat(out, side, flex, abd, twist) {
 }
 
 // arm: [flex, abd, twist, elbow] (right-hand numbers; mirrored for the left)
-const REST_LAP = [0.30, 0.16, 0.25, 0.62];
+// or a place for the wrist: { at: [out, up, ahead] from the chest pivot in body units, f: where the fingers point, t: where the
+// thumb points, p: where the elbow goes } (x mirrored for the left; `lap: true` = up from the mattress and down the bed from the hips, on the covers or, with `over`, wherever `at` says)
+const REST_LAP = { lap: true, at: [0.105, 0.215, -0.035], f: [-0.72, -0.10, -0.62], t: [-0.62, 0.25, 0.72], p: [1, -0.7, 0.5], fingers: 'relax' };
+const DEAD = { lap: true, at: [0.19, 0.185, -0.03], f: [-0.10, -0.12, -1], t: [-1, 0.0, 0.1], p: [1, -0.6, 0.4], fingers: 'relax' };
+const EDGE = { at: [0.186, 0.045, -0.225], f: [-0.62, 0.55, -0.55], t: [-0.42, 0.55, 0.72], p: [0.75, -1, 0.35] };
+const SHOW = { at: [0.085, -0.035, -0.300], f: [-0.10, 1, -0.05], t: [-1, -0.08, 0.05], p: [0.7, -1, 0.3], fingers: 'plate' };
+const OVER = { lap: true, at: [0.165, 0.185, 0.045], f: [-0.10, -0.10, -1], t: [-1, 0.0, 0.1], p: [0.6, -0.5, 0.3], fingers: 'relax' };
 /** Poses for a patient in bed. raise = how far the torso is propped up; arms null = wherever the animation has them (under the covers). */
 export const BED_POSES = {
-  sleep: { anim: 'lie', raise: 0, cover: 'chest' },
+  sleep: { anim: 'lie', raise: 0, cover: 'chest', asleep: true },
   hand_out: { anim: 'lie', raise: 0, cover: 'chest', armR: [0.42, 0.14, 1.45, 1.32] },
   sit_up: { anim: 'lie', raise: 1, cover: 'lap', armR: REST_LAP, armL: REST_LAP },
   wave: { anim: 'lie', raise: 1, cover: 'lap', armR: 'wave', armL: REST_LAP },
-  read: { anim: 'lie', raise: 1, cover: 'lap', armR: [0.80, 0.30, -0.35, 1.28], armL: [0.80, 0.30, -0.35, 1.28], item: 'paper' },
-  pad: { anim: 'lie', raise: 1, cover: 'lap', armR: [1.18, 0.10, -0.2, 0.22], armL: [0.22, 0.26, 0.3, 0.42], item: 'pad' },
-  vent: { anim: 'lie', raise: 0, cover: 'chest', vent: true },
+  read: { anim: 'lie', raise: 1, cover: 'lap', armR: EDGE, armL: EDGE, fingers: 'pinch', item: 'paper' },
+  pad: { anim: 'lie', raise: 1, cover: 'lap', armR: SHOW, armL: DEAD, item: 'pad' },
+  vent: { anim: 'lie', raise: 0, cover: 'chest', vent: true, armR: OVER, armL: OVER },
   face_wall: { anim: 'lie_side', raise: 0, cover: 'mound', armR: [0.75, 0.0, 0.3, 2.0], armL: [0.65, -0.05, 0.4, 1.8] },
 };
+
+const _T = new THREE.Vector3(), _P = new THREE.Vector3(), _D = new THREE.Vector3(), _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3();
+const _A = new THREE.Vector3(), _B = new THREE.Vector3(), _mm = new THREE.Matrix4(), _mc = new THREE.Matrix4(), qs = new THREE.Quaternion(), qe = new THREE.Quaternion(), qh = new THREE.Quaternion();
+const basis = (out, y, z) => { _X.crossVectors(y, z).normalize(); _Z.crossVectors(_X, y).normalize(); return out.setFromRotationMatrix(_mm.makeBasis(_X, y, _Z)); };
+/** One arm to a place: shoulder, elbow and wrist follow from where the hand is and how it is turned. */
+function armTo(ch, side, S, w) {
+  const b = ch.bones, m = ch.m, k = m.k, s = side > 0 ? 'R' : 'L';
+  const vec = (out, a) => out.set(a[0] * side, a[1], a[2]);
+  vec(_T, S.at).multiplyScalar(k); vec(_P, S.p); vec(_A, S.f).normalize(); vec(_B, S.t);
+  if (S.lap) {                                            // from the mattress into the chest's own space
+    if (ch._cover && !S.over) _T.y = ch._cover(_T.x, b.hips.position.z - (S.at[2] + 0.04) * k) + 0.030; else _T.y = S.at[1] * k;
+    _T.z = b.hips.position.z - S.at[2] * k;
+    _mc.compose(b.hips.position, b.hips.quaternion, ONE);
+    for (const n of ['spine', 'chest']) _mc.multiply(_mm.compose(b[n].position, b[n].quaternion, ONE));
+    _mc.invert(); _T.applyMatrix4(_mc);
+    for (const v of [_P, _A, _B]) v.transformDirection(_mc);
+  }
+  const sh = b['shoulder' + s], up = m.upper, fo = m.fore;
+  _D.copy(_T).sub(sh.position);
+  const d = Math.min(Math.max(_D.length(), 0.1), (up + fo) * 0.995); _D.normalize();
+  _P.addScaledVector(_D, -_P.dot(_D)).normalize();
+  const c = Math.min(1, Math.max(-1, (up * up + d * d - fo * fo) / (2 * up * d))), sn = Math.sqrt(1 - c * c);
+  const E = _hv.copy(_D).multiplyScalar(up * c).addScaledVector(_P, up * sn);                       // the elbow, from the shoulder
+  const F = _hf.copy(_D).multiplyScalar(d).sub(E).normalize();                                       // along the forearm
+  _Y.copy(E).normalize().negate();
+  basis(qs, _Y, _D.copy(F).negate());                                                                // it bends toward its own -Z
+  qe.copy(qs).invert(); F.applyQuaternion(qe); qe.setFromAxisAngle(AX, Math.atan2(-F.z, -F.y));
+  basis(qh, _Y.copy(_A).negate(), _D.copy(_B).negate());
+  qt.copy(qs).multiply(qe).invert(); qh.premultiply(qt);
+  // the turning of the hand belongs to the forearm, the bending to the wrist
+  const l = Math.hypot(qh.y, qh.w) || 1; qt.set(0, qh.y / l, 0, qh.w / l); if (qt.w < 0) qt.set(0, -qt.y, 0, -qt.w);
+  qe.multiply(qt); qh.premultiply(qt.invert());
+  sh.quaternion.slerp(qs, w); b['elbow' + s].quaternion.slerp(qe, w); b['hand' + s].quaternion.slerp(qh, w);
+}
+const ONE = new THREE.Vector3(1, 1, 1);
 
 function makePoser(actor) {
   const st = {
@@ -736,7 +994,7 @@ function makePoser(actor) {
 
     /* ---- in bed ---- */
     const raiseT = P ? P.raise : 0;
-    st.raise += (raiseT - st.raise) * k;
+    st.raise += (raiseT - st.raise) * k; ch._prop = st.raise > 0.003 ? st.raise : 0;
     if (st.raise > 0.003) {
       const r = st.raise;
       b.spine.quaternion.multiply(qa.setFromAxisAngle(AX, -0.46 * r));
@@ -746,8 +1004,15 @@ function makePoser(actor) {
     }
     for (const side of [1, -1]) {
       const spec = P ? (side > 0 ? P.armR : P.armL) : null;
-      const cur = side > 0 ? st.R : st.L;
+      const cur = side > 0 ? st.R : st.L, H = side > 0 ? 'R' : 'L';
       let w = side > 0 ? st.wR : st.wL;
+      // a place for the hand (or the tail of one that is being left)
+      const place = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec : null;
+      let g = st['g' + H] || 0;
+      if (place) st['at' + H] = place;
+      g += ((place ? 1 : 0) - g) * k; st['g' + H] = g;
+      if (ch.body) ch.body.handSet[H] = place ? P.fingers || place.fingers || null : null;
+      if (place) { w += (0 - w) * k; if (side > 0) st.wR = w; else st.wL = w; if (g > 0.01) armTo(ch, side, place, g); continue; }
       let tgt = spec;
       if (spec === 'wave') {
         // upper arm out and up, forearm rocking from the elbow
@@ -762,7 +1027,9 @@ function makePoser(actor) {
         sh.quaternion.slerp(qa, w);
         el.quaternion.slerp(qb.setFromAxisAngle(AX, cur[3]), w);
       }
+      if (g > 0.01 && st['at' + H]) armTo(ch, side, st['at' + H], g);
     }
+    if (actor._drape) actor._drape.step(k, P && P.vent ? 0 : ch._chest && ch._chestZ ? ch._chest.scale.z / ch._chestZ - 1 : 0);
     if (P && P.vent && ch._chest) {
       // the machine breathes for him: a quick rise, a held top, a fall, a pause — every 4 s
       const u = (t % 4) / 4;
@@ -770,6 +1037,7 @@ function makePoser(actor) {
       const e = v * v * (3 - 2 * v);
       ch._chest.scale.z = (ch._chestZ || ch._chest.scale.z) * (1 + 0.085 * e);
       b.chest.quaternion.multiply(qa.setFromAxisAngle(AX, 0.03 * e));
+      if (actor._drape) actor._drape.mesh.scale.y = 1 + 0.045 * e;
     }
     if (actor.bedPose && actor.headTurn) {
       st.head += (actor.headTurn - st.head) * k;
@@ -796,6 +1064,18 @@ function makePoser(actor) {
         el.quaternion.slerp(qb.setFromAxisAngle(AX, 0.62), st.pockets);
         hd.quaternion.slerp(qb.setFromAxisAngle(AX, 0.2), st.pockets);
       }
+    }
+
+    /* ---- the handbag: from her hand to her lap, upright between her arms, when she sits down ---- */
+    const bag = actor.items.handbag;
+    if (bag) {
+      const sit = ch.anim === 'sit' && !actor.bedPose;
+      if (sit !== !!bag.userData.lap) {
+        bag.userData.lap = sit;
+        if (sit) { bag.userData.hand = [bag.parent, bag.position.clone(), bag.quaternion.clone()]; ch.group.add(bag); bag.rotation.set(-0.16, PI / 2, 0, 'YXZ'); }
+        else { const [p, at, q] = bag.userData.hand; p.add(bag); bag.position.copy(at); bag.quaternion.copy(q); }
+      }
+      if (sit) bag.position.set(b.hips.position.x + 0.03, b.hips.position.y + 0.375, b.hips.position.z - 0.235);
     }
 
     /* ---- glasses: brighter when he faces you, and when your torch is on him ---- */
@@ -830,6 +1110,15 @@ function dress(ch, key, items = {}) {
   return items;
 }
 
+/** The real body and the face this person has when nothing is said about it. */
+function bringUp(ch, key, items) {
+  const { meta } = CAST[key];
+  if (meta.slack) { ch.slack = 1; ch.slackSide = meta.slack === 'left' ? -1 : 1; }
+  ch.baseFace = meta.face || 'neutral';
+  ch.setFace(ch.baseFace, 1, 0);
+  dressPerson(ch, key, items, () => { if (ch._onBody) ch._onBody(); });
+}
+
 function resolveKey(id, variant) {
   id = String(id);
   if (variant && CAST[id + '_' + variant]) return id + '_' + variant;
@@ -844,7 +1133,8 @@ export function makeCastCharacter(key) {
   if (!def) { console.warn('[cast] unknown cast member "' + key + '"'); return makeCharacter({ id: key }); }
   const { meta, ...spec } = def;
   const ch = makeCharacter({ id: meta.base, ...spec });
-  ch.userData = { items: dress(ch, key) };
+  ch.userData = { items: dress(ch, key), key };
+  bringUp(ch, key, ch.userData.items);
   return ch;
 }
 
@@ -874,6 +1164,7 @@ export function spawnCast(id, variant = null, anchor = null) {
 
   const ch = makeCharacter({ id: base, ...spec });
   const items = dress(ch, key);
+  bringUp(ch, key, items);
   const actor = actors.spawn(base, ch, null);
   actor.variant = key;
   actor.items = items;
@@ -898,22 +1189,41 @@ export function spawnCast(id, variant = null, anchor = null) {
     const bd = items.bedding;
     if (bd) for (const k in bd) bd[k].visible = k === cover;
     // what the covers hide is not drawn at all (about ten draw calls per patient)
+    if (ch.body && bd) {                      // the real body gets real covers, laid over it as it lies there
+      if (!actor._drape) { actor._drape = makeDrape(ch, !!meta.sheet); ch._onUndress = () => { if (actor._drape) actor._drape.dispose(); actor._drape = null; }; }
+      actor._drape.cover(cover ? actor.bedPose : null, cover);
+      if (cover) bd[cover].visible = false;
+    }
     legMeshes.forEach((mesh, i) => { mesh.visible = cover && bd ? false : legsWere[i]; });
+    ch._legsHidden = !!(cover && bd);
+    if (ch.body) ch.body.setPart('legs', !ch._legsHidden);
+  };
+  ch._onBody = () => { if (actor.bedPose) showBedding((BED_POSES[actor.bedPose] || {}).cover); };
+  /** What the covers have to lie on: the body in its final pose, whatever is still moving. */
+  ch._settle = (fn) => {
+    const was = JSON.stringify(actor._castPose), turn = actor.headTurn;
+    actor._castPose.init = false;
+    const seen = ch.group.visible; ch.group.visible = true;       // (a hidden figure is not posed: without this the propping-up would be added twice)
+    try { ch.update(1e-4); actor.postPose(ch, 1, 0); fn(); } catch (err) { console.warn('[cast] covers', err); }
+    ch.group.visible = seen;
+    Object.assign(actor._castPose, JSON.parse(was)); actor.headTurn = turn;
   };
   /** Change the pose of a patient who is in bed. */
   actor.setBedPose = (name) => {
     const P = BED_POSES[name];
     if (!P) { console.warn('[cast] unknown bed pose "' + name + '"'); return actor; }
+    const was = actor.bedPose;
     actor.bedPose = name;
     actor.setAnim(P.anim, { fade: 0 });
+    ch.setFace(P.asleep || meta.asleep ? 'asleep' : ch.baseFace, 1, was ? 0.5 : 0);
     showBedding(P.cover);
     if (items.paper) items.paper.visible = P.item === 'paper';
     if (items.pad) items.pad.visible = P.item === 'pad';
     if (items.paper && P.item === 'paper') {
       // up in front of the face, top edge tipped toward her
       const m = ch.m;
-      items.paper.position.set(0, m.shY + 0.05 * m.k, -0.235 * m.k);
-      items.paper.rotation.set(-0.30, 0, 0);
+      items.paper.position.set(0, 0.115 * m.k, -0.262 * m.k);
+      items.paper.rotation.set(-0.22, 0, 0);
     }
     return actor;
   };
@@ -927,6 +1237,7 @@ export function spawnCast(id, variant = null, anchor = null) {
   /** Up and about again. */
   actor.outOfBed = (where = null) => {
     actor.bedPose = null;
+    ch.setFace(ch.baseFace, 1, 0);
     showBedding(null);
     if (items.paper) items.paper.visible = false;
     if (items.pad) items.pad.visible = false;

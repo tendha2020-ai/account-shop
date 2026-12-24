@@ -428,6 +428,7 @@ export function initRemote() {
   }
   /** Merged body on / off: the parts are hidden while it draws (the far-detail cut applies to the parts only). */
   function setMerged(av, on) {
+    if (av.character && av.character.body) on = false;      // the real body is already one mesh (people.js)
     if (!av.mg || av.merged === on) return;
     av.merged = on;
     if (!on) av.far = false;
@@ -622,7 +623,7 @@ export function initRemote() {
         if (av.stepIdx !== null && idx !== av.stepIdx) {
           const p = G.player;
           const d = p ? Math.hypot(p.pos.x - av.x, p.pos.z - av.z) : 99;
-          if (d < 22) { try { audio.play('step_npc', { pos: _v.set(av.x, 0.05, av.z), volume: character.anim === 'run' ? 0.85 : 0.6 }); } catch { /* no audio */ } }
+          if (d < 22) { try { audio.step('peer', { pos: _v.set(av.x, 0.05, av.z), foot: idx & 1 ? 'R' : 'L', gait: character.anim === 'run' ? 'run' : 'walk', volume: character.anim === 'run' ? 0.85 : 0.6 }); } catch { /* no audio */ } }
         }
         av.stepIdx = idx;
       } else av.stepIdx = null;
@@ -747,13 +748,14 @@ export function initRemote() {
     remoteCount = views.length;
     for (const av of avatars) av.used = false;
     if (views.length) {
-      const bed9 = localSeatId() === 'bed9' || views.some((v) => v.seat === 'bed9');
+      const inBed = (s) => s === 'bed9' || s === 'ride', bed9 = inBed(localSeatId()) || views.some((v) => inBed(v.seat));      // (everybody rides the same bed)
       for (let i = 0; i < views.length; i++) {
         const r = views[i];
         const slot = viewSlot(r, i);
         const av = avatarFor(r.id || ('peer' + i), slot);
         if (!av) continue;
         av.used = true;
+        if (av.character && av.character.wearSlot) av.character.wearSlot(slot);
         setMerged(av, views.length >= MERGE_FROM);
         stepAvatar(av, r, shouldHide(r, slot, views, bed9), dt);
       }

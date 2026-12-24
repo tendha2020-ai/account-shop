@@ -1,8 +1,9 @@
 // nights/night5.js — FRIDAY, up to the walk to Room 9 (design spec D "NIGHT 5", E5-01..07, lines N5-01..15; peak 10).
-// One patient, no jobs, a mint for the road. Gideon stands exactly where he stood on Monday; Mr. Okoro grabs your
-// wrist and writes GO HOME; Aggie's bed is stripped and her glasses go in the drawer with the others; the fridge
-// counts eight and the tray has already gone; then the ward goes quiet and you find Dani in the staff room, without
-// her cardigan, and she says "You first."
+// One patient, no jobs, a mint for the road. Gideon stands exactly where he stood on Monday; Aggie's bed is already
+// stripped; the fridge stands open at eight; fifteen seconds of nothing at all. Mr. Okoro grabs your wrist and writes
+// GO HOME. Then three things to look at, in any order, and any two are enough: her locker, the drawer the others'
+// things went into, the folder with your name on it. Then you find Dani in the staff room, without her cardigan
+// (it can be given back to her), and she says "You first."
 //
 // THE HAND-OFF (CONTRACT4 "Night 5 hand-off"). After N5-15 this file imports ./night5_room.js and awaits
 // room.walkIn(ctx); that module owns everything from the first step of the walk (marks n5:walk, n5:inside, n5:chase)
@@ -23,7 +24,10 @@ import * as TEXT from '../text.js';
 import { BEDS } from '../leveldata.js';
 import { BED_POSES } from '../cast.js';
 import { vibrate } from '../input.js';
-import { ritual, okoroWrites, lockerTop } from './common.js';
+import { ritual, okoroWrites, lockerTop, fridgeDone } from './common.js';
+import { cue, face, handTo, holdBeat, inHand, key } from './stage.js';
+
+const MUSTARD = 0xb98a2c;
 
 const { OBJ, PROMPTS } = TEXT;
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
@@ -69,12 +73,10 @@ export async function run(ctx) {
   // the review folder on the treatment-room counter (DOC-18 + DOC-19, optional, one interaction off the path)
   const folder = ctx.prop('folder', { at: 'treat_counter', y: 0.9, rot: W + 0.15, opts: { label: 'REVIEW' } });
   const folderAt = folder ? ctx.pos(folder, 0.95) : ctx.pos('treat_counter', 0.95);
-  if (folderAt) {
-    ctx.tap({
-      id: 'n5_read_folder', at: folderAt, prompt: PROMPTS.read, priority: 1, radius: 1.9, angle: 0.4, once: false,
-      onUse: () => { ctx.doc(folderDoc()); },
-    });
-  }
+  // the count has been done: the fridge stands open, eight in it, and nobody is being asked to sign
+  fridgeDone(ctx, 8, { open: true });
+  { const b6 = ctx.api('bed6'); if (b6 && b6.setState) b6.setState('stripped'); }        // no stripping, tonight. Somebody has
+  ctx.prop('linen_bags', { at: { x: 43.3, z: 11.4 }, rot: W, opts: { count: 1 } });
 
   // Gideon at the station counter with the linen trolley, humming — exactly where he stood on Monday
   const gideon = ctx.spawn('gideon', null, 'gideon_station');
@@ -127,6 +129,10 @@ export async function run(ctx) {
     ],
   });
 
+  // nothing. No list, no bell, no arrow: fifteen seconds of a quiet ward with nobody in it
+  ctx.objective(null); ctx.waypoint(null);
+  await ctx.until(() => p.room === 'bay_b', ctx.skipping ? 0 : 15);
+
   /* ------------------------------------------------------------------ E5-04: Black lid: Bed 4 — obs, the wrist, GO HOME */
   ctx.mark('n5:blacklid', { at: 'h_b' });
   const monitorAt = ['monitor_bed4', 'bed4_monitor'];
@@ -170,10 +176,9 @@ export async function run(ctx) {
     if (unseen) ctx.wheelchair(null);                // (a player who stares at it the whole shift keeps it)
   })();
 
-  /* ------------------------------------------------------------------ E5-05: Strip Bed 6; her things to the drawer */
+  /* ------------------------------------------------------------------ E5-05 / 06: no jobs. Three things to look at */
   ctx.mark('n5:strip', { at: 'h_c' });
-  const bedAt = ctx.pos(['bed6', 'bed6_side'], 0.85) || V(42, 0.85, 8.4);
-  ctx.objective(OBJ.stripBed(6), bedAt);
+  ctx.objective(null);
   // Dani leaves the station while you are at the far end: she is in the staff room when you look for her
   const daniGoes = (async () => {
     if (!dani) return;
@@ -185,51 +190,60 @@ export async function run(ctx) {
     dani.autoLook = false;
     ctx.door('d_staff', { open: false, by: 'dani' });
   })();
-  await ctx.tap({ id: 'n5_strip_bed6', at: bedAt, prompt: PROMPTS.stripBed, hold: 3, y: 0.85, radius: 2.5, lamp: 'bed6' });
-  ctx.sound('cloth', { pos: bedAt, volume: 0.9 });
-  { const b = ctx.api('bed6'); if (b && b.setState) b.setState('stripped'); }
-  { const cur = ctx.api('curtain_bed6'); if (cur && cur.rustle) cur.rustle(1); }
-  // the bag goes in the far corner by the foot of the bed, and only once you are clear of that spot: never on top of you
-  // (at 43.3, 9.6 it boxed a player standing on the wall side of the bed in against the bed and the wall)
-  ctx.until(() => Math.hypot(p.pos.x - 43.3, p.pos.z - 11.4) > 1.4, 600).then((ok) => {
-    if (ok !== false && !ctx.scope.cancelled) ctx.prop('linen_bags', { at: { x: 43.3, z: 11.4 }, rot: W, opts: { count: 1 } });
-  }).catch(() => { /* night ended */ });
-
   ctx.mark('n5:things', { at: 'bed6_side' });
+  /*
+   * Nobody asks you to do anything. Her glasses, still on her locker, and what she wrote in the margin; the bottom
+   * drawer; the folder by the open fridge. Any two of them, in any order, or two and a half minutes of nothing at all.
+   */
+  ctx.light('BC2', true, { intensity: 0.6 });                        // the lamp over a stripped bed, left on
+  let looked = 0;
+  const targets = new Map();
+  const arrows = () => ctx.waypoints([...targets.values()]);
+  const thing = (id, at, prompt, opts, see) => {
+    targets.set(id, at);
+    (async () => {
+      await ctx.tap({ id, at, prompt, radius: 2.3, ...opts });
+      targets.delete(id); arrows();
+      await see();
+      looked++;
+    })();
+  };
   const lockerAt = top6 ? V(top6.x, top6.y + 0.08, top6.z) : ctx.pos(['locker_bed6', 'bed6_locker'], 0.9);
-  ctx.objective(OBJ.aggieThings, lockerAt);
-  await ctx.tap({ id: 'n5_locker_bed6', at: lockerAt, prompt: PROMPTS.take, radius: 2.3 });
-  ctx.sound('locker_open', { pos: lockerAt, volume: 0.6 });
-  ctx.sound('pickup');
-  if (glasses) ctx.hold(glasses);
-  ctx.item('glasses', true);
-  ctx.say('N5-10', { wait: false });
-  // the crossword stays on the locker, open at the margin
-  if (crossword && top6) {
-    ctx.tap({ id: 'n5_read_crossword', at: V(top6.x + 0.1, top6.y + 0.05, top6.z - 0.02), prompt: PROMPTS.read, priority: 2, radius: 1.9, angle: 0.4, once: false, onUse: () => { ctx.doc('DOC-11'); } });
-  }
   const drawerAt = ctx.pos(['drawer_unit', 'drawer'], 0.7) || V(12, 0.7, 12.0);
   drawerAt.y = 0.7;
-  ctx.objective(OBJ.aggieThings, drawerAt);
-  await ctx.tap({ id: 'n5_drawer', at: drawerAt, prompt: PROMPTS.putInDrawer, radius: 2.3 });
   const drawer = ctx.api('drawer_unit');
-  if (drawer && drawer.setOpen) drawer.setOpen(1, 1);
-  ctx.sound('drawer', { pos: drawerAt });
-  ctx.hold(null);
-  if (glasses) ctx.removeProp(glasses);
-  ctx.item('glasses', false);
-  if (drawer && drawer.setItems) drawer.setItems(1, [...(state.drawer || []), 'glasses_chain']);
-  ctx.objective(null);
-  await ctx.say('N5-11');
-  if (drawer && drawer.setOpen) drawer.setOpen(1, 0);
-  ctx.sound('drawer', { pos: drawerAt, volume: 0.6 });
-  ctx.clock('22:40');
-
-  /* ------------------------------------------------------------------ E5-06: the drug fridge counts eight; no tray */
-  await R.drugFridge(8, {
-    tray: false,
-    onSigned: async (c) => { await c.say('N5-12'); },
+  // (her glasses are on the locker until somebody has been to one of the two places; then they are where he puts such things)
+  thing('n5_locker_bed6', lockerAt, PROMPTS.read, {}, async () => {
+    ctx.sound('pickup');
+    key(ctx, 'n5_glasses', { pos: V(lockerAt.x, lockerAt.y + 0.75, lockerAt.z + 0.2), color: 0xdfe9f2, intensity: 0.5, distance: 1.8 });
+    await ctx.say('N5-10');
+    await ctx.doc('DOC-11');
+    if (glasses && glasses.parent) { ctx.removeProp(glasses); ctx.item('glasses', true); }          // in your pocket. Somebody ought to post them
+    ctx.tap({ id: 'n5_read_crossword', at: lockerAt, prompt: PROMPTS.read, priority: 1, radius: 1.9, angle: 0.4, once: false, onUse: () => { ctx.doc('DOC-11'); } });
   });
+  thing('n5_drawer', drawerAt, PROMPTS.open, {}, async () => {
+    if (glasses) ctx.removeProp(glasses);
+    ctx.item('glasses', false);
+    if (drawer && drawer.setItems) drawer.setItems(1, [...(state.drawer || []), 'glasses_chain']);
+    if (drawer && drawer.setOpen) drawer.setOpen(1, 1);
+    ctx.sound('drawer', { pos: drawerAt });
+    await ctx.sleep(0.6);
+    await ctx.say('N5-11');
+    if (drawer && drawer.setOpen) drawer.setOpen(1, 0);
+    ctx.sound('drawer', { pos: drawerAt, volume: 0.6 });
+  });
+  if (folderAt) thing('n5_read_folder', folderAt, PROMPTS.read, { priority: 6 }, async () => {
+    ctx.sound('paper', { pos: folderAt });
+    cue(ctx, 'found_4');
+    await ctx.doc(folderDoc());
+    await ctx.say('N5-12');
+    ctx.tap({ id: 'n5_folder_again', at: folderAt, prompt: PROMPTS.read, priority: 1, radius: 1.9, angle: 0.4, once: false, onUse: () => { ctx.doc(folderDoc()); } });
+  });
+  ctx.after(12, arrows);                              // (a few seconds to notice them for yourself)
+  ctx.clock('22:40');
+  ctx.mark('fridge', { at: 'h_treat' });
+  if (!ctx.skipping) await ctx.until(() => looked >= 2, 150);
+  ctx.waypoint(null);
   ctx.clock('00:40');
   await ctx.wait(daniGoes, 1);
 
@@ -261,13 +275,15 @@ export async function run(ctx) {
     await ctx.wait(d.face('player', 0.9), 2);
     d.lookAt('player');
   }
-  await ctx.say(['N5-13', 'N5-14', 'N5-15']);
+  await ctx.say('N5-13');
+  await theCardigan(ctx, d, n5);
+  await ctx.say(['N5-14', 'N5-15']);
   ctx.objective(OBJ.goWithDani, null);
 
   /* ------------------------------------------------------------------ the walk to Room 9: night5_room.js */
   n5.handoffAt = G.time;
   let room = null;
-  try { room = await import('./night5_room.js'); } catch (err) {
+  try { room = G.story && G.story.load ? await G.story.load('room9') : await import('./night5_room.js'); } catch (err) {
     console.warn('[night5] night5_room.js could not be loaded; going straight to the ending', err);
     room = null;
   }
@@ -295,6 +311,49 @@ function folderDoc() {
   if (!a) return 'DOC-18';
   const body = (x) => (Array.isArray(x.body) ? x.body : [String(x.body || '')]);
   return { id: 'DOC-18', title: a.title, style: a.style, body: b ? [...body(a), '', b.title, ...body(b)] : body(a) };
+}
+
+/**
+ * Hers, off the back of the chair, held out too quickly. Put it on and your sleeves are hers for the rest of the night.
+ * Or walk on. (Bed 9: it is the one she tucks round you.)
+ */
+async function theCardigan(ctx, d, n5) {
+  const p = ctx.player;
+  if (!d) return;
+  if (n5.cardigan) { ctx.removeProp(n5.cardigan); n5.cardigan = null; }
+  const c = ctx.prop('cardigan', { at: { x: d.pos.x, z: d.pos.z }, y: 1.0, opts: { pose: 'folded' } });
+  const away = inHand(ctx, d, 'R', c, { y: -0.1, z: -0.1 });
+  const at = V(0, 0, 0);
+  const out = () => {
+    const q = ctx.players.filter((x) => x && x.pos).sort((a, b) => Math.hypot(a.pos.x - d.pos.x, a.pos.z - d.pos.z) - Math.hypot(b.pos.x - d.pos.x, b.pos.z - d.pos.z))[0] || p;
+    const dx = q.pos.x - d.pos.x, dz = q.pos.z - d.pos.z, r = Math.hypot(dx, dz) || 1, L = Math.min(0.55, r * 0.55);
+    return at.set(d.pos.x + dx / r * L, 1.12, d.pos.z + dz / r * L);
+  };
+  const arm = handTo(d, 'R', out, { seconds: 0.4 });
+  face(d, 'smile', 0.6);
+  ctx.sound('cloth', { pos: V(d.pos.x, 1.1, d.pos.z), volume: 0.6 });
+  const line = ctx.say('N5-47');
+  await ctx.sleep(0.7);
+  const t = holdBeat(ctx, { id: 'n5_cardigan', at: out, prompt: PROMPTS.takeIt, hold: 0.5, timeout: 9, radius: 3.4, angle: 0.95, enabled: () => p.room === 'staff_room', remoteOk: () => true });
+  const got = await Promise.race([t, ctx.until(() => !ctx.players.some((q) => q && q.room === 'staff_room'), 10).then(() => null)]);
+  await line;
+  arm.off(0.5);
+  if (got && got.ok) {
+    away();
+    ctx.flag('n5_cardigan', true);
+    ctx.sound('cloth', { volume: 0.8 });
+    if (got.mine) {
+      p.hands.sleeve(MUSTARD);
+      p.hands.pose('L', 'reach', 1.6); p.hands.pose('R', 'reach', 1.6);                    // one arm, the other arm
+      p.cameraKick(-0.03, 0.8);
+    }
+    face(d, 'warm', 1, 0.5);
+    await ctx.sleep(ctx.skipping ? 0 : 1.3);
+  } else {
+    away();
+    face(d, 'neutral', 1, 0.5);
+    n5.cardigan = ctx.prop('cardigan', { at: { x: 4.8, z: 11.9 }, rot: S, opts: { pose: 'chair', h: 0.9 } });
+  }
 }
 
 /** Wherever she got to, Dani is at the staff-room window now (fast-forward, a stuck walk, a skipTo). */

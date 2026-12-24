@@ -115,9 +115,10 @@
 //
 // Nothing runs at import time; canvases, materials and render targets are created on first use.
 
-import { THREE, G, clamp, clamp01, lerp, damp, makeRng } from './core.js';
+import { THREE, G, events, clamp, clamp01, lerp, damp, makeRng } from './core.js';
 import { mat, matColor, tex, makeTextTexture, updateTextTexture, mergeStatic, decal } from './textures.js';
 import { CEIL } from './leveldata.js';
+import { wantsChamfer, chamferBox, drapeGeometry, pillowGeometry, clothRows, pleat } from './propkit.js';
 
 const PI = Math.PI, TAU = PI * 2;
 
@@ -230,14 +231,14 @@ const gPuff = (e = 0.45, ws = 10, hs = 6) => cached(geos, 'puff' + e + '_' + ws 
  */
 const tints = new Map();
 function tinted(geo, color) {
-  const key = geo.uuid + ':' + color;
-  let g = tints.get(key);
+  const once = !!geo.userData.once, key = geo.uuid + ':' + color;
+  let g = once ? null : tints.get(key);
   if (!g) {
-    g = geo.clone();
+    g = once ? geo : geo.clone();
     const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-    tints.set(key, g);
+    if (!once) tints.set(key, g);
   }
   return g;
 }
@@ -269,7 +270,7 @@ function add(p, geo, m, cast = true) {
 
 /** Box centred on (x, y, z). */
 function bx(p, m, w, h, d, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
-  const o = add(p, gBox(), m);
+  const o = add(p, wantsChamfer(m, w, h, d) ? chamferBox(w, h, d) : gBox(), m);
   o.scale.set(w, h, d);
   o.position.set(x, y, z);
   if (rx || ry || rz) o.rotation.set(rx, ry, rz);
@@ -588,73 +589,10 @@ function bodyHeight(x, z, covered) {
  * Cloth draped over a slab: w wide (X), from z0 to z1, lying at y = top + height(x, z); the long edges hang down
  * by `drop`, and so do the ends when end0 / end1 are set. height() values are blurred so the cloth tents.
  */
-function drapeGeo(key, { w, z0, z1, top, drop = 0.15, nx = 8, nz = 10, height = null, end0 = true, end1 = false, over = 0.014, blur = 1, uv = 1.3, wrinkle = 0.004, seed = 3 }) {
-  return cached(geos, 'drape:' + key, () => {
-    const hw = w / 2, rng = makeRng(seed);
-    const xs = [], xd = [];
-    xs.push(-hw - over, -hw - over * 0.55); xd.push(drop, 0.028);
-    for (let i = 0; i <= nx; i++) { xs.push(lerp(-hw + 0.025, hw - 0.025, i / nx)); xd.push(0); }
-    xs.push(hw + over * 0.55, hw + over); xd.push(0.028, drop);
-    const zs = [], zd = [];
-    if (end0) { zs.push(z0 - over, z0 - over * 0.55); zd.push(drop, 0.028); }
-    for (let j = 0; j <= nz; j++) { zs.push(lerp(z0 + (end0 ? 0.025 : 0), z1 - (end1 ? 0.025 : 0), j / nz)); zd.push(0); }
-    if (end1) { zs.push(z1 + over * 0.55, z1 + over); zd.push(0.028, drop); }
-    const NX = xs.length, NZ = zs.length;
-    let hf = new Float32Array(NX * NZ);
-    if (height) for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) hf[j * NX + i] = Math.max(0, height(xs[i], zs[j]));
-    for (let pass = 0; pass < blur; pass++) {
-      const nf = new Float32Array(NX * NZ);
-      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-        let s = 0, n = 0;
-        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-          const ii = i + di, jj = j + dj;
-          if (ii < 0 || jj < 0 || ii >= NX || jj >= NZ) continue;
-          const wgt = (di === 0 && dj === 0) ? 2 : 1;
-          s += hf[jj * NX + ii] * wgt; n += wgt;
-        }
-        nf[j * NX + i] = Math.max(hf[j * NX + i] * 0.92, s / n);
-      }
-      hf = nf;
-    }
-    const pos = new Float32Array(NX * NZ * 3), uvs = new Float32Array(NX * NZ * 2);
-    let ua = 0;
-    const us = [0];
-    for (let i = 1; i < NX; i++) { ua += Math.abs(xs[i] - xs[i - 1]) + Math.abs(xd[i] - xd[i - 1]); us.push(ua); }
-    let va = 0;
-    const vs = [0];
-    for (let j = 1; j < NZ; j++) { va += Math.abs(zs[j] - zs[j - 1]) + Math.abs(zd[j] - zd[j - 1]); vs.push(va); }
-    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-      const k = j * NX + i, dr = Math.max(xd[i], zd[j]);
-      let y = top + hf[k] * (dr > 0.1 ? 0.15 : dr > 0 ? 0.85 : 1) - dr;
-      if (dr > 0.1) y += (rng() - 0.5) * 0.02; else y += (rng() - 0.5) * 2 * wrinkle;
-      pos[k * 3] = xs[i]; pos[k * 3 + 1] = y; pos[k * 3 + 2] = zs[j];
-      uvs[k * 2] = us[i] * uv; uvs[k * 2 + 1] = vs[j] * uv;
-    }
-    const idx = [];
-    for (let j = 0; j < NZ - 1; j++) for (let i = 0; i < NX - 1; i++) {
-      const a = j * NX + i, b = a + 1, c = a + NX, d = c + 1;
-      idx.push(a, c, b, b, c, d);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
-  });
-}
+const drapeGeo = (key, opts) => cached(geos, 'drape:' + key, () => drapeGeometry(opts));
 
 /** A pillow: cushion with a dent where a head has been. */
-const gPillow = () => cached(geos, 'pillow', () => {
-  const g = gPuff(0.5, 12, 8).clone();
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    if (y > 0) p.setY(i, y * (1 - 0.42 * Math.exp(-(x * x + z * z) / 0.045)) * (1 + 0.25 * Math.abs(x)));
-  }
-  g.computeVertexNormals();
-  return g;
-});
+const gPillow = () => cached(geos, 'pillow', pillowGeometry);
 
 
 
@@ -680,7 +618,7 @@ function starBase(p, r, n = 5, metal = 'chrome', wheelR = 0.03) {
  * length s into out = [x, z, nx, nz] (n = horizontal unit normal). Cloth is anchored at s = 0 and bunches there.
  */
 function makeCloth(runs, yTop, yBot, material) {
-  const FULL = 1.16, ROWS = 4;
+  const FULL = 1.16, ROWS = clothRows(), FINE = ROWS > 4;
   let cols = 0;
   for (const r of runs) { r.k = Math.max(8, Math.round(r.len * FULL / 0.042 / 4) * 4); r.first = cols; cols += r.k + 1; }
   const pos = new Float32Array(cols * ROWS * 3), uv = new Float32Array(cols * ROWS * 2), idx = [];
@@ -710,7 +648,7 @@ function makeCloth(runs, yTop, yBot, material) {
         const zig = (i & 1) ? ((i & 2) ? -1 : 1) : 0;
         for (let j = 0; j < ROWS; j++) {
           const f = j / (ROWS - 1), v = ((r.first + i) * ROWS + j) * 3;
-          let off = zig * amp * (0.75 + 0.45 * f);
+          let off = zig * amp * (0.75 + 0.45 * f) * (FINE ? pleat(r.first + i, f) : 1);
           off += Math.sin(i * 1.7 + j * 2.1) * 0.006 * f;
           if (sway) off += sway * f * f * Math.sin(s * 2.6 + t * 4.2 + j * 0.6) * 0.09;
           pos[v] = out[0] + out[2] * off;
@@ -814,12 +752,15 @@ function clockFace(p, r, x, y, z, S, time) {
   const setTime = (h, m) => {
     h = ((Math.floor(num(h, 0)) % 24) + 24) % 24; m = clamp(Math.floor(num(m, 0)), 0, 59);
     if (h === ch && m === cm) return;
+    const drop = h === 3 && m === 7 && ch === 3 && cm === 6;
     ch = h; cm = m;
-    drawClock(ctx, S, h, m);
-    t.needsUpdate = true;
+    const show = (at) => { if (ch === h && cm === m) { drawClock(ctx, S, h, at); t.needsUpdate = true; } };
+    show(m);
+    // 03:07: the hand does not move on, it falls, and shivers to a stop
+    if (drop) [[0, 8.6], [70, 6.3], [150, 7.7], [240, 6.8], [340, 7]].forEach(([ms, at]) => setTimeout(show, ms, at));
   };
   setTime(time[0], time[1]);
-  const mesh = add(p, gDisc(20), litTex(t, 0.5), false);
+  const mesh = add(p, gDisc(20), litTex(t, 0.5, { userData: { keep: true } }), false);     // repainted for ever: must not go into the label atlas
   mesh.scale.set(r, r, 1); mesh.position.set(x, y, z); mesh.rotation.y = PI;
   return { mesh, setTime, get time() { return [ch, cm]; } };
 }
@@ -1486,7 +1427,7 @@ function buildWristbandPrinter(o) {
   // the band: a strip that feeds out of the throat and curls down onto the desk
   const band = new THREE.Group();
   band.position.set(0, 0.04, -0.105); band.userData.dynamic = true; band.name = 'band';
-  const strip = new THREE.Mesh(gPlane(), textMatCached('band:' + (o.text || ''), [{ text: o.text || 'WREN, CASEY   LARKSPUR 4E   BED 9', size: 0.42 }], { style: 'plate', w: 256, h: 32, bg: '#ecece2', grime: 0.05 }, 0.7, { side: THREE.DoubleSide }));
+  const strip = new THREE.Mesh(gPlane(), textMatCached('band:' + (o.text || ''), [{ text: o.text || 'WREN, CASEY   LARKSPUR 4E   BED 9', size: 0.6, bold: true }], { style: 'plate', w: 1024, h: 96, bg: '#ecece2', grime: 0.05 }, 0.7, { side: THREE.DoubleSide }));
   strip.rotation.set(-PI / 2, 0, PI / 2);
   band.add(strip);
   raw.add(band);
@@ -2377,10 +2318,11 @@ function buildBankSheet(o) {
 function buildWristband(o) {
   const raw = new THREE.Group();
   const text = o.text || 'WREN, CASEY \u2014 LARKSPUR 4E \u2014 BED 9';
-  const m = textMatCached('wb:' + text, [{ text, size: 0.42 }], { style: 'plate', w: 256, h: 28, bg: '#ececdf', grime: 0.05 }, 0.7, { side: THREE.DoubleSide });
+  const m = textMatCached('wb:' + text, [{ text, size: 0.6, bold: true }], { style: 'plate', w: 1024, h: 80, bg: '#ececdf', grime: 0.05 }, 0.7, { side: THREE.DoubleSide });
   if (o.flat) {
     // printed and not yet closed: a strip with the clasp end
-    qd(raw, m, 0.24, 0.022, 0, 0.0008, 0, -PI / 2, 0, PI);
+    qd(raw, 'white', 0.26, 0.0245, 0, 0.0006, 0, -PI / 2, 0, PI);
+    qd(raw, m, 0.228, 0.0225, 0.0125, 0.0010, 0, -PI / 2, 0, PI);          // (the print stops short of the clasp)
     bx(raw, 'white', 0.016, 0.003, 0.024, -0.125, 0.0015, 0);
   } else {
     // closed into a loop about the size of a wrist
@@ -2391,6 +2333,175 @@ function buildWristband(o) {
     bx(raw, 'white', 0.014, o.lying !== false ? 0.022 : 0.012, o.lying !== false ? 0.004 : 0.022, 0, o.lying !== false ? 0.011 : 0.0, o.lying !== false ? -0.0265 : 0);
   }
   return finish('wristband', raw, null);
+}
+
+/* ------------------------------------------------- small things that matter later */
+
+/** A gentleman's comb, a few grey hairs still in it. Lies along X. */
+function buildComb() {
+  const raw = new THREE.Group(), horn = gloss(0x3a2416, 0.35);
+  bx(raw, horn, 0.13, 0.0035, 0.011, 0, 0.0022, 0.009);
+  for (const sx of [-1, 1]) bx(raw, horn, 0.005, 0.0035, 0.024, sx * 0.0625, 0.0022, -0.004);
+  for (let i = 0; i < 30; i++) bx(raw, horn, i < 16 ? 0.0021 : 0.0013, 0.0026, 0.021, -0.057 + i * 0.0039, 0.002, -0.006);
+  pipe(raw, 0xb9b6ae, [[-0.02, 0.004, 0.006], [0.0, 0.007, -0.012], [0.026, 0.002, -0.03]], 0.0003, 3);
+  pipe(raw, 0xb9b6ae, [[0.03, 0.004, 0.002], [0.034, 0.006, -0.014], [0.018, 0.002, -0.034]], 0.0003, 3);
+  return finish('comb', raw, null);
+}
+/** A plain gold band, worn thin on one side. Lying flat; { stand: true } on its edge. */
+function buildWeddingRing(o) {
+  const raw = new THREE.Group(), gold = cached(own, 'gold', () => { const m = mat('brass').clone(); m.color.set(0xd8a648); m.name = 'props2:gold'; return m; });
+  const r = 0.0104;
+  const pts = [[-0.0011, 0.0021], [0.0002, 0.0022], [0.0011, 0.0013], [0.0013, 0], [0.0011, -0.0013], [0.0002, -0.0022], [-0.0011, -0.0021], [-0.0011, 0.0021]];
+  const g = cached(geos, 'weddingring', () => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(r + x, y)).reverse(), 32));
+  const m = add(raw, g, gold);
+  if (o.stand) { m.rotation.x = PI / 2; m.position.y = r + 0.0013; } else m.position.y = 0.0023;
+  return finish('wedding_ring', raw, null);
+}
+/** Rosa's photograph, out of its frame: a creased print with a white border, face up (or { up: false }: "Rosa" on the back). */
+function buildPhotoRosa(o) {
+  const raw = new THREE.Group(), w = 0.1, h = 0.135;
+  const front = litCached('photo', () => photoTex('rosa'), 0.35);
+  const back = textMatCached('rosaback', [{ text: 'Rosa', hand: 2, size: 0.17, color: 'blue' }, { text: 'on the ward', hand: 2, size: 0.09, color: 'blue' }], { style: 'note', w: 192, h: 256, bg: '#e4dfcd', grime: 0.5 }, 0.8);
+  const curl = cached(geos, 'printcurl', () => { const g = new THREE.PlaneGeometry(1, 1, 8, 6), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, 0.05 * (x * x * 2.2 + Math.max(0, x + y - 0.62) * 1.6)); } g.computeVertexNormals(); return g; });
+  const up = o.up !== false;
+  const lay = (m, W, H, y, flip) => { const q = add(raw, curl, m, false); q.scale.set(W, H, 0.12); q.rotation.set(flip ? PI / 2 : -PI / 2, 0, flip ? 0 : PI); q.position.y = y; return q; };
+  lay(up ? 'paper' : back, w, h, 0.0006, false);
+  if (up) lay(front, w - 0.012, h - 0.014, 0.0012, false);
+  lay(up ? back : 'paper', w, h, 0.0004, true);
+  return finish('photo_rosa', raw, null);
+}
+/** A buff luggage label on a loop of string; { text: 'NAME \u2014 WARD \u2014 DATE' }. Lies flat, string toward +Z. */
+function buildToeTag(o) {
+  const raw = new THREE.Group();
+  const lines = String(o.text ?? 'NAME\u2014WARD\u2014TIME').split(/\s*\u2014\s*|\n/).slice(0, 4);
+  const m = textMatCached('toetag:' + lines.join('|'), [{ text: 'HOLLOWMERE GENERAL', size: 0.075, bold: true }, ...lines.map((t) => ({ text: t, size: 0.15, hand: 2, color: 'black' }))], { style: 'note', w: 256, h: 128, bg: '#c9ad78', grime: 0.4 }, 0.9);
+  bx(raw, 0xb0935f, 0.118, 0.0012, 0.058, 0, 0.0008, 0);
+  qd(raw, m, 0.114, 0.055, 0, 0.0016, 0, -PI / 2, 0, PI);
+  cy(raw, 0x8f2a20, 0.0055, 0.0006, -0.05, 0.0014, 0, 10);
+  cy(raw, 'black', 0.0022, 0.0008, -0.05, 0.0016, 0, 8);
+  pipe(raw, 0xcfc4a4, [[-0.05, 0.002, 0], [-0.075, 0.004, 0.012], [-0.1, 0.002, 0.008], [-0.108, 0.002, -0.01], [-0.09, 0.004, -0.018], [-0.05, 0.002, -0.001]], 0.0009, 4);
+  return finish('toe_tag', raw, null);
+}
+/** The player's own staff badge: a clip-on plastic card. { text } overrides the name. */
+function buildBadgeWren(o) {
+  const raw = new THREE.Group();
+  const m = textMatCached('badgewren:' + (o.text || ''), [{ text: 'HOLLOWMERE GENERAL', size: 0.09, bold: true }, { text: o.text || 'C. WREN', size: 0.2, bold: true }, { text: 'HEALTHCARE ASSISTANT', size: 0.085 }, { text: o.temp === false ? 'LARKSPUR 4E' : 'BANK  \u2014  TEMPORARY', size: 0.085 }], { style: 'plate', w: 256, h: 164, bg: '#e8e8e0', grime: 0.15 }, 0.35);
+  pf(raw, 'white', 0.088, 0.0022, 0.056, 0, 0.0014, 0, 0, 0, 0, 0.16, 12, 4);
+  qd(raw, m, 0.082, 0.05, 0, 0.0027, 0, -PI / 2, 0, PI);
+  bx(raw, 0x2f5a78, 0.082, 0.0004, 0.006, 0, 0.0028, 0.0225);
+  bx(raw, 'chrome', 0.012, 0.004, 0.018, 0, 0.004, 0.033);
+  bx(raw, clearMat('badgestrap', 0xdfe8e4, 0.6), 0.01, 0.001, 0.02, 0, 0.003, 0.03);
+  return finish('badge_wren', raw, null);
+}
+/** An A-frame stepladder, open, paint-splashed; climbed from the −Z side. Top tread at 1.24. */
+function buildStepsLadder() {
+  const raw = new THREE.Group(), al = 'metal_brushed', H = 1.24, zf = -0.42, zb = 0.4;
+  for (const sx of [-1, 1]) {
+    const fx = (y) => sx * lerp(0.24, 0.17, y / H);
+    for (const [z0, x0] of [[zf, fx(0)], [zb, fx(0) * 1.05]]) {
+      const zt = z0 < 0 ? -0.08 : 0.08, len = Math.hypot(H, zt - z0, fx(H) - x0);
+      const s = bx(raw, al, 0.022, len, 0.055, (x0 + fx(H)) / 2, H / 2, (z0 + zt) / 2);
+      s.rotation.set(Math.atan2(zt - z0, H), 0, -Math.atan2(fx(H) - x0, H));
+      bx(raw, 'rubber', 0.032, 0.03, 0.066, x0, 0.015, z0);
+    }
+    rod(raw, 'steel', sx * 0.2, 0.55, zf * 0.62, sx * 0.2, 0.55, zb * 0.62, 0.005, 5);               // spreaders
+  }
+  for (let i = 1; i < 5; i++) { const y = i * 0.25, k = y / H; bx(raw, al, 0.44 - 0.12 * k, 0.022, 0.085, 0, y, lerp(zf, -0.08, k)); }
+  bx(raw, 0xb8932a, 0.4, 0.03, 0.26, 0, H + 0.005, 0);
+  for (const [x, y, z, r] of [[0.1, 1.262, -0.05, 0.02], [-0.06, 1.262, 0.06, 0.012], [0.02, 0.763, -0.215, 0.016]]) cy(raw, 0xd2cfc0, r, 0.0015, x, y, z, 9);
+  bx(raw, 0xd2cfc0, 0.09, 0.05, 0.001, 0, 0.9, -0.245, -0.2, 0, 0);
+  return finish('steps_ladder', raw, col(0.54, 0.9, 1.26, true), { top: 1.265 });
+}
+/** A carton of ward tubes and bulbs with the flaps open. */
+function buildBulbBox() {
+  const raw = new THREE.Group();
+  const w = 0.3, h = 0.17, d = 0.2;
+  for (const s of [-1, 1]) { bx(raw, 'cardboard', w, h, 0.004, 0, h / 2, s * d / 2); bx(raw, 'cardboard', 0.004, h, d, s * w / 2, h / 2, 0); }
+  bx(raw, 'cardboard', w, 0.004, d, 0, 0.002, 0);
+  bx(raw, 'cardboard', w, 0.003, 0.1, 0, h + 0.03, -d / 2 - 0.038, -0.65, 0, 0); bx(raw, 'cardboard', w, 0.003, 0.1, 0, h - 0.035, d / 2 + 0.034, 1.25, 0, 0);
+  const lab = textMatCached('bulbbox', [{ text: 'LAMPS', size: 0.3, bold: true }, { text: '40W  B22  x 10', size: 0.15 }, { text: 'WARD USE', size: 0.13 }], { style: 'plate', w: 192, h: 96, bg: '#d9d3bf', grime: 0.4 });
+  qd(raw, lab, 0.16, 0.08, 0, h * 0.5, -d / 2 - 0.003, 0, PI, 0);
+  const glass = gloss(0xdedbd0, 0.2);
+  for (const [i, x, z] of [[0, -0.1, -0.045], [1, 0, -0.05], [2, 0.1, -0.04], [3, -0.09, 0.05], [4, 0.09, 0.045]]) {
+    if (i === 3) { bx(raw, 0xb9b39c, 0.07, 0.1, 0.07, x, 0.08, z, 0, 0.1, 0); continue; }
+    sp(raw, glass, 0.03, 0.03, 0.03, x, 0.12, z, 10, 7); cy(raw, glass, 0.019, 0.03, x, 0.137, z, 8, 0.7); cy(raw, 'brass', 0.0125, 0.024, x, 0.158, z, 8);
+  }
+  return finish('bulb_box', raw, null);
+}
+
+/* -------------------------------------------- what people leave lying about (one merged layer per room) */
+
+/** Everything here is flat paint, so a room's whole layer disappears into the paint batches: no draw call of its own.
+ *  Placed at the middle of its room; positions below are WORLD positions minus that middle. */
+function buildClutter(o) {
+  const raw = new THREE.Group(), contact = [];
+  const [ox, oz] = Array.isArray(o.origin) ? o.origin : [0, 0];
+  const at = (x, y, z, ry = 0) => { const g = new THREE.Group(); g.position.set(x - ox, y, z - oz); g.rotation.y = ry; raw.add(g); return g; };
+  const foot = (x, z, w, d, k = 0.4) => contact.push({ x: x - ox, z: z - oz, w, d, k, r: 0.07 });
+  const cable = (pts, r = 0.0032, c = 0x17181a) => pipe(raw, c, pts.map(([x, y, z]) => [x - ox, y, z - oz]), r, 5);
+  const socket = (x, y, z, ry) => { const g = at(x, y, z, ry); bx(g, 0xd6d2c2, 0.146, 0.086, 0.01, 0, 0, -0.005); for (const s of [-1, 1]) bx(g, 0x8b8878, 0.016, 0.02, 0.006, s * 0.05, 0.022, -0.011); return g; };
+  const plug = (g, x, y) => pf(g, 0x1d1e20, 0.05, 0.05, 0.034, x, y, -0.026, 0, 0, 0, 0.35, 8, 5);
+  const cup = (x, y, z, c = 0xcbbfa6, lid = true, tip = 0) => { const g = at(x, y, z, x * 7); if (tip) { g.rotation.z = PI / 2; g.position.y += 0.034; } cy(g, c, 0.029, 0.1, 0, 0, 0, 12, 1.35); cy(g, 0x8a5a3a, 0.034, 0.04, 0, 0.032, 0, 12, 1.12); if (lid) { cy(g, 0x26282a, 0.041, 0.008, 0, 0.1, 0, 12); cy(g, 0x26282a, 0.036, 0.008, 0, 0.107, 0, 12); } return g; };
+  const jumper = (g, c) => {       // thrown down, not folded: a body, a rolled collar, two sleeves going their own way
+    pf(g, c, 0.42, 0.09, 0.34, 0, 0.035, 0, 0, 0.2, 0.05, 0.6, 14, 8); pf(g, c, 0.26, 0.08, 0.22, 0.09, 0.075, 0.05, 0.1, 0.7, -0.1, 0.7, 12, 7);
+    ring(g, c, 0.075, 0.017, -0.1, 0.082, -0.06, PI / 2 + 0.25, 0.1, 0, 6, 14);
+    for (const [a, b, d, e] of [[-0.2, 0.05, -0.34, -0.14], [0.2, -0.06, 0.29, -0.23]]) { const m = pf(g, c, 0.09, 0.05, 0.27, (a + d) / 2, 0.028, (b + e) / 2, 0, Math.atan2(d - a, e - b), 0, 0.6, 10, 6); void m; pf(g, c, 0.075, 0.045, 0.05, d, 0.026, e, 0, 0.4, 0, 0.5, 8, 5); }
+  };
+  const tote = (g, c, dk) => {     // a cotton bag slumped against something, handles fallen over
+    fr(g, c, 0.36, 0.3, 0.15, 0.8, 0, 0, 0, 0.08); pf(g, c, 0.35, 0.12, 0.2, 0, 0.055, -0.01, 0, 0, 0, 0.45, 12, 6); pf(g, dk, 0.26, 0.05, 0.1, 0, 0.295, 0.02, 0.1, 0, 0.05, 0.6, 10, 5);
+    pipe(g, dk, [[-0.09, 0.29, -0.05], [-0.1, 0.35, -0.09], [-0.03, 0.33, -0.15], [0.06, 0.34, -0.13], [0.09, 0.29, -0.05]], 0.008, 6);
+    bx(g, dk, 0.14, 0.09, 0.002, 0.01, 0.16, -0.074, -0.1);
+  };
+  const carrier = (g, c = 0xc9cdc8) => {
+    pf(g, c, 0.27, 0.24, 0.17, 0, 0.115, 0, 0.05, 0, -0.05, 0.62, 13, 8); pf(g, c, 0.2, 0.1, 0.1, 0.02, 0.23, 0.01, 0.2, 0.3, 0.1, 0.9, 9, 6);
+    for (const sx of [-1, 1]) pipe(g, c, [[sx * 0.07, 0.25, 0], [sx * 0.075, 0.33, 0.02], [sx * 0.03, 0.36, 0.05], [sx * 0.02, 0.27, 0.03]], 0.007, 5);
+    bx(g, 0x3b6ea0, 0.13, 0.05, 0.002, 0, 0.13, -0.086, -0.06);
+  };
+  const paper = (g, n = 5, w = 0.21, d = 0.297, c = 0xd8d4c4) => { for (let i = 0; i < n; i++) bx(g, i % 3 === 1 ? 0xc9c4ae : c, w, 0.0016, d, (i * 37 % 7 - 3) * 0.003, 0.001 + i * 0.0021, (i * 53 % 7 - 3) * 0.004, 0, (i * 29 % 11 - 5) * 0.03, 0); };
+  const phone = (g) => { bb(g, 0x121316, 0.074, 0.009, 0.155, 0, 0, 0); bx(g, 0x202a33, 0.066, 0.001, 0.142, 0, 0.0095, 0); };
+  const umbrella = (g, c) => { rod(g, 0x2a2b2d, 0, 0.02, 0, 0, 0.86, 0, 0.005, 6); cy(g, c, 0.034, 0.56, 0, 0.12, 0, 9, 0.45); ring(g, 0x3b2a1c, 0.03, 0.007, 0.03, 0.87, 0, 0, 0, 0, 6, 12); };
+  const magazines = (g) => { for (const [i, c] of [0x7a3b38, 0x3f5f7a, 0xb9a23f, 0x8a8a84].entries()) bx(g, c, 0.21, 0.006, 0.28, (i % 2) * 0.012, 0.004 + i * 0.0068, (i * 5 % 3) * 0.01, 0, (i - 1.5) * 0.16, 0); };
+  const mask = (x, z, ry) => { const g = at(x, 0.002, z, ry); pf(g, 0x9fb8bd, 0.16, 0.012, 0.09, 0, 0.004, 0, 0, 0, 0.05, 0.4, 10, 5); for (const sx of [-1, 1]) pipe(g, 0xd9dcd8, [[sx * 0.076, 0.004, -0.035], [sx * 0.12, 0.003, -0.02], [sx * 0.115, 0.003, 0.03], [sx * 0.076, 0.004, 0.035]], 0.0013, 4); };
+
+  if (o.set === 'staff') {
+    // the tea point: a socket too many plugs, a towel over the edge, sugar in its bag with the spoon left in
+    plug(socket(1.98, 1.14, 10.1, PI), -0.036, -0.018); cable([[2.016, 1.1, 10.13], [2.03, 0.93, 10.15], [2.1, 0.905, 10.2], [2.17, 0.905, 10.27]], 0.0036);
+    { const g = at(1.92, 0.9, 10.5, 0.05); pf(g, 0xb7b3a2, 0.2, 0.014, 0.12, 0, 0.004, -0.06, 0, 0, 0, 0.3); bx(g, 0xb7b3a2, 0.19, 0.26, 0.012, 0, -0.13, 0.006); for (const y of [-0.21, -0.19, -0.05]) bx(g, 0x8a3f38, 0.192, 0.008, 0.0135, 0, y, 0.006); }
+    { const g = at(2.46, 0.9, 10.24, 0.4); pf(g, 0xcfc9b4, 0.085, 0.13, 0.065, 0, 0.062, 0, 0, 0, 0, 0.3); bx(g, 0x3d6ba0, 0.088, 0.05, 0.067, 0, 0.06, 0); rod(g, 0xa9a9a4, 0.01, 0.1, 0, 0.045, 0.2, 0.01, 0.0028, 5); }
+    { const g = at(3.34, 0.9, 10.34, -0.3); paper(g, 3, 0.15, 0.21); }
+    // the sofa and round it: a jumper, a phone on charge, magazines nobody has bought since spring
+    jumper(at(0.5, 0.445, 15.15, 1.2), 0x5b3f4a); { const g = at(0.6, 0.45, 14.2, 0.5); phone(g); }
+    plug(socket(0.1, 0.32, 13.45, -PI / 2), 0.036, -0.018); cable([[0.13, 0.3, 13.41], [0.2, 0.06, 13.44], [0.42, 0.012, 13.52], [0.98, 0.01, 13.75], [1.03, 0.06, 13.95], [0.99, 0.4, 14.05], [0.9, 0.462, 14.1], [0.66, 0.456, 14.17]], 0.002, 0xc9c9c2);
+    magazines(at(1.18, 0, 11.35, 0.7)); foot(1.18, 11.35, 0.24, 0.3, 0.35);
+    tote(at(1.2, 0, 15.9, 2.5), 0xa89b7c, 0x4a5a4e); foot(1.2, 15.9, 0.36, 0.22);
+    // lockers: outdoor shoes, a helmet on top, somebody's umbrella by the coats
+    for (const [i, x] of [4.42, 4.55].entries()) { const g = at(x, 0, 16.55 - i * 0.04, 0.1 + i * 0.3); pf(g, 0x2b2622, 0.09, 0.07, 0.26, 0, 0.035, 0, 0, 0, 0, 0.45, 10, 6); pf(g, 0x2b2622, 0.075, 0.06, 0.12, 0, 0.075, 0.06, 0, 0, 0, 0.5, 8, 5); bx(g, 0x8a8476, 0.092, 0.014, 0.268, 0, 0.007, 0); foot(x, 16.55, 0.1, 0.26); }
+    { const g = at(6.62, 1.8, 16.66, 0.7); sp(g, 0x7d2320, 0.125, 0.12, 0.15, 0, 0.1, 0, 14, 9); pf(g, 0x1b1c1e, 0.2, 0.1, 0.05, 0, 0.09, -0.115, 0.2, 0, 0, 0.6, 10, 6); }
+    { const g = at(7.8, 0, 15.93, 0); g.rotation.z = -0.07; umbrella(g, 0x20262e); foot(7.8, 15.93, 0.1, 0.1); }
+  } else if (o.set === 'station') {
+    // under and on the staff worktop: leads, somebody's bag, a coffee gone cold, a phone on charge, paper
+    cup(8.63, 0.74, 11.2); { const g = at(9.44, 0.74, 11.17, 0.25); phone(g); } cable([[9.44, 0.746, 11.25], [9.47, 0.748, 11.33], [9.56, 0.744, 11.39], [9.58, 0.5, 11.42], [9.55, 0.1, 11.4]], 0.002, 0xc9c9c2);
+    paper(at(10.86, 0.74, 11.22, 0.12), 7); { const g = at(10.88, 0.757, 11.2, 0.9); rod(g, 0x2a4a8a, -0.07, 0.004, 0, 0.07, 0.004, 0, 0.0042, 6); }
+    cable([[8.95, 0.73, 11.4], [8.97, 0.3, 11.43], [9.05, 0.02, 11.4], [9.5, 0.012, 11.36], [9.95, 0.016, 11.41], [10.3, 0.012, 11.35], [10.92, 0.012, 11.4]], 0.0042); cable([[10.0, 0.73, 11.4], [10.03, 0.25, 11.44], [10.0, 0.015, 11.38], [9.6, 0.013, 11.42], [9.1, 0.015, 11.36]], 0.0036, 0x8d8a76);
+    { const g = at(10.62, 0, 11.32, 0); bb(g, 0xcfcbbb, 0.3, 0.032, 0.055, 0, 0, 0); for (let i = 0; i < 4; i++) bx(g, 0x1d1e20, 0.04, 0.03, 0.04, -0.105 + i * 0.07, 0.045, 0); foot(10.62, 11.32, 0.3, 0.06); }
+    tote(at(8.36, 0, 10.35, -1.45), 0x37475a, 0xb9ae92); foot(8.36, 10.35, 0.2, 0.36);
+    // the admin desk: pens in a mug, a stapler, notes to self along the edge; the terminal's leads down the back
+    { const g = at(8.24, 0.74, 9.24, 0.3); cy(g, 0x7a4a3a, 0.036, 0.09, 0, 0, 0, 12); for (const [i, c] of [0x2a4a8a, 0x8f211b, 0x1d1e20, 0xb8932a, 0x2a4a8a].entries()) rod(g, c, (i - 2) * 0.006, 0.02, (i % 2) * 0.008, (i - 2) * 0.017, 0.155 + (i % 3) * 0.01, ((i * 3) % 5 - 2) * 0.01, 0.0036, 5); }
+    { const g = at(8.72, 0.74, 9.33, 1.2); bb(g, 0x2b2d30, 0.035, 0.018, 0.14, 0, 0, 0); bx(g, 0x2b2d30, 0.03, 0.016, 0.13, 0, 0.034, -0.004, 0.1); }
+    cup(8.66, 0.74, 8.5, 0xcbbfa6, false); cable([[8.2, 0.75, 8.8], [8.13, 0.7, 8.78], [8.12, 0.2, 8.75], [8.14, 0.02, 8.6], [8.13, 0.05, 8.2], [8.11, 0.3, 8.1]], 0.0042); plug(socket(8.1, 0.32, 8.06, -PI / 2), 0.036, -0.018);
+    jumper(at(15.62, 0.47, 10.6, 0.3), 0x3c5560);
+  } else if (o.set === 'lobby') {
+    // the end of visiting time: a paper, a cup, a bag that somebody will ring about
+    { const g = at(1.68, 0.47, 17.42, 0.3); for (let i = 0; i < 3; i++) bx(g, i === 1 ? 0xb9b5a6 : 0xc8c4b4, 0.29, 0.0035, 0.36, i * 0.006, 0.003 + i * 0.004, 0, 0, i * 0.05, 0); bx(g, 0x3a3a3a, 0.2, 0.0012, 0.05, 0, 0.0135, -0.12, 0, 0.1, 0); bx(g, 0x77736a, 0.1, 0.0012, 0.12, 0.05, 0.0135, 0.02, 0, 0.1, 0); }
+    cup(5.36, 0, 17.42, 0xcbbfa6, false, 1); { const g = at(5.24, 0.001, 17.5); pf(g, 0x33251a, 0.16, 0.0025, 0.12, 0, 0.001, 0, 0, 0.6, 0, 0.8, 12, 4); }
+    carrier(at(3.02, 0, 17.5, 0.35)); foot(3.02, 17.5, 0.26, 0.18);
+    { const g = at(0.3, 0, 17.95, 0.4); g.rotation.x = 0.08; umbrella(g, 0x4a2a30); foot(0.3, 17.95, 0.1, 0.1); }
+    for (const [x, z, r, c] of [[5.9, 17.95, 0.5, 0xb9c4c0], [6.12, 17.82, 1.9, 0xc9b98a], [1.15, 23.1, 0.9, 0xb9c4c0]]) bx(at(x, 0.0015, z, r), c, 0.1, 0.0012, 0.21, 0, 0, 0);
+    mask(7.35, 19.05, 0.7); mask(4.4, 22.95, 2.2);
+    for (const [i, r] of [0.2, 0.34].entries()) bx(at(1.5 + i * 0.05, 0.006 + i * 0.006, 23.4, r), 0x8a6d48, 0.62, 0.005, 0.44);
+    foot(1.52, 23.4, 0.66, 0.5, 0.3);
+  }
+  return finish('clutter', raw, null, { contact });
 }
 
 function buildDripBag(o) {
@@ -2726,8 +2837,7 @@ function buildWardBed(o) {
     occupied(g) {
       mattress(g);
       pillowAt(g, 'sheet', 0, 0.655, 0.76);
-      add(g, drapeGeo('wb:occ', { w: 0.9, z0: -0.99, z1: 0.3, top: 0.606, drop: 0.17, nx: 12, nz: 24, blur: 2, height: (x, z) => bodyHeight(x, z, false) * 1.22, wrinkle: 0.004, seed: 5 + seed }), COVER);
-      turn(g, 'wb:occ:t', 0.3, true);
+      add(g, drapeGeo('wb:occ', { w: 0.9, z0: -0.99, z1: 0.3, top: 0.606, drop: 0.17, nx: 5, nz: 7, wrinkle: 0.002, seed: 5 + seed }), COVER);        // flat: the covers over the body come with the patient (cast.js), and must have nothing under them to poke through
     },
     // …and the same bed when nobody has been put in it: a sleeper built in (covers to the chin, hair on the pillow)
     sleeper(g) {
@@ -3055,6 +3165,7 @@ float silLight( vec3 wp ) {
   return { material: m, uniforms: u, white };
 }
 
+const silhouetteFlat = () => new THREE.MeshBasicMaterial({ color: 0x000000, fog: false, side: THREE.DoubleSide });
 function buildCurtainSilhouette(o) {
   const raw = new THREE.Group();
   const w = clamp(num(o.w, 3.95), 0.6, 8), ceil = ceilOf(o), yT = Math.min(num(o.h, 2.18), ceil - 0.02), yB = num(o.bottom, 0.28), side = o.side === 'right' ? -1 : 1;
@@ -3078,7 +3189,7 @@ function buildCurtainSilhouette(o) {
   P.x = clamp01(num(o.shadow, 0.97)); P.y = num(o.spot, 6); P.z = num(o.soft, 1) * 1.6 / TW;
   const silScene = new THREE.Scene();
   silScene.background = new THREE.Color(0xffffff);
-  silScene.overrideMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, fog: false, side: THREE.DoubleSide });
+  silScene.overrideMaterial = silhouetteFlat();
   silScene.matrixWorldAutoUpdate = false;
   const cam = new THREE.PerspectiveCamera(), ocam = new THREE.OrthographicCamera();
   cam.matrixAutoUpdate = ocam.matrixAutoUpdate = false;
@@ -3342,28 +3453,62 @@ function buildRadioValve(o) {
 }
 
 function photoTex(key) {
-  return canvasTex('photo:' + key, 96, 128, (ctx, W, H) => {
-    // a 1980s flash snapshot gone magenta: a ward corridor, a small woman in a domestic's tabard, her face burnt out
+  const made = own.has('tex:photo:' + key);
+  const t = canvasTex('photo:' + key, 384, 512, (ctx, W4, H4) => {
+    ctx.scale(2, 2);
+    const W2 = W4 / 2, H2 = H4 / 2, W = W2 / 2, H = H2 / 2; ctx.scale(2, 2);
+    // a 1980s flash snapshot gone magenta: a ward corridor, a small woman in a domestic's tabard, her face nearly burnt out
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#5a4638'); g.addColorStop(0.55, '#8a6a52'); g.addColorStop(1, '#4a3a30');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#6c7a66'; ctx.fillRect(0, H * 0.5, W, H * 0.22);                    // the dado behind her
     ctx.fillStyle = '#3a2e28'; ctx.fillRect(W * 0.72, H * 0.1, W * 0.22, H * 0.7);       // a doorway
-    // body: shoulders, blue-check tabard, arms folded
-    ctx.fillStyle = '#d9c8c0'; ctx.beginPath(); ctx.ellipse(W * 0.44, H * 0.74, W * 0.2, H * 0.3, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#6a86b0'; ctx.fillRect(W * 0.3, H * 0.54, W * 0.28, H * 0.5);
-    ctx.strokeStyle = 'rgba(240,240,255,0.5)'; ctx.lineWidth = 1;
-    for (let x = W * 0.3; x < W * 0.58; x += 4) { ctx.beginPath(); ctx.moveTo(x, H * 0.54); ctx.lineTo(x, H); ctx.stroke(); }
-    for (let y = H * 0.54; y < H; y += 4) { ctx.beginPath(); ctx.moveTo(W * 0.3, y); ctx.lineTo(W * 0.58, y); ctx.stroke(); }
-    ctx.fillStyle = '#e8d0c0'; ctx.fillRect(W * 0.27, H * 0.72, W * 0.34, H * 0.06);
-    // hair, and where the face should be: flash
-    ctx.fillStyle = '#3a2a22'; ctx.beginPath(); ctx.ellipse(W * 0.44, H * 0.36, W * 0.13, H * 0.115, 0, 0, TAU); ctx.fill();
-    const f = ctx.createRadialGradient(W * 0.44, H * 0.39, 1, W * 0.44, H * 0.39, W * 0.2);
-    f.addColorStop(0, 'rgba(255,255,250,1)'); f.addColorStop(0.45, 'rgba(255,250,240,0.96)'); f.addColorStop(1, 'rgba(255,240,220,0)');
+    ctx.fillStyle = 'rgba(255,244,214,0.10)'; ctx.fillRect(W * 0.75, H * 0.13, W * 0.16, H * 0.3);
+    // her: jumper, neck, a blue-check tabard with a white binding, arms folded, a dark set perm
+    const X = (x) => W * x, Y = (y) => H * y;
+    const shape = (fill, pts) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(X(pts[0]), Y(pts[1])); for (let i = 2; i < pts.length; i += 4) ctx.quadraticCurveTo(X(pts[i]), Y(pts[i + 1]), X(pts[i + 2]), Y(pts[i + 3])); ctx.closePath(); ctx.fill(); };
+    ctx.fillStyle = 'rgba(20,12,10,0.35)'; ctx.beginPath(); ctx.ellipse(X(0.5), Y(0.62), X(0.27), Y(0.4), 0, 0, TAU); ctx.fill();   // the flash throws her shadow on the wall
+    shape('#8c6f72', [0.36, 0.45, 0.24, 0.47, 0.2, 0.56, 0.15, 0.68, 0.17, 0.78, 0.2, 0.84, 0.28, 0.82, 0.28, 0.95, 0.27, 1.02, 0.44, 1.02, 0.63, 1.02, 0.61, 0.95, 0.61, 0.82, 0.69, 0.84, 0.72, 0.78, 0.73, 0.68, 0.68, 0.56, 0.64, 0.47, 0.52, 0.45, 0.44, 0.48, 0.36, 0.45]);
+    shape('#d8b09a', [0.4, 0.38, 0.4, 0.45, 0.36, 0.46, 0.44, 0.52, 0.52, 0.46, 0.48, 0.45, 0.48, 0.38, 0.44, 0.4, 0.4, 0.38]);
+    ctx.save();
+    ctx.beginPath(); ctx.moveTo(X(0.34), Y(0.46)); ctx.quadraticCurveTo(X(0.44), Y(0.6), X(0.54), Y(0.46)); ctx.lineTo(X(0.6), Y(0.52)); ctx.lineTo(X(0.61), Y(1.02)); ctx.lineTo(X(0.27), Y(1.02)); ctx.lineTo(X(0.28), Y(0.52)); ctx.closePath(); ctx.clip();
+    ctx.fillStyle = '#6f88ad'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(232,236,246,0.42)';
+    for (let i = 0; i < 40; i++) { ctx.fillRect(X(0.25) + i * 2.2, 0, 1, H); ctx.fillRect(0, Y(0.44) + i * 2.2, W, 1); }
+    const sh = ctx.createLinearGradient(X(0.26), 0, X(0.62), 0); sh.addColorStop(0, 'rgba(20,16,30,0.5)'); sh.addColorStop(0.35, 'rgba(20,16,30,0)'); sh.addColorStop(1, 'rgba(20,16,30,0.45)');
+    ctx.fillStyle = sh; ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+    ctx.strokeStyle = '#e6ddd0'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(X(0.34), Y(0.46)); ctx.quadraticCurveTo(X(0.44), Y(0.6), X(0.54), Y(0.46)); ctx.stroke();
+    shape('#7d6266', [0.17, 0.72, 0.26, 0.69, 0.42, 0.72, 0.58, 0.73, 0.62, 0.77, 0.6, 0.81, 0.42, 0.8, 0.24, 0.82, 0.17, 0.72]);
+    shape('#94777a', [0.72, 0.7, 0.62, 0.68, 0.44, 0.73, 0.32, 0.75, 0.27, 0.78, 0.36, 0.83, 0.5, 0.81, 0.68, 0.82, 0.72, 0.7]);
+    ctx.fillStyle = '#e0bba6'; ctx.beginPath(); ctx.ellipse(X(0.29), Y(0.775), X(0.045), Y(0.022), -0.2, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(X(0.6), Y(0.745), X(0.045), Y(0.02), 0.3, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#2e211c';
+    for (let i = 0; i < 26; i++) { const t = -0.2 + i / 25 * (PI + 0.4); ctx.beginPath(); ctx.arc(X(0.44) - Math.cos(t) * X(0.115), Y(0.325) - Math.sin(t) * Y(0.095) + Y(0.02), X(0.045) + (i % 3), 0, TAU); ctx.fill(); }
+    ctx.fillStyle = '#e8c6b2'; ctx.beginPath(); ctx.ellipse(X(0.44), Y(0.345), X(0.095), Y(0.09), 0, 0, TAU); ctx.fill();
+    // where the face should be: the flash
+    const f = ctx.createRadialGradient(X(0.44), Y(0.34), 1, X(0.44), Y(0.34), X(0.19));
+    f.addColorStop(0, 'rgba(255,255,250,1)'); f.addColorStop(0.42, 'rgba(255,250,240,0.95)'); f.addColorStop(1, 'rgba(255,240,220,0)');
     ctx.fillStyle = f; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = 'rgba(200,90,110,0.16)'; ctx.fillRect(0, 0, W, H);                    // the dyes have shifted
     ctx.strokeStyle = '#f2ecdc'; ctx.lineWidth = 6; ctx.strokeRect(0, 0, W, H);
   });
+  if (!made) developPrint(t, key);
+  return t;
+}
+/** The print itself (11 KB); the drawing above stands in for it until it has come, and gives way only where nobody can see it. */
+function developPrint(t, key) {
+  const img = new Image();
+  img.onload = () => {
+    const swap = () => {
+      if (own.get('tex:photo:' + key) !== t) return;
+      const f = G.render && G.render.fx;
+      if (!(G.debug || G.state === 'boot' || G.state === 'menu' || (f && f.fade > 0.98) || (G.story && G.story.cardUp))) { setTimeout(swap, 100); return; }
+      const c = t.image.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(img, 0, 0, t.image.width, t.image.height);
+      t.needsUpdate = true;
+    };
+    swap();
+  };
+  img.src = new URL('../assets/people/' + key + '.webp', import.meta.url).href;
 }
 
 function buildPhotoFrame(o) {
@@ -4603,6 +4748,8 @@ const BUILDERS = {
   macerator: buildMacerator, bedpan_rack: buildBedpanRack, linen_bags: buildLinenBags, commode: buildCommode, linen_trolley: buildLinenTrolley,
   linen_cage: buildLinenCage, linen_skip: buildLinenSkip, resus_dummy: buildResusDummy, ventilator: buildVentilator, oxygen_tube: buildOxygenTube,
   sheet_body: buildSheetBody, body_trolley: buildBodyTrolley, caged_bulb: buildCagedBulb, pipes_overhead: buildPipesOverhead, corkboard: buildCorkboard,
+  comb: buildComb, wedding_ring: buildWeddingRing, photo_rosa: buildPhotoRosa, toe_tag: buildToeTag, badge_wren: buildBadgeWren,
+  steps_ladder: buildStepsLadder, bulb_box: buildBulbBox, clutter: buildClutter,
 };
 
 /** Every type makeProp2() knows. */
@@ -4644,6 +4791,8 @@ export const PROP2_INFO = {
   linen_skip: F(0.5, 0.56, 1.1), resus_dummy: Sf(0.42, 0.24, 0.8, { poses: ['sit', 'lie'] }), ventilator: F(0.56, 0.56, 1.58, { hoses: '+x' }), oxygen_tube: Wl(0.1, 0.4, 1.45, 0.12),
   sheet_body: Sf(0.74, 1.96, 0.26, { axis: 'z', head: '+z' }), body_trolley: F(0.7, 2.2, 0.98, { top: 0.82, axis: 'z', head: '+z' }), caged_bulb: Cl(0.12, 0.12, { bottom: 0.235 }),
   pipes_overhead: Cl(4, 0.52, { axis: 'x', drop: 0.42 }), corkboard: Wl(1.25, 0.95, 1.5, 0.03),
+  comb: Sf(0.13, 0.03, 0.008), wedding_ring: Sf(0.024, 0.024, 0.005), photo_rosa: Sf(0.1, 0.135, 0.008), toe_tag: Sf(0.17, 0.06, 0.005), badge_wren: Sf(0.09, 0.08, 0.007),
+  steps_ladder: F(0.54, 0.9, 1.26, { top: 1.265, climb: '-z' }), bulb_box: Sf(0.3, 0.3, 0.24), clutter: Sf(1, 1, 1),
 };
 
 function fallback(type) {
@@ -4651,6 +4800,31 @@ function fallback(type) {
   bb(raw, C.grey, 0.3, 0.3, 0.3, 0, 0, 0);
   return finish(String(type), raw, null, { missing: true });
 }
+
+/** Things a night brings out later are single meshes, not part of a room's batch: their programs are built with the rest, before the menu. */
+events.on('warmup', ({ set } = {}) => {
+  if (!set) return;
+  for (const [type, opts] of [['linen_trolley', {}], ['call_lamp', { state: 'red' }], ['red_coat', { pose: 'lap' }]]) {
+    try {
+      const p = makeProp2(type, opts), lit = [];
+      p.visible = true; p.traverse((o) => { if (o.isMesh) { o.receiveShadow = true; if (o.material.emissive && o.material.map && !o.material.emissiveMap) lit.push(o); } });
+      // …and once more as it is while somebody is pushing it or sitting in it (the "far light" of actors.js)
+      for (const o of lit) { const c = new THREE.Mesh(o.geometry, o.material.clone()); c.material.emissiveMap = c.material.map; c.receiveShadow = true; set.add(c); }
+      set.add(p);
+    } catch (err) { if (G.debug) console.warn('[props2] warm', type, err); }
+  }
+  // the shadow play on the curtain of Room 9 draws the people behind it in plain black: one frame of it now
+  const r = G.renderer;
+  if (!r) return;
+  try {
+    const s = new THREE.Scene(), g = new THREE.PlaneGeometry(0.01, 0.01), n = g.attributes.position.count, bone = new THREE.Object3D(), rt = new THREE.WebGLRenderTarget(4, 4), was = r.getRenderTarget();
+    s.overrideMaterial = silhouetteFlat();
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(n * 4), 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(n * 4).fill(0.25), 4));
+    const plain = new THREE.Mesh(g), skinned = new THREE.SkinnedMesh(g); skinned.add(bone); skinned.bind(new THREE.Skeleton([bone]));
+    plain.frustumCulled = skinned.frustumCulled = false; s.add(plain, skinned);
+    r.setRenderTarget(rt); r.render(s, new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1)); r.setRenderTarget(was); rt.dispose(); skinned.skeleton.dispose();
+  } catch (err) { if (G.debug) console.warn('[props2] warm silhouette', err); }
+});
 
 /**
  * Build a ward / story prop. Returns a THREE.Group whose userData is { type, collider, update?, api?, dynamic? }

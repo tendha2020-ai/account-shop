@@ -33,9 +33,11 @@
 //     the two that fit almost anywhere (`anywhere`: pa_scream, light_pop) are weighted ×0.4, one a night, and only
 //     once a scare has been due for 20 s (the ones that need a place go first);
 //     `lunge` never on N1;
-//   * scares that show the figure spawn their own actor 'gideon_scare' (cast.js) and never while the story's Gideon
-//     is on the ward; it is removed afterwards. Every change a scare makes is undone when it ends or is cancelled,
-//     except the few that stay as evidence (a slammed door stays shut, a fallen tile stays until the night ends);
+//   * nobody appears or vanishes in view and there is no ghost: whoever is seen is a person on this ward (spawnCopy
+//     puts a stand-in for the real one, `<who>_scare`, while the real one is out of sight, hides the original and
+//     swaps back unseen). Scares that need Gideon never run while the story's Gideon is on the ward;
+//   * no stingers. Each one goes silence, a small wrong thing, the look, the hit, and leaves something behind that can
+//     be found on the way back (a mint, breath on the glass, a wet print, a comb). Every other change is undone;
 //   * settings.reduceFlashes softens flashes, blinks and strobes (the scare still plays); the phone vibrates through
 //     input.vibrate (which honours settings.vibration).
 //
@@ -49,7 +51,8 @@ import { THREE, G, events, createScope, makeRng, clamp, clamp01, lerp, angleDelt
 import * as audio from './audio.js';
 import { fx, lights as fixtureApi, screenShake, getQuality } from './render.js';
 import { vibrate } from './input.js';
-import { spawnCast } from './cast.js';
+import { spawnCast, CAST } from './cast.js';
+import { handTo, face as setFace, palm } from './nights/stage.js';
 import { DOORS, BEDS, CEIL } from './leveldata.js';
 import { mat as texMat } from './textures.js';
 import { bloodScares } from './blood.js';
@@ -86,7 +89,22 @@ function lightAt(x, z) { const l = L(); return l && l.lightAt ? safe(() => l.lig
 function roomAt(x, z) { const l = L(); return l && l.roomAt ? safe(() => l.roomAt(x, z), null) : null; }
 function propApi(id) { const l = L(); const g = l && l.props && l.props.get(id); return (g && g.userData && g.userData.api) || null; }
 function propGroup(id) { const l = L(); return (l && l.props && l.props.get(id)) || null; }
+/** Where a sudden noise is heard from: its own direction, but never from farther off than max metres (a jump has to land). */
+function atHand(at, max) {
+  const p = P().pos, dx = at.x - p.x, dz = at.z - p.z, d = Math.hypot(dx, dz), k = d > max ? max / d : 1;
+  return new THREE.Vector3(p.x + dx * k, at.y, p.z + dz * k);
+}
 function snd(name, o = {}) { return safe(() => audio.play(name, o), null); }
+const NAMES = () => audio.SOUND_NAMES || [];
+/** The first of several sounds the game knows (recordings arrive one by one). */
+function sndAny(list, o = {}) { const n = list.find((x) => NAMES().includes(x)); return n ? snd(n, o) : null; }
+/** Somebody speaks inside a scare (only on the machine the scare plays on). */
+function speak(id, actor = null, o = {}) {
+  const c = G.story && G.story.ctx;
+  return c && c.say ? safe(() => c.say(id, { wait: false, actor: actor || undefined, ...o }), null) : null;
+}
+/** Everything drops away for a moment before the thing happens. */
+function hush(r, k = 0.9, secs = 0.5) { safe(() => audio.duck(k, 0.15)); const back = () => safe(() => audio.duck(0, 0.3)); r.undo(back); r.after(secs, back); return back; }
 function flash(v) { fx.flash = Math.max(fx.flash || 0, reduce() ? v * 0.22 : v); }
 // render.js decays only `flash`: the red wash we add is faded out here (and only while nobody else has changed it)
 const OWN = { red: 0 };
@@ -375,7 +393,7 @@ def({
     const at = _v2.set(f.pos.x, 2.74, f.pos.z).clone();
     await r.sleep(0.05);
     r.fired();
-    snd('light_pop', { pos: at, volume: 1.5 });
+    snd('light_pop', { pos: at, volume: 2.2 });
     burst(PARTS.sparks, at.x, at.y, at.z, 46, { speed: 2.6, up: 0.15, life: 1.1 });
     flash(0.22);
     shake(0.18, 0.3);
@@ -451,7 +469,7 @@ def({
   async run(r, { api, pos }) {
     r.fired();
     safe(() => api.setRinging(true));
-    const ring = safe(() => audio.loop('phone_ring', { pos, volume: 2.0, bubble: true }), null);
+    const ring = safe(() => audio.loop('phone_ring', { pos: atHand(pos, 4), volume: 3.4, bubble: true }), null);
     r.undo(() => { safe(() => api.setRinging(false)); if (ring) safe(() => ring.stop(0.03)); });
     shake(0.06, 0.2);
     buzz([60, 60, 60]);
@@ -486,8 +504,8 @@ def({
     r.fired();
     safe(() => api.setState('static'));
     const at = pos.clone().setY(1.3);
-    const loop = safe(() => audio.loop('tv_static', { pos: at, volume: 2.6, bubble: true }), null);
-    snd('static_burst', { pos: at, volume: 1.6, duration: 0.5 });
+    const loop = safe(() => audio.loop('tv_static', { pos: atHand(at, 2), volume: 4.0, bubble: true }), null);
+    snd('static_burst', { pos: atHand(at, 2), volume: 4.0, duration: 0.5 });
     r.undo(() => { safe(() => api.setState(was)); if (loop) safe(() => loop.stop(0.04)); });
     if (P().room === 'day_room' && aimAngle(at.x, at.y, at.z) < 0.9) flash(0.1);
     shake(0.08, 0.2);
@@ -522,8 +540,8 @@ def({
   async run(r, { pos, api }) {
     const at = pos.clone().setY(1.25);
     r.fired();
-    snd('bang', { pos: at, volume: 1.6 });
-    snd('metal_clatter', { pos: at, volume: 0.35 });
+    snd('bang', { pos: atHand(at, 5), volume: 2.7 });
+    snd('metal_clatter', { pos: atHand(at, 5), volume: 1.2 });
     if (api && api.setOpen && api.setOpen.length < 3) { safe(() => api.setOpen(0.2, true)); r.undo(() => safe(() => api.setOpen(0, false))); }
     shake(0.2, 0.3);
     kick(-0.035, 0.3);
@@ -557,7 +575,7 @@ def({
     const at = pos.clone().setY(1.45);
     r.fired();
     safe(() => api.setLamp(9, true));
-    const bz = safe(() => audio.loop('call_buzz', { pos: at, volume: 1.6, bubble: true }), null);
+    const bz = safe(() => audio.loop('call_buzz', { pos: atHand(at, 2.2), volume: 4.0, bubble: true }), null);
     r.undo(() => { safe(() => api.setLamp(9, false)); if (bz) safe(() => bz.stop(0.03)); });
     buzz([80]);
     addDread(0.3);
@@ -615,9 +633,9 @@ def({
     await r.sleep(0.25);
     r.fired();
     const at = new THREE.Vector3(from.x, 0.35, from.z);
-    const roll = safe(() => audio.loop('wheel_empty', { pos: at, volume: 1.3, rate: 1.8, bubble: true }), null);
+    const roll = safe(() => audio.loop('wheel_empty', { pos: at, volume: 3.6, rate: 1.8, bubble: true }), null);
     r.undo(() => { if (roll) safe(() => roll.stop(0.1)); });
-    snd('wheel_squeak', { pos: at, volume: 1.0 });
+    snd('wheel_squeak', { pos: at, volume: 2.2 });
     addDread(0.35);
     const D = dist2(from.x, from.z, to.x, to.z) - 0.55;
     const T = 1.55;
@@ -634,8 +652,8 @@ def({
       return k >= 1;
     }, T + 0.5);
     if (roll) safe(() => roll.stop(0.08));
-    snd('thud', { pos: at, volume: 0.9 });
-    snd('metal_clatter', { pos: at, volume: 0.3 });
+    snd('thud', { pos: at, volume: 2.2 });
+    snd('metal_clatter', { pos: at, volume: 0.9 });
     shake(0.08, 0.2);
     buzz([35]);
     g.rotation.y += 0.12;
@@ -664,6 +682,30 @@ function spawnFigure(r, x, z, yaw, { visible = true, anim = 'stand_stare', glint
   });
   return a;
 }
+/**
+ * A second copy of somebody who is already on the ward, under their own name with '_scare' on the end: the real one is
+ * hidden while the copy is out, and nobody ever sees both.
+ */
+function spawnCopy(r, base, key, x, z, yaw, { anim = 'idle', y = 0 } = {}) {
+  const id = base + '_scare', from = CAST[key] ? key : base, src = CAST[from];
+  if (!src) return null;
+  const real = G.actors && G.actors.get && G.actors.get(base);
+  // the same person, face and clothes, under another name (the entry is put back before anybody else can read it)
+  let a = null;
+  CAST[from] = { ...src, meta: { ...src.meta, base: id, keys: null, limp: false } };
+  try { a = spawnCast(from, null, { x, z }); } catch (err) { if (G.debug) console.warn('[scares] copy', err); } finally { CAST[from] = src; }
+  if (!a) return null;
+  if (real && real.visible !== false) { real.setVisible(false); r.undo(() => safe(() => real.setVisible(true))); }
+  r.undo(() => safe(() => G.actors.remove(id)));
+  safe(() => {
+    a.solid = false; a.autoLook = false; a.repose = false; a.softSteps = true;
+    a.place({ x, z }, { yaw, y });
+    a.setAnim(anim, { fade: 0 });
+    if (a.character && a.character.update) a.character.update(1e-3);
+  });
+  return a;
+}
+const gone = (id) => safe(() => G.actors.remove(id));
 function figureHeadY(a) { return a ? safe(() => a.character.headWorldPos(new THREE.Vector3()).y, 1.75) : 1.75; }
 /** All lit fixtures within `radius` of the player off for `seconds` (the torch too), then back. Returns when back. */
 async function blink(r, seconds, radius = 26, onDark = null) {
@@ -693,65 +735,76 @@ const CORR_AXIS = {
 def({
   id: 'far_figure', tier: 2, nights: [2, 3, 4, 5], where: 'looking down a corridor with a dark far end',
   fits(v, o) {
-    const ax = CORR_AXIS[v.room];
-    if (!ax || gideonOnWard()) return null;
-    const dirE = Math.abs(angleDelta(v.yaw, E)) < 0.4, dirW = Math.abs(angleDelta(v.yaw, W)) < 0.4;
-    if (!dirE && !dirW) return o.force ? { x: v.pos.x + fwdOf(v.yaw).x * 15, z: v.pos.z + fwdOf(v.yaw).z * 15, sgn: 1, z0: v.pos.z } : null;
-    const sgn = dirE ? 1 : -1;
-    // 12–18 m reads as a person on a phone screen (≈ 40–60 px tall at 450 px); further only if nothing nearer is dark.
-    // He stands a little off the centre line, against one wall, so the crosshair dot never sits on him.
-    for (const d of [16, 15, 17, 14, 18, 13, 12, 19, 20, 21, 22]) {
-      const x = v.pos.x + sgn * d;
-      if (x < ax.x0 || x > ax.x1) continue;
-      for (const side of (v.pos.z <= ax.z ? [0.7, -0.7] : [-0.7, 0.7])) {
-        const z = ax.z + side;
-        if (!o.force && lightAt(x, z) > 0.16) continue;
-        if (!clear(v.pos.x, v.pos.z, x, z) || !clear(x, ax.z, x, z + Math.sign(side) * 0.3)) continue;
-        return { x, z, sgn, z0: ax.z };
-      }
+    const ax = CORR_AXIS[v.room], l = L();
+    if (!ax || gideonOnWard() || !l || !l.lights) return null;
+    const dirE = Math.abs(angleDelta(v.yaw, E)) < 0.45, dirW = Math.abs(angleDelta(v.yaw, W)) < 0.45;
+    if (!dirE && !dirW && !o.force) return null;
+    const sgn = dirW ? 1 : -1;                             // W faces −x
+    // a dead tube 8–20 m down the corridor, in view: somebody has to change it
+    let best = null, bd = 1e9;
+    for (const [id, f] of l.lights) {
+      if (!f || f.kind !== 'panel' || f.broken || f.on || Math.abs(f.pos.z - ax.z) > 1.2 || f.pos.x < ax.x0 || f.pos.x > ax.x1) continue;
+      const d = (v.pos.x - f.pos.x) * sgn;
+      if ((!o.force && (d < 8 || d > 20)) || Math.abs(d - 11) >= bd) continue;
+      if (!clear(v.pos.x, v.pos.z, f.pos.x, f.pos.z)) continue;
+      best = { id, f, x: f.pos.x, z: ax.z, sgn, away: sgn > 0 ? W : E }; bd = Math.abs(d - 11);
     }
-    return null;
+    return best;
   },
+  /** The porter, back to you, up two steps, changing a tube. It catches; it goes; it catches, and there are the steps. */
   async run(r, plan) {
-    const p = P();
-    const yawFace = yawTo(plan.x, plan.z, p.pos.x, p.pos.z);
-    const a = spawnFigure(r, plan.x, plan.z, yawFace, { glint: 3.2 });
+    const p = P(), f = plan.f, away = plan.away;            // away: looking down the corridor, his back to you
+    const fw = fwdOf(away);
+    const steps = safe(() => L().spawnProp('steps_ladder', { id: 'scare_steps', x: plan.x, z: plan.z, rot: away }), null);
+    const a = spawnFigure(r, plan.x - fw.x * 0.18, plan.z - fw.z * 0.18, away, { glint: 0, anim: 'idle', y: steps ? 0.46 : 0 });
+    const drop = () => { if (steps) safe(() => L().removeProp(steps)); };
+    const undoDrop = r.undo(drop);
     if (!a) return 'aborted';
-    // the first sighting: the glasses catch what light there is — bigger glints, so two pale points read at 15 m
-    const gl = a.items && a.items.glints;
-    const glintBig = (k) => safe(() => { if (gl) { gl.scale.copy(gl.userData.scale0 || (gl.userData.scale0 = gl.scale.clone())).multiplyScalar(k); gl.updateMatrix(); } });
-    glintBig(1.7);
-    // he is simply there; once you have looked at him for a beat, the lights stutter
-    const seen = await r.until(() => aimAngle(a.pos.x, 1.6, a.pos.z) < 0.3 && clear(p.pos.x, p.pos.z, a.pos.x, a.pos.z), 7);
-    if (!seen) return 'aborted';
+    const hands = ['L', 'R'].map((k, i) => handTo(a, k, new THREE.Vector3(plan.x + (i ? 0.1 : -0.1), 2.45, plan.z + fw.z * 0.1), { seconds: 0.01 }));
+    const twist = r.every(0.85, () => sndAny(['bulb_squeak', 'light_tick'], { pos: new THREE.Vector3(plan.x, 2.4, plan.z), volume: 0.6, maxDist: 34 }));
+    const seen = await r.until(() => aimAngle(plan.x, 1.9, plan.z) < 0.3 && clear(p.pos.x, p.pos.z, plan.x, plan.z), 9);
+    if (!seen) { twist(); return 'aborted'; }
     r.fired();
     addDread(0.2);
-    await r.sleep(1.1);
-    safe(() => fixtureApi.flickerRoom(p.room, 0.4, reduce() ? 0.35 : 1));
-    await r.sleep(0.3);
-    // the lights blink and he is suddenly about 6 m away (along the same wall)
-    const dx = p.pos.x - a.pos.x, dz = p.pos.z - a.pos.z, d = Math.hypot(dx, dz) || 1;
-    const step = Math.max(0, d - 6);
-    await blink(r, 0.16, 30, () => {
-      const nx = a.pos.x + dx / d * step, nz = a.pos.z + dz / d * step;
-      glintBig(1.15);
-      safe(() => { a.place({ x: nx, z: nz }, { yaw: yawTo(nx, nz, p.pos.x, p.pos.z) }); a.lookAt('player'); });
-      snd('step_limp', { pos: new THREE.Vector3(nx, 0.2, nz), volume: 0.6 });
-    });
-    addDread(0.15);
+    await r.sleep(0.9);
+    // it catches
+    const pos = new THREE.Vector3(plan.x, 2.7, plan.z);
+    const glow = r.light(new THREE.Vector3(plan.x - fw.x * 1.5, 2.35, plan.z - fw.z * 1.5), { color: 0xeef6ee, intensity: 0, distance: 6 });
+    const on = (v, k = 1) => { glow.intensity = v ? 0.9 * k : 0; safe(() => f.setOn(v, { instant: true, intensity: k })); };
+    r.undo(() => on(false));
+    if (reduce()) on(true, 0.6); else { on(true); await r.sleep(0.07); on(false); await r.sleep(0.12); on(true); }
+    sndAny(['tube_strike', 'light_pop'], { pos, volume: 0.7, maxDist: 40 });
+    await r.sleep(1.5);                                     // a man at his work, whistling a waltz under his breath. Nothing wrong with that
+    on(false);
+    snd('light_tick', { pos, volume: 0.9, maxDist: 40 });
+    twist();
+    await r.sleep(1.15);
+    for (const h of hands) h.off(0);
+    gone(ACTOR_ID);
+    // a real door, and he has only just gone through it
+    let door = null, bd = 9;
+    for (const dd of DOORS) {
+      const d = doorObj(dd.id);
+      if (!d || d.locked || d.exterior || d.moving || /room9|elevator|fire/.test(d.kind || '') || /^d_9|^d_ward|^d_lift/.test(dd.id)) continue;
+      const q = dist2(plan.x, plan.z, dd.x, dd.z);
+      if (Math.abs(dd.z - plan.z) < 2 && q < bd) { bd = q; door = d; }
+    }
+    if (door) {
+      const was = door.amount > 0.5;
+      safe(() => door.open('scare'));
+      r.after(1.6, () => { if (!was) safe(() => door.close('scare')); });
+    }
+    await r.sleep(0.25);
+    on(true);
+    sndAny(['tube_strike', 'light_pop'], { pos, volume: 0.9, maxDist: 40 });
+    shake(0.05, 0.2);
     buzz([30]);
-    await r.sleep(1.25);
-    safe(() => fixtureApi.flickerRoom(p.room, 0.3, reduce() ? 0.35 : 1));
-    await r.sleep(0.2);
-    await blink(r, 0.22, 30, () => {
-      safe(() => a.setVisible(false));
-      snd('stinger_hard', { volume: 0.9 });
-      shake(0.25, 0.4);
-      buzz([70, 40, 90]);
-    });
-    addDread(0.25);
-    safe(() => G.actors.remove(ACTOR_ID));
-    await r.sleep(1.5);
+    addDread(0.3);
+    await r.sleep(3.2);
+    on(false);
+    snd('light_tick', { pos, volume: 0.7, maxDist: 40 });
+    r.keep(undoDrop);
+    r.leftover(drop, () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, plan.x, plan.z) > 14 && aimAngle(plan.x, 0.7, plan.z) > 1.2; }, 25);
     return 'fired';
   },
 });
@@ -776,57 +829,103 @@ function glassCentre(d, px, pz) {
   best.y = d.glass === 'panel' ? 1.62 : d.glass === 'window' ? 1.5 : 1.5;
   return best;
 }
+/** A bloom of breath on a pane, on the far side of it. */
+function breathOn(at, plan) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g2 = c.getContext('2d'), gr = g2.createRadialGradient(32, 34, 2, 32, 32, 31);
+  gr.addColorStop(0, 'rgba(255,255,255,0.85)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.6)'); gr.addColorStop(0.8, 'rgba(255,255,255,0.18)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g2.fillStyle = gr; g2.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  const m = new THREE.MeshBasicMaterial({ color: 0x4d5856, map: tex, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const q = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.2), m);
+  q.position.set(at.x + plan.n.x * plan.s * 0.012, at.y - 0.13, at.z + plan.n.z * plan.s * 0.012);
+  q.rotation.y = plan.n.x ? PI / 2 : 0;
+  q.renderOrder = 4;
+  G.scene.add(q);
+  let on = true;
+  return { set k(v) { m.opacity = v; }, get k() { return m.opacity; }, off() { if (!on) return; on = false; q.removeFromParent(); q.geometry.dispose(); m.dispose(); tex.dispose(); } };
+}
+/** Who might be standing at a door in her nightdress tonight: Edie on Tuesday, Aggie on Wednesday and Thursday before her tea. */
+function sleepwalker() {
+  const st = G.story && G.story.ctx, n = st ? st.night : 0;
+  const id = n === 2 ? 'edie' : n === 3 || n === 4 ? 'aggie' : null;
+  if (!id) return null;
+  if (n === 4 && st.minutes >= 24 * 60 + 175) return null;                         // 02:55
+  const a = G.actors && G.actors.get && G.actors.get(id), p = P();
+  if (!a || a.visible === false || (!a.bedPose && n !== 4) || a.moving) return null;   // in her bed (Thursday: in her chair, in her coat), and out of your sight
+  if (p && p.canSee && safe(() => p.canSee(new THREE.Vector3(a.pos.x, 1, a.pos.z), 40), false)) return null;
+  return { id, key: a.variant || id };
+}
 def({
-  id: 'window_face', tier: 2, nights: [2, 3, 4, 5], where: 'passing a closed door with glass',
+  id: 'window_face', tier: 2, nights: [2, 3, 4], where: 'passing a closed door with glass',
   fits(v, o) {
-    if (gideonOnWard()) return null;
+    const who = sleepwalker();
+    if (!who) return null;
     for (const id of GLASS_DOORS) {
       const d = doorObj(id);
       if (!d || !d.glass || d.amount > 0.03 || d.moving) continue;
       const gc = glassCentre(d, v.pos.x, v.pos.z);
       const dd = dist2(v.pos.x, v.pos.z, gc.x, gc.z);
       if (!o.force && (dd < 1.4 || dd > 4.6)) continue;
-      if (!o.force && flatAngle(v, gc.x, gc.z) < 0.7) continue;        // the face is already there when you look
+      if (!o.force && flatAngle(v, gc.x, gc.z) < 0.7) continue;        // she is already there when you look
       const n = doorNormal(d);
       const s = (v.pos.x - d.x) * n.x + (v.pos.z - d.z) * n.z >= 0 ? 1 : -1;
-      const fx2 = gc.x - n.x * s * 0.36, fz2 = gc.z - n.z * s * 0.36;
+      const fx2 = gc.x - n.x * s * 0.5, fz2 = gc.z - n.z * s * 0.5;
       const back = roomAt(fx2, fz2);
       if (!back || back === v.room || NO_SCARE_ROOMS.has(back)) continue;
       const nearSide = { x: gc.x + n.x * s * 0.12, z: gc.z + n.z * s * 0.12 };
       if (!clear(v.pos.x, v.pos.z, nearSide.x, nearSide.z)) continue;
-      return { door: d, gc, x: fx2, z: fz2, yaw: yawTo(fx2, fz2, gc.x + n.x * s, gc.z + n.z * s) };
+      return { door: d, gc, n, s, x: fx2, z: fz2, yaw: yawTo(fx2, fz2, gc.x + n.x * s, gc.z + n.z * s), who };
     }
     return null;
   },
+  /** A patient at the glass, looking past you, at the end of the ward. Her forehead touches the pane. */
   async run(r, plan) {
-    const p = P();
-    const a = spawnFigure(r, plan.x, plan.z, plan.yaw, { glint: 2.4, anim: 'stand_stare' });
+    const p = P(), g = plan.gc;
+    const a = spawnCopy(r, plan.who.id, plan.who.key, plan.x, plan.z, plan.yaw, { anim: 'idle' });
     if (!a) return 'aborted';
-    // line the eyes up with the glass
     const hy = figureHeadY(a);
-    const y = clamp(plan.gc.y + 0.02 - hy, -0.6, 0.15);
+    const y = clamp(g.y + 0.04 - hy, -0.12, 0.36);            // (she is small; the door hides that she is up on her toes)
     safe(() => a.place({ x: plan.x, z: plan.z }, { yaw: plan.yaw, y }));
-    safe(() => a.lookAt(p.eye));
-    // a cold spill from his side so the face reads through the pane
-    const lt = r.light(new THREE.Vector3(plan.x - (plan.gc.x - plan.x) * 1.2, 1.2, plan.z - (plan.gc.z - plan.z) * 1.2), { color: 0xcfe2ff, intensity: 0.0, distance: 2.4 });
-    lt.intensity = 0.55;
-    const seen = await r.until(() => aimAngle(plan.gc.x, plan.gc.y, plan.gc.z) < 0.33, 8);
+    safe(() => a.lookAt(new THREE.Vector3(48, 1.4, 13.5)));
+    setFace(a, 'asleep', 0.35, 0);
+    const lt = r.light(new THREE.Vector3(plan.x - plan.n.x * plan.s * 0.1 + plan.n.z * 0.7, 1.9, plan.z - plan.n.z * plan.s * 0.1 + plan.n.x * 0.7), { color: 0xdfe8ea, intensity: 0.0, distance: 2.4 });
+    lt.intensity = 0.4;
+    const at = new THREE.Vector3(g.x, g.y, g.z);
+    const seen = await r.until(() => aimAngle(g.x, g.y, g.z) < 0.36, 8);
     if (!seen) return 'aborted';
-    await r.sleep(0.22);
     r.fired();
-    // the slap
-    snd('glass_slap', { pos: new THREE.Vector3(plan.gc.x, plan.gc.y, plan.gc.z), volume: 1.5 });
-    snd('stinger_soft', { volume: 0.9 });
-    safe(() => a.place({ x: plan.x + (plan.gc.x - plan.x) * 0.35, z: plan.z + (plan.gc.z - plan.z) * 0.35 }, { yaw: plan.yaw, y }));
-    shake(0.22, 0.3);
-    kick(0.05, 0.3);
+    const back = hush(r, 0.85, 1.4);
+    await r.sleep(0.16);
+    // forehead and one open hand
+    sndAny(['glass_forehead', 'glass_slap'], { pos: at, volume: 1.2 });
+    // … and it is you she is looking at
+    safe(() => { a.place({ x: plan.x + (g.x - plan.x) * 0.3, z: plan.z + (g.z - plan.z) * 0.3 }, { yaw: plan.yaw, y }); a.stoop = 0.2; a.lookAt('player'); });
+    const palmAt = new THREE.Vector3(g.x - plan.n.x * plan.s * 0.03 + plan.n.z * 0.16, g.y - 0.12, g.z - plan.n.z * plan.s * 0.03 + plan.n.x * 0.16);
+    const hand = handTo(a, 'R', palmAt, { seconds: 0.12 });
+    const mist = breathOn(at, plan);
+    const undoMist = r.undo(mist.off);
+    shake(0.12, 0.25);
+    kick(0.03, 0.3);
     buzz([60, 30, 60]);
-    addDread(0.4);
-    // gone the moment you look away (or after a held second and a half)
+    addDread(0.35);
+    let t = 0;
     const t0 = G.time;
-    await r.until(() => aimAngle(plan.gc.x, plan.gc.y, plan.gc.z) > 0.55 || G.time - t0 > 1.6, 2);
-    safe(() => G.actors.remove(ACTOR_ID));
+    const grow = r.every(0, () => { t += G.dt; mist.k = clamp01(t / 1.6) * 0.4; });
+    await r.sleep(0.9);
+    setFace(a, 'fear', 0.7, 0.5);
+    sndAny(['breath_in', 'gasp'], { pos: at, volume: 0.35 });
+    await r.until(() => aimAngle(g.x, g.y, g.z) > 0.6 || G.time - t0 > 3.4, 4);
+    back();
+    grow();
+    hand.off(0);
+    gone(plan.who.id + '_scare');
     lt.intensity = 0;
+    // she is in her bed. There is breath on the glass, and it goes
+    mist.k = 0.75;
+    r.keep(undoMist);
+    const tEnd = G.time;
+    r.leftover(mist.off, () => { const left = 14 - (G.time - tEnd); mist.k = 0.75 * clamp01(left / 12); return left <= 0; }, 0);
     await r.sleep(0.8);
     return 'fired';
   },
@@ -846,77 +945,65 @@ function trailPoint(back) {
   return null;
 }
 def({
-  id: 'behind_you', tier: 2, nights: [2, 3, 4, 5], where: 'walking a corridor with dark behind you',
+  id: 'behind_you', tier: 2, nights: [2, 3, 4, 5], where: 'walking a corridor, nobody about',
   fits(v, o) {
-    if (!v.local || gideonOnWard()) return null;
+    if (!v.local) return null;
     if (!o.force && (!CORRIDORS.includes(v.room) || v.speed < 0.8)) return null;
-    const f = fwdOf(v.yaw);
-    const bx = v.pos.x - f.x * 4.2, bz = v.pos.z - f.z * 4.2;
-    if (!o.force && (!clear(v.pos.x, v.pos.z, bx, bz) || lightAt(bx, bz) > 0.6)) return null;
-    if (!o.force && storyActorNear(v, 12)) return null;
-    return {};
+    const real = G.actors && G.actors.get && G.actors.get('dani'), p = P();
+    if (!real || real.visible === false || real.seatedAt) return null;
+    if (!o.force && (dist2(real.pos.x, real.pos.z, v.pos.x, v.pos.z) < 9 || (p && p.canSee && safe(() => p.canSee(new THREE.Vector3(real.pos.x, 1.4, real.pos.z), 50), false)))) return null;
+    if (/^b_/.test(v.room || '') || !trailPoint(1.1)) return null;
+    if (!o.force && storyActorNear(v, 8)) return null;
+    return { key: real.variant || 'dani' };
   },
-  async run(r) {
+  /** Dani, close enough to touch, and she has not made a sound. Then her keys, walking away. */
+  async run(r, plan) {
     const p = P();
-    const BACK = 3.4;
     r.interruptible();
-    let steps = 0, turns = 0, stopped = false, lastStep = 0;
-    const follower = () => {
-      const t = trailPoint(BACK);
-      if (t) return t;
-      const f = fwdOf(p.yaw);
-      return { x: p.pos.x - f.x * BACK, z: p.pos.z - f.z * BACK };
-    };
-    const off = r.on('step', (e) => {
-      if (!e || e.who !== 'player' || stopped) return;
-      const fp = follower();
-      r.after(0.16 + Math.random() * 0.05, () => {
-        if (stopped) return;
-        snd('step_limp', { pos: new THREE.Vector3(fp.x, 0.1, fp.z), volume: 0.75 });
-        if (++steps === 1) r.fired();
-        if (steps % 5 === 3) snd('wheel_squeak', { pos: new THREE.Vector3(fp.x, 0.5, fp.z), volume: 0.35 });
-        lastStep = G.time;
-      });
-    });
-    const facing = () => { const fp = follower(); return flatAngle({ pos: p.pos, yaw: p.yaw }, fp.x, fp.z) < 0.75; };
-    const t0 = G.time;
-    // turn 1: nothing there, and the steps stop
-    const t1 = await r.until(() => (steps >= 3 && facing()) || G.time - t0 > 22, 23);
-    if (!steps) { off(); return 'aborted'; }
-    if (!facing()) { stopped = true; off(); r.note('steps=' + steps + ' no turn'); return 'fired'; }
-    turns = 1;
-    r.note('turns=1');
-    stopped = true;
-    addDread(0.25);
-    // you turn back and walk on: they start again
-    const away = await r.until(() => !facing() && p.speed > 0.6, 14);
-    if (!away) { off(); return 'fired'; }
-    await r.sleep(1.0);
-    stopped = false;
-    const steps1 = steps;
-    const t2 = await r.until(() => steps >= steps1 + 2 && facing(), 18);
-    stopped = true;
-    off();
-    if (!t2) return 'fired';
-    turns = 2;
-    r.note('turns=2 figure');
-    // the second time, he is three metres away — for four frames
+    // the ward goes quiet round you as you walk
+    const back = hush(r, 0.95, 9);
+    const walked = await r.until(() => p.speed > 0.6 && trailPoint(1.4), 5);
+    if (!walked) { back(); return 'aborted'; }
+    await r.sleep(1.3);
+    const t = trailPoint(0.85) || { x: p.pos.x - fwdOf(p.yaw).x * 0.85, z: p.pos.z - fwdOf(p.yaw).z * 0.85 };
+    if (!clear(p.pos.x, p.pos.z, t.x, t.z)) { back(); return 'aborted'; }
+    const a = spawnCopy(r, 'dani', plan.key, t.x, t.z, yawTo(t.x, t.z, p.pos.x, p.pos.z), { anim: 'idle' });
+    if (!a) { back(); return 'aborted'; }
+    safe(() => a.lookAt('player'));
+    setFace(a, 'smile', 0.9, 0);
+    r.fired();
     const f = fwdOf(p.yaw);
-    let d = 3.0;
-    while (d > 1.4 && !clear(p.pos.x, p.pos.z, p.pos.x + f.x * d, p.pos.z + f.z * d)) d -= 0.4;
-    const x = p.pos.x + f.x * d, z = p.pos.z + f.z * d;
-    const a = spawnFigure(r, x, z, yawTo(x, z, p.pos.x, p.pos.z), { glint: 3, anim: 'reach' });
-    const lt = (!p.torchLit && lightAt(x, z) < 0.3) ? r.light(new THREE.Vector3(x + (p.pos.x - x) * 0.4, 1.9, z + (p.pos.z - z) * 0.4), { color: 0xd8e4ff, intensity: 0.9, distance: 3.2 }) : null;
-    const f0 = G.frame;
-    snd('stinger_hard', { volume: 1.0 });
-    kick(0.09, 0.4);
-    shake(0.28, 0.4);
-    buzz([90, 30, 120]);
-    await r.until(() => G.frame >= f0 + 4, 1);
-    if (a) safe(() => G.actors.remove(ACTOR_ID));
-    if (lt) lt.intensity = 0;
+    const ear = new THREE.Vector3(p.pos.x - f.x * 0.3 - f.z * 0.22, p.eye.y, p.pos.z - f.z * 0.3 + f.x * 0.22);
+    sndAny(['breath_in', 'gasp'], { pos: ear, volume: 0.35 });
+    speak('SC-02', a);
+    kick(0.03, 0.25);
+    buzz([50, 30, 70]);
     addDread(0.35);
-    await r.sleep(1.2);
+    // she keeps at your shoulder for a step or two, until you look round
+    const hold = r.every(0, () => {
+      if (aimAngle(a.pos.x, 1.5, a.pos.z) < 0.9) return;
+      const q = trailPoint(0.85); if (q && dist2(q.x, q.z, a.pos.x, a.pos.z) > 0.05) safe(() => a.place(q, { yaw: yawTo(q.x, q.z, p.pos.x, p.pos.z) }));
+    });
+    await r.until(() => aimAngle(a.pos.x, 1.5, a.pos.z) < 0.6, 3);
+    hold();
+    back();
+    const lt = lightAt(a.pos.x, a.pos.z) < 0.35 ? r.light(new THREE.Vector3((a.pos.x + p.pos.x) / 2, 2.0, (a.pos.z + p.pos.z) / 2 + 0.5), { color: 0xfff0dc, intensity: 0.55, distance: 2.8 }) : null;
+    await r.sleep(2.1);
+    // and she goes: now you can hear her
+    setFace(a, 'neutral', 1, 0.4);
+    const dx = a.pos.x - p.pos.x, dz = a.pos.z - p.pos.z, ax = CORR_AXIS[p.room];
+    const dir = ax ? { x: Math.sign(dx) || -1, z: 0 } : { x: 0, z: Math.sign(dz) || -1 };
+    safe(() => a.lookAt(null));
+    a.softSteps = false;
+    const jingle = r.every(0.62, () => { snd('keys_dani', { pos: new THREE.Vector3(a.pos.x, 1, a.pos.z), volume: 0.75 }); snd('step_npc', { pos: new THREE.Vector3(a.pos.x, 0.1, a.pos.z), volume: 0.5 }); });
+    const x1 = ax ? clamp(a.pos.x + dir.x * 16, ax.x0 + 0.5, ax.x1 - 0.8) : a.pos.x, z1 = ax ? ax.z : a.pos.z + dir.z * 5;
+    safe(() => a.goTo({ x: x1, z: z1 }, { speed: 1.6, openDoors: false }));
+    if (lt) r.after(1.2, () => { lt.intensity = 0; });
+    const t0 = G.time;
+    await r.until(() => (G.time - t0 > 2 && aimAngle(a.pos.x, 1.4, a.pos.z) > 1.15) || dist2(a.pos.x, a.pos.z, p.pos.x, p.pos.z) > 15, 11);
+    jingle();
+    await r.until(() => aimAngle(a.pos.x, 1.4, a.pos.z) > 1.0 || !clear(p.pos.x, p.pos.z, a.pos.x, a.pos.z) || lightAt(a.pos.x, a.pos.z) < 0.12, 6);
+    gone('dani_scare');
     return 'fired';
   },
 });
@@ -951,7 +1038,7 @@ def({
     const seen = await r.until(() => { const h = head(); return aimAngle(h.x, h.y, h.z) < 0.3 && clear(p.pos.x, p.pos.z, b.x, b.z + 1.0); }, 9);
     if (!seen) { restore(); return 'aborted'; }
     r.fired();
-    snd('stinger_soft', { volume: 0.85 });
+    sndAny(['bed_creak', 'cloth'], { volume: 0.9 });
     snd('gasp', { pos: head().clone(), volume: 0.5 });
     kick(0.03, 0.3);
     buzz([50]);
@@ -987,7 +1074,7 @@ def({
     r.fired();
     const at = new THREE.Vector3(b.x, 1.6, b.z);
     snd('curtain', { pos: at, volume: 2.0, rate: 1.5 });
-    snd('stinger_soft', { volume: 0.8 });
+    snd('gasp', { volume: 0.55, delay: 0.1 });
     safe(() => api.rustle(1));
     let t = 0;
     await r.until(() => { t += G.dt; safe(() => api.setOpen(lerp(was, 1, clamp01(t / 0.2)), true)); return t >= 0.2; }, 1);
@@ -1010,45 +1097,46 @@ def({
     if (!clear(v.pos.x, v.pos.z, v.pos.x + f.x * 1.3, v.pos.z + f.z * 1.3)) return null;
     return {};
   },
+  /** Two and a half seconds of black with somebody humming at your left ear. When the torch comes back: a mint. */
   async run(r) {
     const p = P();
-    r.fired();
-    const DARK = 1.6;
+    const DARK = 2.5;
+    sndAny(['torch_dead', 'switch'], { volume: 0.7 });
     safe(() => p.killFlashlight(DARK));
-    snd('riser', { volume: 0.9, duration: DARK + 0.25 });
-    snd('heartbeat', { volume: 0.7, delay: 0.5 });
-    snd('heartbeat', { volume: 0.85, delay: 1.2 });
+    r.fired();
+    const back = hush(r, 0.9, DARK);
+    snd('heartbeat', { volume: 0.6, delay: 0.35 });
     addDread(0.2);
     await r.until(() => !p.torchLit, 0.6);
-    // in the dark, he steps up in front of wherever you are looking
-    let a = null;
-    await r.sleep(DARK * 0.75);
-    const place = () => {
-      const f = fwdOf(p.yaw);
-      let d = 0.78;
-      if (!clear(p.pos.x, p.pos.z, p.pos.x + f.x * (d + 0.3), p.pos.z + f.z * (d + 0.3))) d = 0.55;
-      const x = p.pos.x + f.x * d, z = p.pos.z + f.z * d;
-      if (!a) a = spawnFigure(r, x, z, yawTo(x, z, p.pos.x, p.pos.z), { glint: 3.2, anim: 'stand_stare' });
-      else safe(() => a.place({ x, z }, { yaw: yawTo(x, z, p.pos.x, p.pos.z) }));
-      if (a) safe(() => a.lookAt(p.eye));
-    };
-    place();
-    const keep = r.every(0.05, () => { if (!p.torchLit) place(); });
-    const lit = await r.until(() => p.torchLit, DARK + 1.2);
-    keep();
-    if (!a) return 'fired';
-    // the snap back: face to face
-    snd('stinger_hard', { volume: 1.15 });
-    flash(0.18);
-    kick(0.13, 0.45);
-    shake(0.4, 0.5);
-    buzz([100, 40, 160]);
+    await r.sleep(0.75);
+    const ear = new THREE.Vector3();
+    const atEar = (d) => { const f = fwdOf(p.yaw); return ear.set(p.eye.x + f.z * d - f.x * 0.05, p.eye.y - 0.02, p.eye.z - f.x * d - f.z * 0.05); };
+    const hum = safe(() => audio.loop('hum_waltz', { pos: atEar(0.34), volume: 1.0, bubble: true }), null);
+    r.undo(() => { if (hum) safe(() => hum.stop(0.02)); });
+    buzz([20, 60, 20]);
+    let near = 0.34;
+    const follow = r.every(0, () => { near = Math.max(0.16, near - G.dt * 0.12); if (hum && hum.setPos) hum.setPos(atEar(near)); });
+    // something small is put down
+    const f = fwdOf(p.yaw);
+    let d = 0.62;
+    if (!clear(p.pos.x, p.pos.z, p.pos.x + f.x * d, p.pos.z + f.z * d)) d = 0.3;
+    const mintAt = { x: p.pos.x + f.x * d, z: p.pos.z + f.z * d };
+    await r.sleep(0.9);
+    const mint = safe(() => L().spawnProp('mint', { id: 'scare_mint', x: mintAt.x, z: mintAt.z, y: 0.004, rot: r.rng() * 6 }), null);
+    sndAny(['mint_drop', 'wrapper'], { pos: new THREE.Vector3(mintAt.x, 0.05, mintAt.z), volume: 0.8 });
+    await r.until(() => p.torchLit, DARK + 1.2);
+    follow();
+    if (hum) safe(() => hum.stop(0));                       // in the middle of a note
+    back();
+    snd('switch', { volume: 0.4 });
+    snd('gasp', { volume: 0.55, delay: 0.08 });
+    // the beam drops to it
+    if (mint) safe(() => p.lookAt(new THREE.Vector3(mintAt.x + f.x * 0.5, 0.1, mintAt.z + f.z * 0.5), 0.45));
+    kick(0.02, 0.4);
+    buzz([80, 40, 80]);
     addDread(0.45);
-    await r.sleep(lit ? 0.55 : 0.2);
-    safe(() => p.flickerFlashlight(0.45));
-    await r.sleep(0.12);
-    safe(() => G.actors.remove(ACTOR_ID));
-    await r.sleep(1.2);
+    if (mint) r.leftover(() => safe(() => L().removeProp(mint)), () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, mintAt.x, mintAt.z) > 16; }, 60);
+    await r.sleep(1.8);
     return 'fired';
   },
 });
@@ -1060,7 +1148,7 @@ const LUNGE_DOORS = {
   corr_west: ['o_west_south'],
 };
 def({
-  id: 'lunge', tier: 3, nights: [2, 3, 4, 5], where: 'passing right by a dark doorway',
+  id: 'lunge', tier: 3, nights: [2, 3, 4, 5], where: 'just short of a dark doorway in a corridor',
   fits(v, o) {
     if (gideonOnWard()) return null;
     const list = LUNGE_DOORS[v.room];
@@ -1072,90 +1160,76 @@ def({
       if (dd.kind !== 'open') { const d = doorObj(id); if (!d || !(d.amount > 0.75)) continue; }
       const dx = dd.x - v.pos.x, dz = dd.z - v.pos.z;
       const along = dx * f.x + dz * f.z, lat = Math.abs(dx * f.z - dz * f.x);
-      if (!o.force && (Math.abs(along) > 1.3 || lat < 0.6 || lat > 2.4)) continue;
-      const ins = doorBeyond(dd, v.pos.x, v.pos.z, 0.7);
+      // it goes across in front of you, never into you
+      if (!o.force && (along < 1.25 || along > 3.4 || lat > 2.4)) continue;
+      const ins = doorBeyond(dd, v.pos.x, v.pos.z, 1.3);
       const room = roomAt(ins.x, ins.z);
       if (!room || room === v.room || NO_SCARE_ROOMS.has(room)) continue;
-      if (!o.force && lightAt(ins.x, ins.z) > 0.3) continue;
-      if (!clear(v.pos.x, v.pos.z, ins.x, ins.z)) continue;
-      return { x: ins.x, z: ins.z, door: dd };
+      if (!o.force && lightAt(ins.x, ins.z) > 0.45) continue;
+      if (!clear(ins.x, ins.z, dd.x, dd.z)) continue;
+      // to the far wall
+      const n = doorNormal(dd), sg = -ins.s;
+      let len = 1.2;
+      while (len < 5 && clear(dd.x, dd.z, dd.x + n.x * sg * (len + 0.1), dd.z + n.z * sg * (len + 0.1))) len += 0.1;
+      const stop = Math.max(0.7, len - 0.62);
+      const end = { x: dd.x + n.x * sg * stop, z: dd.z + n.z * sg * stop };
+      if (!o.force && dist2(end.x, end.z, v.pos.x, v.pos.z) < 0.95) continue;
+      return { x: ins.x, z: ins.z, end, wall: { x: dd.x + n.x * sg * len, z: dd.z + n.z * sg * len }, yaw: yawTo(ins.x, ins.z, end.x, end.z), door: dd };
     }
     return null;
   },
+  /** The linen trolley comes out of the dark on its own, a yard in front of you, and hits the far wall. "Mind your backs." */
   async run(r, plan) {
-    const p = P();
-    // Where he ends: ~0.8 m from your eye, so head and shoulders fill the frame (closer, and the face is just a pale
-    // blur past the edges of the screen). The light that shows him comes from low and to one side (a torch-under-the-
-    // chin light), never from the camera: from the camera every surface is equally lit and the face goes flat.
-    const END = 0.78;
-    const dirV = new THREE.Vector3();
-    const toward = () => dirV.set(plan.x - p.eye.x, 0, plan.z - p.eye.z).normalize();
-    const lightPos = (out) => {
-      const f = toward();
-      return out.set(p.eye.x + f.x * (END - 0.32) + f.z * 0.32, 0.95, p.eye.z + f.z * (END - 0.32) - f.x * 0.32);
-    };
-    // parked where it will shine, with nothing in it yet (the light pool needs a moment to hand it over)
-    const lt = r.light(lightPos(new THREE.Vector3()), { color: 0xcfdcff, intensity: 0, distance: 1.9 });
-    await r.sleep(0.2);
-    const a = spawnFigure(r, plan.x, plan.z, yawTo(plan.x, plan.z, p.pos.x, p.pos.z), { glint: 3.4, anim: 'reach' });
-    if (!a) return 'aborted';
+    const p = P(), l = L();
+    const tr = safe(() => l.spawnProp('linen_trolley', { id: 'scare_trolley', x: plan.x, z: plan.z, rot: plan.yaw }), null);
+    if (!tr) return 'aborted';
+    const kill = () => safe(() => l.removeProp(tr));
+    const undoKill = r.undo(kill);
+    const back = hush(r, 0.8, 1.2);
+    await r.sleep(0.35);                                    // one wheel, in there, starting to turn
+    const at = new THREE.Vector3(plan.x, 0.4, plan.z);
+    snd('wheel_squeak', { pos: at, volume: 1.0 });
+    await r.sleep(0.5);
     r.fired();
-    // no prompts or reticle text on top of his face while it plays
-    const couldInteract = p.canInteract;
-    p.canInteract = false;
-    r.undo(() => { if (p.canInteract === false) p.canInteract = couldInteract !== false; });
-    safe(() => { a.lookAt('player'); a.headRoll = 0.32 * (r.rng() < 0.5 ? -1 : 1); });   // the head cocked to one side
-    const headY = Math.max(1.55, figureHeadY(a) - 0.02);
-    const head = new THREE.Vector3(plan.x, headY, plan.z);
-    safe(() => p.lookAt(head, 0.09));           // you flinch toward it
-    snd('scare_scream', { volume: 1.35 });
-    // the hit is noise, shake and a short glitch — the picture stays readable so you SEE him (no white-out)
-    redFlash(0.16);
-    fx.glitch = Math.max(fx.glitch || 0, reduce() ? 0.08 : 0.3);
-    shake(0.55, 0.55);
-    buzz([160, 40, 220]);
-    addDread(0.6);
-    // he closes the distance in a tenth of a second
-    const sx = plan.x, sz = plan.z;
+    back();
+    const roll = safe(() => audio.loop('wheel_empty', { pos: at, volume: 1.5 }), null);
+    r.undo(() => { if (roll) safe(() => roll.stop(0.05)); });
+    sndAny(['trolley_shove', 'gurney_roll', 'metal_clatter'], { pos: at, volume: 1.0 });
+    kick(0.05, 0.25);
+    buzz([60]);
+    const T = clamp(dist2(plan.x, plan.z, plan.end.x, plan.end.z) / 4.6, 0.35, 0.95);
     let t = 0;
     await r.until(() => {
       t += G.dt;
-      const k = clamp01(t / 0.11);
-      const f = toward();
-      const ex = p.eye.x + f.x * END, ez = p.eye.z + f.z * END;
-      const x = lerp(sx, ex, k), z = lerp(sz, ez, k);
-      safe(() => a.place({ x, z }, { yaw: yawTo(x, z, p.pos.x, p.pos.z) }));
-      lightPos(lt.pos);
-      lt.intensity = 0.55 * k;
+      const k = clamp01(t / T);
+      at.set(lerp(plan.x, plan.end.x, k), 0.4, lerp(plan.z, plan.end.z, k));
+      safe(() => { tr.position.x = at.x; tr.position.z = at.z; tr.rotation.y = plan.yaw + 0.05 * Math.sin(t * 31); tr.updateMatrix(); tr.updateMatrixWorld(true); });
+      if (roll) roll.setPos(at);
       return k >= 1;
-    }, 0.5);
-    fx.glitch = 0;
-    kick(0.06, 0.4);
-    // face to face for a long half second: he stays in your face (you cannot back out of it)
+    }, 1.4);
+    if (roll) safe(() => roll.stop(0.03));
+    const hit = new THREE.Vector3(plan.wall.x, 0.7, plan.wall.z);
+    sndAny(['trolley_hit', 'metal_clatter'], { pos: hit, volume: 2.6 });
+    snd('bang', { pos: hit, volume: 1.8 });
+    const near = 1 - clamp01(dist2(p.pos.x, p.pos.z, hit.x, hit.z) / 6);
+    shake(0.2 + 0.25 * near, 0.45);
+    kick(-0.05, 0.35);
+    buzz([140, 40, 60]);
+    addDread(0.45);
+    snd('gasp', { volume: 0.6, delay: 0.12 });
+    // it comes back off the wall a hand's breadth, and rocks
     t = 0;
     await r.until(() => {
       t += G.dt;
-      const f = toward();
-      const x = p.eye.x + f.x * END, z = p.eye.z + f.z * END;
-      safe(() => a.place({ x, z }, { yaw: yawTo(x, z, p.pos.x, p.pos.z) }));
-      lightPos(lt.pos);
-      lt.intensity = 0.55 * (0.85 + 0.15 * Math.sin(t * 47));   // the light shakes a little
-      return t > 0.55;
-    }, 1.2);
-    // and the cut: a burst of glitch and flash, and he is gone
-    fx.glitch = Math.max(fx.glitch || 0, reduce() ? 0.1 : 0.5);
-    flash(0.28);
-    redFlash(0.3);
-    shake(0.35, 0.3);
-    safe(() => G.actors.remove(ACTOR_ID));
-    lt.intensity = 0;
-    p.canInteract = couldInteract !== false;
-    snd('heartbeat', { volume: 1.0, delay: 0.25 });
-    snd('heartbeat', { volume: 0.85, delay: 0.75 });
-    snd('gasp', { volume: 0.7, delay: 0.15 });
-    await r.sleep(0.25);
-    fx.glitch = 0;
-    await r.sleep(1.4);
+      const b = 0.13 * (1 - Math.exp(-t * 6)), sw = 0.07 * Math.exp(-t * 2.2) * Math.sin(t * 13);
+      safe(() => { tr.position.x = at.x + (plan.x - plan.end.x) * 0.1 * b * 4; tr.position.z = at.z + (plan.z - plan.end.z) * 0.1 * b * 4; tr.rotation.y = plan.yaw + sw + 0.16 * (1 - Math.exp(-t * 5)); tr.updateMatrix(); tr.updateMatrixWorld(true); });
+      return t > 1.1;
+    }, 1.5);
+    // out of the dark, cheerful
+    speak('SC-01', { id: 'gideon', visible: true, autoLook: false, pos: new THREE.Vector3(plan.x, 0, plan.z), character: { headWorldPos: (v) => v.set(plan.x, 1.6, plan.z) } }, { mode: 'near' });
+    r.keep(undoKill);
+    r.leftover(kill, () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, at.x, at.z) > 13 && aimAngle(at.x, 0.6, at.z) > 1.1; }, 20);
+    await r.sleep(1.8);
     return 'fired';
   },
 });
@@ -1181,20 +1255,41 @@ function findSheet() {
   return found;
 }
 let sheetMesh = null;
-function sittingSheet(sheetGroup) {
+function footProp() {
   if (sheetMesh) return sheetMesh;
-  // the sheet's own cloth material, so the figure under it is the same cloth
-  let m = null;
-  sheetGroup.traverse((o) => { if (!m && o.isMesh && o.material && !Array.isArray(o.material)) m = o.material; });
-  m = m || new THREE.MeshLambertMaterial({ color: 0xd9dcd4 });
-  const prof = [[0, 0.98], [0.06, 0.975], [0.1, 0.95], [0.12, 0.9], [0.115, 0.83], [0.095, 0.77], [0.12, 0.73], [0.22, 0.69],
-    [0.25, 0.62], [0.24, 0.45], [0.25, 0.25], [0.3, 0.08], [0.36, 0.0]].map(([x, y]) => new THREE.Vector2(x, y));
-  const geo = new THREE.LatheGeometry(prof, 14);
-  geo.scale(1, 1, 0.72);
-  sheetMesh = new THREE.Mesh(geo, m);
-  sheetMesh.castShadow = false;
-  sheetMesh.name = 'scare_sheet_sit';
-  return sheetMesh;
+  const g = new THREE.Group(), low = safe(() => getQuality(), 'medium') === 'low';
+  const skin = low ? new THREE.MeshLambertMaterial({ color: 0x9a978c }) : new THREE.MeshStandardMaterial({ color: 0x9a978c, roughness: 0.7 });
+  const nail = low ? new THREE.MeshLambertMaterial({ color: 0x8d8272 }) : new THREE.MeshStandardMaterial({ color: 0x8d8272, roughness: 0.4 });
+  const add = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, to = g) => { const q = new THREE.Mesh(geo, m); q.position.set(x, y, z); q.scale.set(sx, sy, sz); q.rotation.x = rx; q.castShadow = false; to.add(q); return q; };
+  const ball = new THREE.SphereGeometry(0.05, 12, 9);
+  // lying on its heel, toes up: shin, ankle, heel, the sole, the ball
+  add(new THREE.CylinderGeometry(0.034, 0.045, 0.24, 10), skin, 0, 0.045, 0.13, 1, 1, 1, PI / 2);
+  add(ball, skin, 0, 0.045, 0.005, 0.72, 0.8, 0.85);
+  add(ball, skin, 0, 0.032, -0.012, 0.66, 0.66, 0.7);
+  add(ball, skin, 0, 0.115, -0.03, 0.8, 1.7, 0.5, -0.16);
+  add(ball, skin, 0.004, 0.175, -0.045, 0.95, 0.7, 0.44, -0.2);
+  for (let i = 1; i < 5; i++) add(ball, skin, -0.022 + i * 0.0165, 0.224 - i * 0.007, -0.052, 0.2, 0.42 - i * 0.03, 0.22, -0.25);
+  const toe = new THREE.Group(); toe.position.set(-0.026, 0.2, -0.05); g.add(toe);
+  add(ball, skin, 0, 0.022, -0.003, 0.33, 0.55, 0.32, -0.2, toe);
+  add(ball, nail, 0, 0.037, -0.017, 0.2, 0.22, 0.07, -0.2, toe);
+  // the tag
+  const tag = new THREE.Group(); tag.position.set(0, 0.012, -0.018); toe.add(tag);
+  let card = null;
+  if (!card) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 192;
+    const g2 = c.getContext('2d');
+    g2.fillStyle = '#cbbd95'; g2.fillRect(0, 0, 128, 192); g2.fillStyle = '#2a241c'; g2.textAlign = 'center';
+    g2.font = 'bold 40px "Courier New", monospace'; g2.fillText('BED', 64, 92); g2.font = 'bold 74px "Courier New", monospace'; g2.fillText('9', 64, 158);
+    g2.beginPath(); g2.arc(64, 20, 9, 0, 7); g2.fill();
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    card = new THREE.Mesh(new THREE.PlaneGeometry(0.062, 0.093), low ? new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide, roughness: 0.9 }));
+    card.position.set(0, -0.062, -0.012); card.rotation.y = PI;
+  }
+  tag.add(card);
+  g.userData.toe = toe; g.userData.tag = tag;
+  g.name = 'scare_foot';
+  sheetMesh = g;
+  return g;
 }
 def({
   id: 'sheet_sits', tier: 3, nights: [2, 3, 4, 5], where: 'the mortuary, back to the sheeted body',
@@ -1202,152 +1297,129 @@ def({
     if (v.room !== 'mortuary' && !o.force) return null;
     const s = findSheet();
     if (!s) return null;
-    if (!o.force && (dist2(v.pos.x, v.pos.z, s.pos.x, s.pos.z) < 1.8 || flatAngle(v, s.pos.x, s.pos.z) < 1.7)) return null;
+    if (!o.force && (dist2(v.pos.x, v.pos.z, s.pos.x, s.pos.z) < 1.4 || flatAngle(v, s.pos.x, s.pos.z) < 1.5)) return null;
     return s;
   },
+  /** Behind you the sheet slides off a foot. There is a tag on the toe: BED 9. The ward has eight. */
   async run(r, { group, pos }) {
     const p = P();
-    const mesh = sittingSheet(group);
-    // head end is local +Z of the prop
-    const hd = new THREE.Vector3(0, 0, 0.45).applyQuaternion(group.getWorldQuaternion(new THREE.Quaternion()));
+    const q = group.getWorldQuaternion(new THREE.Quaternion());
     const box = new THREE.Box3().setFromObject(group);
+    const g = footProp();
+    const end = new THREE.Vector3(0.1, 0, -1.0).applyQuaternion(q);               // feet end is local −Z
     const mid = box.getCenter(new THREE.Vector3());
-    mesh.position.set(mid.x + hd.x, box.max.y - 0.12, mid.z + hd.z);
-    mesh.rotation.set(0, yawTo(mesh.position.x, mesh.position.z, p.pos.x, p.pos.z), 0);
-    mesh.scale.set(1, 1, 1);
-    G.scene.add(mesh);
-    // the body is not lying there any more while it sits (it is back when you look again)
-    const wasVis = group.visible;
-    group.visible = false;
-    r.undo(() => { mesh.removeFromParent(); group.visible = wasVis; });
-    snd('cloth', { pos: mesh.position.clone().setY(1.2), volume: 0.35 });
-    const seen = await r.until(() => aimAngle(mesh.position.x, mesh.position.y + 0.6, mesh.position.z) < 0.35, 15);
-    if (!seen) return 'aborted';
+    const top = pos.y + 0.02;
+    g.position.set(mid.x + end.x, top, mid.z + end.z);
+    g.quaternion.copy(q);
+    G.scene.add(g);
+    const at = new THREE.Vector3(g.position.x, top + 0.1, g.position.z);
+    const off = () => { g.removeFromParent(); };
+    const undoOff = r.undo(off);
+    const back = hush(r, 0.9, 6);
+    await r.sleep(0.7);
     r.fired();
-    snd('stinger_hard', { volume: 0.9 });
-    kick(0.06, 0.4);
-    shake(0.25, 0.4);
-    buzz([80, 30, 100]);
-    addDread(0.5);
-    await r.sleep(1.1);
-    safe(() => fixtureApi.flickerRoom('mortuary', 0.35, reduce() ? 0.35 : 1));
-    await r.sleep(0.15);
-    await blink(r, 0.16, 12, () => { mesh.removeFromParent(); group.visible = wasVis; snd('cloth', { pos: pos.clone().setY(1.1), volume: 0.5 }); });
-    await r.sleep(1.0);
+    // cloth over steel, unhurried; something small swings and ticks against the table
+    sndAny(['sheet_slide', 'cloth'], { pos: at, volume: 3.6 });
+    await r.sleep(0.55);
+    sndAny(['tag_tick', 'click'], { pos: at, volume: 0.6 });
+    buzz([40]);
+    addDread(0.3);
+    const seen = await r.until(() => aimAngle(at.x, at.y, at.z) < 0.42, 14);
+    back();
+    if (!seen) { r.keep(undoOff); r.leftover(off, () => P() && P().room !== 'mortuary', 4); return 'fired'; }
+    const lt = r.light(new THREE.Vector3(at.x + end.x * 0.3, at.y + 0.7, at.z + end.z * 0.3), { color: 0xe2ecec, intensity: 0.5, distance: 1.9 });
+    if (p.lookTrack && dist2(p.pos.x, p.pos.z, at.x, at.z) < 5) { p.lookTrack(at, 0.45); r.undo(() => p.lookTrack(null)); r.after(1.6, () => p.lookTrack(null)); }
+    await r.sleep(1.25);
+    // the big toe moves. Once
+    let t = 0;
+    const toe = g.userData.toe, tag = g.userData.tag;
+    sndAny(['tag_tick', 'click'], { pos: at, volume: 1.8 });
+    snd('gasp', { volume: 0.9, delay: 0.1 });
+    kick(0.03, 0.3);
+    buzz([70, 30, 90]);
+    addDread(0.4);
+    await r.until(() => {
+      t += G.dt;
+      if (toe) toe.rotation.x = -0.55 * Math.sin(Math.min(1, t / 0.35) * PI);
+      if (tag) tag.rotation.z = 0.5 * Math.exp(-t * 1.6) * Math.sin(t * 9);
+      return t > 1.6;
+    }, 2.2);
+    r.after(1.5, () => { lt.intensity = 0; });
+    r.keep(undoOff);
+    r.leftover(off, () => P() && P().room !== 'mortuary', 4);
+    await r.sleep(0.8);
     return 'fired';
   },
 });
 
 /* ---------------------------------------------------------------- 16. grab */
 def({
-  id: 'grab', tier: 3, nights: [3, 4, 5], where: 'standing by an empty bed',
+  id: 'grab', tier: 2, nights: [2, 3, 4], where: 'by the bed of somebody asleep',
   fits(v, o) {
     if (!v.local) return null;
-    for (const n of [1, 2, 3, 4, 5, 6]) {
-      const b = BEDS[n];
-      if (patientInBed(n)) continue;
-      // nearest point of the bed's footprint (0.95 x 2.1, head north) to the player
-      const cx = clamp(v.pos.x, b.x - 0.48, b.x + 0.48), cz = clamp(v.pos.z, b.z - 1.05, b.z + 1.05);
-      const d = dist2(v.pos.x, v.pos.z, cx, cz);
-      if (!o.force && (d < 0.45 || d > 1.35)) continue;
-      if (!o.force && v.room !== b.room) continue;
-      return { n, edge: { x: cx, z: cz }, b };
+    const n = G.story && G.story.ctx ? G.story.ctx.night : 0;
+    for (const w of [{ id: 'edie', bed: 2, from: 2, to: 3, line: 'SC-03' }, { id: 'aggie', bed: 6, from: 3, to: 4, line: 'SC-04' }]) {
+      if (n < w.from || n > w.to) continue;
+      const a = patientInBed(w.bed), b = BEDS[w.bed];
+      if (!a || a.id !== w.id || a.visible === false || !b) continue;
+      const side = v.pos.x >= b.x ? 1 : -1;
+      const hx = b.x + side * 0.5, hz = b.z - 0.35;                      // her near hand, at the rail
+      const d = dist2(v.pos.x, v.pos.z, hx, hz);
+      if (!o.force && (d < 0.35 || d > 1.25 || v.room !== b.room)) continue;
+      if (!o.force && v.speed > 1.2) continue;
+      return { a, b, side, hx, hz, line: w.line };
     }
     return null;
   },
-  async run(r, { edge, b }) {
+  /** A warm old hand shuts on your wrist. She is wide awake and she is looking at you. */
+  async run(r, { a, side, hx, hz, line }) {
     const p = P();
-    const hand = PARTS.hand, leg = PARTS.leg, grip = PARTS.handGrip || { x: 0.065, z: 0.125 };
-    if (!hand) return 'aborted';
-    // toward the bed (flat); your foot has stepped toward it — that ankle is the one the hand takes
-    const d0 = Math.hypot(edge.x - p.pos.x, edge.z - p.pos.z) || 1;
-    const fx0 = (edge.x - p.pos.x) / d0, fz0 = (edge.z - p.pos.z) / d0;
-    const reach = clamp(d0 - 0.12, 0.3, 0.55);
-    const ankle = { x: p.pos.x + fx0 * reach, z: p.pos.z + fz0 * reach };
-    // it comes from under the bed at a slant (from along the bed), so the arm crosses the picture instead of pointing
-    // straight away from the camera (end-on it is just a thin stick)
-    const inBed = (x, z) => Math.abs(x - b.x) < 0.42 && Math.abs(z - b.z) < 1.0;
-    let start = null;
-    for (const side of (r.rng() < 0.5 ? [1, -1] : [-1, 1])) {
-      const sx = edge.x + fx0 * 0.4 + fz0 * 0.5 * side, sz = edge.z + fz0 * 0.4 - fx0 * 0.5 * side;
-      if (inBed(sx, sz)) { start = { x: sx, z: sz }; break; }
-    }
-    if (!start) start = { x: edge.x + fx0 * 0.4, z: edge.z + fz0 * 0.4 };                             // under the bed
-    const yaw = Math.atan2(ankle.x - start.x, ankle.z - start.z);                                     // +Z toward the ankle
-    // the hand's origin when its fingers are round the ankle (the grip point is off to its +X side)
-    const S = hand.scale.x, c = Math.cos(yaw), s = Math.sin(yaw);
-    const held = { x: ankle.x - (grip.x * c + grip.z * s) * S, z: ankle.z - (grip.z * c - grip.x * s) * S };
-    const from = { x: start.x + (held.x - ankle.x), z: start.z + (held.z - ankle.z) };
-    const HY0 = 0.1;                                                                                  // ankle height
-    const hide = () => { hand.position.set(0, HIDE_Y, 0); if (leg) leg.g.visible = false; };
-    r.undo(hide);
-    const speedMul = p.speedMul, canRun = p.canRun;
-    r.undo(() => { p.speedMul = speedMul; p.canRun = canRun; });
-    // the leg: hip just behind and under the camera, down to the ankle; the clog pointing at the bed
-    const placeLeg = () => {
-      if (!leg) return;
-      const hip = _v.set(p.pos.x - fx0 * 0.08, 0.95, p.pos.z - fz0 * 0.08);
-      const ank = _v2.set(ankle.x, HY0 + 0.02, ankle.z);
-      const dir = _v3.subVectors(hip, ank);
-      const len = dir.length();
-      leg.shin.position.addVectors(hip, ank).multiplyScalar(0.5);
-      leg.shin.scale.set(1, len, 1);
-      leg.shin.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      leg.foot.position.set(ankle.x + fx0 * 0.07, 0.04, ankle.z + fz0 * 0.07);
-      leg.foot.rotation.set(0, Math.atan2(fx0, fz0), 0);
-      leg.g.visible = true;
-    };
-    // in the dark with no torch, a faint cold light at floor level so the hand is seen at all
-    const lt = (!p.torchLit && lightAt(ankle.x, ankle.z) < 0.3) ? r.light(new THREE.Vector3(ankle.x + fx0 * 0.4, 0.45, ankle.z + fz0 * 0.4), { color: 0xcad8ff, intensity: 0, distance: 1.8 }) : null;
-    await r.sleep(0.15);
+    const back = hush(r, 0.85, 0.7);
+    const pose0 = a.bedPose, repose0 = a.repose;
+    await r.sleep(0.45);
+    if (a.bedPose !== pose0) { back(); return 'aborted'; }
     r.fired();
-    hand.rotation.set(0, yaw, 0);
-    placeLeg();
-    let t = 0;
-    snd('grab', { pos: new THREE.Vector3(ankle.x, 0.2, ankle.z), volume: 1.4 });
-    snd('stinger_hard', { volume: 0.85 });
-    if (lt) lt.intensity = 0.7;
-    // the camera is yanked down — not straight down (that is just floor in the torch hotspot): about -1 rad toward
-    // the bed (the least that still shows your own ankle), so the hand comes out from under the bed and takes the
-    // ankle below the middle of the picture, at the near edge of the torch pool
-    const look = new THREE.Vector3(p.eye.x + fx0, p.eye.y - Math.tan(0.97), p.eye.z + fz0);
-    safe(() => p.lookAt(look, 0.1));
-    await r.until(() => {
-      t += G.dt;
-      const k = clamp01(t / 0.12);
-      const e = 1 - (1 - k) * (1 - k);
-      hand.position.set(lerp(from.x, held.x, e), HY0, lerp(from.z, held.z, e));
-      return k >= 1;
-    }, 0.4);
-    // held: you cannot move
-    p.speedMul = 0; p.canRun = false;
-    kick(-0.04, 0.35);                          // a jolt downward, as if the leg was pulled
-    shake(0.35, 0.6);
-    buzz([120, 40, 120, 40, 160]);
-    addDread(0.55);
-    for (const dly of [0.0, 0.33, 0.62, 0.9]) snd('heartbeat', { volume: 1.0, delay: dly });
-    // the grip tightens and tugs toward the bed
-    t = 0;
-    await r.until(() => {
-      t += G.dt;
-      const tug = Math.max(0, Math.sin(t * 9)) * 0.012;
-      hand.position.set(held.x - fx0 * tug, HY0 + Math.sin(t * 40) * 0.003, held.z - fz0 * tug);
-      hand.rotation.z = Math.sin(t * 31) * 0.03;
-      return t > 1.0;
-    }, 1.6);
-    p.speedMul = speedMul; p.canRun = canRun;
-    // and lets go: back under the bed
-    snd('cloth', { pos: new THREE.Vector3(edge.x, 0.2, edge.z), volume: 0.6 });
-    if (leg) leg.g.visible = false;
-    t = 0;
-    await r.until(() => {
-      t += G.dt;
-      const k = clamp01(t / 0.22);
-      hand.position.set(lerp(held.x, from.x, k), HY0, lerp(held.z, from.z, k));
-      return k >= 1;
-    }, 0.6);
-    hide();
-    if (lt) lt.intensity = 0;
+    a.repose = false;
+    const lying = pose0 === 'sleep' || pose0 === 'hand_out';          // she does not sit up: her head comes round on the pillow, eyes open
+    if (!lying && pose0 !== 'sit_up') safe(() => a.setBedPose('sit_up'));
+    const turn0 = a.headTurn || 0;
+    a.headTurn = side * (lying ? 0.8 : 0.35);
+    safe(() => a.lookAt('player'));
+    setFace(a, 'fear', 1, 0);
+    const speedMul = p.speedMul, canRun = p.canRun, couldInteract = p.canInteract;
+    const free = () => { p.speedMul = speedMul; p.canRun = canRun; p.canInteract = couldInteract !== false; if (p.lookTrack) p.lookTrack(null); if (p.hands) { p.hands.pose('L', null); p.hands.tremble(0); } };
+    r.undo(free);
+    const at = new THREE.Vector3(hx, 0.95, hz);
+    const arm = handTo(a, side > 0 ? 'L' : 'R', () => {          // (she lies facing the foot of the bed: her left is east)
+      const w = palm('L', 0.4, 0.42, 0.05); return dist2(w.x, w.z, a.pos.x, a.pos.z) < 1.05 ? w : at; }, { seconds: 0.09 });
+    r.undo(() => arm.off(0));
+    back();
+    sndAny(['grab_wrist', 'grab'], { pos: at, volume: 2.8 });
+    sndAny(['bed_creak', 'cloth'], { pos: at, volume: 0.8 });
+    snd('gasp', { volume: 1.1, delay: 0.05 });
+    p.speedMul = 0; p.canRun = false; p.canInteract = false;
+    if (p.hands) { p.hands.pose('L', 'hold_hand'); p.hands.tremble(0.6); }
+    kick(-0.05, 0.3);
+    shake(0.22, 0.4);
+    buzz([120, 40, 120]);
+    addDread(0.5);
+    const head = safe(() => a.character.headWorldPos(new THREE.Vector3()), null);
+    if (head && p.lookTrack) p.lookTrack(head, 0.85);
+    const lt = lightAt(hx, hz) < 0.35 ? r.light(new THREE.Vector3(hx + side * 0.2, 1.75, hz + 0.3), { color: 0xffe6c4, intensity: 0.6, distance: 2.4 }) : null;
+    await r.sleep(0.35);
+    speak(line, a);
+    snd('heartbeat', { volume: 0.7, delay: 0.3 });
+    snd('heartbeat', { volume: 0.6, delay: 1.0 });
+    await r.sleep(2.4);
+    // finger by finger
+    free();
+    arm.off(0.9);
+    snd('cloth', { pos: at, volume: 0.45 });
+    setFace(a, 'sad', 0.7, 1.2);
+    if (lt) r.after(1.5, () => { lt.intensity = 0; });
+    // her eyes stay on you
+    r.leftover(() => { safe(() => { if (a.bedPose === 'sit_up' && pose0 !== 'sit_up') a.setBedPose(pose0); a.repose = repose0; a.headTurn = turn0; a.lookAt(null); }); setFace(a, 'neutral', 1, 0); },
+      () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, a.pos.x, a.pos.z) > 7 && aimAngle(a.pos.x, 1, a.pos.z) > 1.0; }, 6);
     await r.sleep(1.2);
     return 'fired';
   },
@@ -1388,7 +1460,7 @@ def({
     tile.position.set(x, cy - 0.012, z);
     tile.rotation.set(0, yaw, 0);
     r.fired();
-    snd('scrape', { pos: new THREE.Vector3(x, 2.7, z), volume: 0.35 });
+    snd('scrape', { pos: new THREE.Vector3(x, 2.7, z), volume: 0.6 });
     burst(PARTS.dust, x, cy - 0.04, z, 14, { speed: 0.4, up: -0.3, life: 1.4, spread: 2.5 });
     let t = 0, vy = 0;
     const tumbleX = (Math.random() - 0.5) * 2.4, tumbleZ = (Math.random() - 0.5) * 2.4;
@@ -1401,7 +1473,7 @@ def({
     }, 2);
     tile.rotation.set(0, yaw + 0.3, 0);
     tile.position.y = 0.012;
-    snd('tile_smash', { pos: new THREE.Vector3(x, 0.1, z), volume: 1.6 });
+    snd('tile_smash', { pos: new THREE.Vector3(x, 0.1, z), volume: 3.6 });
     burst(PARTS.dust, x, 0.06, z, 46, { speed: 1.6, up: 0.4, life: 1.8, spread: 1 });
     shake(0.16, 0.3);
     kick(-0.03, 0.3);
@@ -1425,23 +1497,33 @@ def({
     if (!o.force && L() && L().zoneContains && L().zoneContains('r9_bubble', v.pos.x, v.pos.z)) return null;
     return {};
   },
+  /** Somebody has leaned on the microphone. It howls; they breathe; two notes; they put it down. */
   async run(r) {
+    const h = G.hud, cap = (t, secs) => { if (h && h.subtitle) safe(() => h.subtitle('PA', t, { seconds: secs })); };
+    snd('pa_open', { volume: 0.7 });
+    const quiet = hush(r, 0.7, 6);
+    await r.sleep(0.5);
     r.fired();
-    snd('pa_chime', { volume: 0.75 });
-    await r.sleep(1.4);
-    snd('pa_open', { volume: 0.8 });
-    const br = safe(() => audio.loop('breath_dread', { volume: 0.55, bubble: true, rate: 0.85 }), null);
+    sndAny(['mic_feedback', 'pa_open'], { volume: 1.3 });
+    cap('[feedback]', 1.2);
+    shake(0.12, 0.3);
+    kick(0.03, 0.25);
+    buzz([90, 40, 60]);
+    addDread(0.25);
+    await r.sleep(1.5);
+    const br = safe(() => audio.loop('breath_dread', { volume: 0.6, bubble: true, rate: 0.8 }), null);
     r.undo(() => { if (br) safe(() => br.stop(0.1)); });
-    addDread(0.15);
-    await r.sleep(2.3);
-    if (br) safe(() => br.stop(0.05));
-    snd('pa_scream', { volume: 1.5 });
-    const h = G.hud;
-    if (h && h.subtitle) safe(() => h.subtitle('PA', 'BIRD\u2014', { seconds: 1.4 }));
-    shake(0.22, 0.35);
-    buzz([90, 40, 90]);
-    addDread(0.35);
-    await r.sleep(1.8);
+    cap('[somebody breathing]', 2);
+    await r.sleep(2.4);
+    if (br) safe(() => br.stop(0.08));
+    const hum = safe(() => audio.loop('hum_waltz', { volume: 1.0, bubble: true, rate: 0.96 }), null);
+    r.undo(() => { if (hum) safe(() => hum.stop(0.02)); });
+    addDread(0.2);
+    await r.sleep(1.15);
+    if (hum) safe(() => hum.stop(0.02));
+    sndAny(['pa_clunk', 'click'], { volume: 1.0 });
+    quiet();
+    await r.sleep(1.4);
     return 'fired';
   },
 });
@@ -1585,7 +1667,9 @@ export function initScares() {
       after: (s, fn) => scope.after(s, fn),
       every: (s, fn) => scope.every(s, fn),
       on: (name, fn) => scope.on(name, fn),
-      undo: (fn) => { run.undos.push(fn); },
+      undo: (fn) => { run.undos.push(fn); return fn; },
+      /** It has become evidence: what r.undo(fn) promised to put back now stays (give it to leftover instead). */
+      keep: (fn) => { const i = run.undos.indexOf(fn); if (i >= 0) run.undos.splice(i, 1); },
       /** A long scare (the footsteps): it stops whenever the story needs the moment back, even after its payoff. */
       interruptible: () => { run.interruptible = true; },
       /** A word for the debug log about how it played out (e.g. 'turns=2'). */
@@ -1600,6 +1684,16 @@ export function initScares() {
       leftover: (fn, test, minAge = 0, atEnd = null) => { S.leftovers.push({ fn, test, t: G.time, minAge, atEnd }); },
       /** A temporary light from the shared pool (removed with the scare). */
       light: (pos, { color = 0xdfe8ff, intensity = 0, distance = 3 } = {}) => {
+        // a face light always has a lamp to itself (render.lights.key); an ordinary fixture has to win one from the ward
+        const lk = G.render && G.render.lights && G.render.lights.key;
+        if (lk) {
+          let v = intensity;
+          const h = safe(() => lk('scare', { pos, color, intensity, distance, fade: 0.05 }), null);
+          if (h) {
+            run.undos.push(() => safe(() => h.off(0)));
+            return { get intensity() { return v; }, set intensity(k) { v = k; safe(() => h.set({ intensity: k })); } };
+          }
+        }
         const f = fixtureApi.addFixture({ pos, color, intensity: Math.max(0.0005, intensity), distance, room: roomAt(pos.x, pos.z), on: true, kind: 'led' });
         run.undos.push(() => fixtureApi.removeFixture(f));
         return f;

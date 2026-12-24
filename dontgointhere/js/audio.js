@@ -1,5 +1,7 @@
-// audio.js — every sound in "Dont Go In There" is synthesized here with WebAudio:
-// one-shots, loops, mood ambience with crossfades, weather, heartbeat, dread, murmured voices.
+// audio.js — everything you hear in "Dont Go In There".
+// The sounds are recordings (assets/sfx, assets/music; the list is samples.js): several takes of each, never the same
+// one twice running, played in the room you are standing in. The score is written for this game and played by recorded
+// instruments. The synthesiser this file began as is still here (section 4), but only for a file that did not come.
 // Nothing is created until unlockAudio() runs inside a user gesture; without an
 // AudioContext the whole module is a silent no-op with the same API.
 //
@@ -23,10 +25,16 @@
 //   setWeather(kind, opts)           'dry' | 'drizzle' | 'rain' | 'storm'  { seconds = 4, volume = 1, thunder = true }
 //   thunder(opts)                    emits 'thunder' { delay, intensity } now, plays the roll after `delay`
 //   setHeartbeat(bpm, volume = 1)    0 = off; emits 'heartbeat' { bpm, volume } on every beat (also without audio)
-//   setDread(v 0..1, opts)           spec I in one call: drone (48 + 51 Hz) by level, heartbeat 60..130 bpm from 0.25,
+//   setDread(v 0..1, opts)           one call: the score's three layers by level, heartbeat 60..130 bpm from 0.25,
 //                                    breath above 0.6. opts { drone, heartbeat, breath } = false to leave one alone
-//   voice(speaker, text, opts) → Promise     opts { mode: 'near'|'distant'|'phone'|'pa'|'muffled'|'whisper', pos, volume }
-//   registerVoice(id, cfg)           { freq, rate, wave, breath } or { pitch, rate, formant, thin, fx, volume }
+//   step(who, opts) → handle         one footstep: { pos, surface, foot, gait, volume } (see FEET)
+//   cue(name, { volume, fade })      a set piece of the score → { stop(fade), done }: title line dawn_1..4 found_1..4 promise reveal catch
+//                                    ride waltz_full; or any recording, outside the world
+//   playVoice(buffer, opts)          recorded speech { mode: near distant phone pa muffled masked, pos, volume, offset } → { stop(fade), ended }
+//   playVoiceBreath({ mode, pos })   a breath where a line should have been
+//   decode(bytes, { rate })          → Promise<AudioBuffer | null>; before the first gesture too
+//   voice(speaker, text, opts) → Promise     no clip for this line: a breath, and the time it would have taken
+//   registerVoice(id, cfg)           { rate, volume }: how fast a speaker talks (timing only)
 //   duck(amount 0..1, seconds = 1)   the silence bubble: closes moods, weather, far events and background loops
 //   muteAll(seconds = 3) → Promise   every bus to zero, then back
 //   setMuffle(amount 0..1, seconds)  global low-pass over the world (sedation, hiding)
@@ -60,15 +68,20 @@
 // DISTANCE: the signature sounds carry the length of the hall (wheel 70 m, hum 60 m, ringtone 70 m, far doors
 // 60 m, keys 45–50 m) and fall off gently; everything else is gone by 30 m or less.
 //
+// NEW NAMES (recordings only): comb ring_down fob_watch knock_wall fingers_unpick mint_drop bulb_squeak trolley_hit chair_roll chair_hit
+// lights_day breaker_trip marker badge_glass mic_feedback sheet_slide pencil sleeve torch_dead breath_hold breath_out breath_in
+// breath_fast whimper gulp wood_creak thunder_near thunder_far hum_close hum_duet(L; pass { sync: the hum's handle })
+//
 // Layout of this file:
-//   1. engine      createEngine(ctx): buses, compressor, soft clip, corridor reverb, noise buffers
-//   2. Patch       a tiny node-graph builder every synth writes into (works on any BaseAudioContext)
-//   3. synth kit   thumps, bursts, pings, creaks, a small formant "speech" model
-//   4. sounds      the library: def(name, { make(p, opts) }), the mix table (TRIM), reach and aliases
-//   5. ambience    mood layers + far-off random events, heartbeat
-//   6. public API  play / loop / setAmbience / setHeartbeat / setDread / voice / ...
+//   1. engine      createEngine(ctx): buses, the rooms' reverb, compressor, soft clip
+//   2. Patch       a tiny node-graph builder every sound is written into (works on any BaseAudioContext)
+//   3. fallback    the old synth kit and library: def(name, { make(p, opts) }), trims, reach and aliases
+//   4. recordings  the bank (loading, takes, loops), layers, what a name means as recordings
+//   5. building    the room's own air, far events, the score by dread, the chase, the heart
+//   6. public API  play / loop / step / cue / playVoice / setAmbience / setDread / ...
 
 import { G, events, clamp, clamp01 } from './core.js';
+import { SAMPLES } from './samples.js';
 
 const TAU = Math.PI * 2;
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -139,40 +152,6 @@ function crackleBuffer(ctx, seconds) {
   return buf;
 }
 
-/** Impulse response of a long, hard-surfaced hospital corridor. */
-function corridorImpulse(ctx, seconds, rt60, channels = 2) {
-  const sr = ctx.sampleRate;
-  const n = Math.floor(sr * seconds);
-  const buf = ctx.createBuffer(channels, n, sr);
-  for (let ch = 0; ch < channels; ch++) {
-    const d = buf.getChannelData(ch);
-    let lp = 0;
-    for (let i = 0; i < n; i++) {
-      const t = i / sr;
-      // high frequencies die first: the cutoff of a one-pole low-pass falls as the tail ages
-      const fc = 900 + 9000 * Math.exp(-t * 2.6);
-      const a = 1 - Math.exp(-TAU * fc / sr);
-      lp += a * ((Math.random() * 2 - 1) - lp);
-      const build = 1 - Math.exp(-t / 0.018);
-      d[i] = lp * build * Math.exp(-6.91 * t / rt60);
-    }
-    // flutter between the parallel walls: a train of early reflections ~9 ms apart
-    let amp = 0.5;
-    for (let k = 0; k < 16; k++) {
-      const t = 0.007 + k * 0.0088 * (1 + rnd(-0.12, 0.12)) + ch * 0.0017;
-      const i = Math.floor(t * sr);
-      if (i + 2 < n) {
-        const s = (k + ch) % 2 ? -1 : 1;
-        d[i] += s * amp; d[i + 1] += s * amp * 0.5;
-      }
-      amp *= 0.8;
-    }
-    const fade = Math.floor(sr * 0.05);
-    for (let i = 0; i < fade; i++) d[n - 1 - i] *= i / fade;
-  }
-  return buf;
-}
-
 function softClipCurve() {
   // input u in [-1, 1] stands for a signal x = 2u; linear up to T, then tanh into a 0.97 ceiling
   const N = 4097, c = new Float32Array(N), T = 0.72, L = 0.97;
@@ -185,13 +164,78 @@ function softClipCurve() {
   return c;
 }
 
+/* ---- rooms ---- */
+
+// The reverb is the room you are standing in. No impulse response of a real ward is in the public domain, so
+// these are worked out from the ward's own measurements: every wall reflection for the first 80 ms (mirror images of
+// a source in a box that size), then a tail that dies at a different speed low, middle and high.
+//   box [m], rt [s] low / middle / high, bounce (how much a wall gives back), wet (level of the return)
+const ROOM_KINDS = {
+  corridor: { box: [40, 3, 2.7], rt: [1.7, 1.75, 0.8], bounce: 0.86, wet: 1, seconds: 2.0 },
+  tile: { box: [5, 6, 2.7], rt: [0.95, 1.35, 1.0], bounce: 0.93, wet: 1.15, seconds: 1.5 },
+  soft: { box: [8, 6, 2.7], rt: [0.55, 0.38, 0.2], bounce: 0.6, wet: 0.5, seconds: 0.6 },
+  low: { box: [20, 3, 2.4], rt: [2.7, 1.9, 0.7], bounce: 0.9, wet: 1.2, seconds: 2.4 },
+  lift: { box: [2.6, 2.6, 2.3], rt: [0.5, 0.42, 0.3], bounce: 0.9, wet: 0.9, seconds: 0.6 },
+};
+const ROOM_KIND = {
+  corr_main: 'corridor', corr_west: 'corridor', corr_south: 'corridor', bay_a: 'corridor', bay_b: 'corridor', bay_c: 'corridor',
+  nurses_station: 'corridor', lift_lobby: 'low', service_lobby: 'low', b_corridor: 'low', lift_car: 'lift', b_lift_car: 'lift',
+  sluice: 'tile', bathroom: 'tile', kitchen: 'tile', treatment_room: 'tile', mortuary: 'tile',
+  staff_room: 'soft', day_room: 'soft', relatives_room: 'soft', side_room_8: 'soft', side_room_9: 'soft', room9_lobby: 'soft', store: 'soft',
+};
+const roomIdAt = (x, z) => { try { return (G.level && G.level.roomAt && G.level.roomAt(x, z)) || null; } catch (err) { return null; } };
+
+function roomImpulse(ctx, spec, channels) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * spec.seconds), buf = ctx.createBuffer(channels, n, sr);
+  const [X, Y, Z] = spec.box, src = [X * 0.42, Y * 0.35, 1.2], ear = [X * 0.52, Y * 0.6, 1.62], c = 343;
+  for (let ch = 0; ch < channels; ch++) {
+    const d = buf.getChannelData(ch), side = (ch ? 1 : -1) * (channels > 1 ? 0.09 : 0);
+    // the first bounces
+    const N = Math.min(12, Math.ceil(28 / Math.min(X, Y, Z)));
+    for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) for (let k = -3; k <= 3; k++) {
+      const order = Math.abs(i) + Math.abs(j) + Math.abs(k);
+      if (!order || Math.abs(i) * X + Math.abs(j) * Y > 34) continue;
+      const x = (i % 2 ? X - src[0] : src[0]) + i * X - ear[0];
+      const y = (j % 2 ? Y - src[1] : src[1]) + j * Y - ear[1] + side;
+      const z = (k % 2 ? Z - src[2] : src[2]) + k * Z - ear[2];
+      const r = Math.hypot(x, y, z), t = r / c;
+      if (t > 0.085) continue;
+      const a = Math.pow(spec.bounce, order) / Math.max(1, r) * 1.6 * (1 - t / 0.1), p = t * sr, m = p | 0, f = p - m;
+      // each bounce takes a little off the top: spread over more samples the later it comes
+      const w = Math.min(6, 1 + order);
+      for (let q = 0; q < w && m + q + 1 < n; q++) { d[m + q] += (a * (1 - f)) / w; d[m + q + 1] += (a * f) / w; }
+    }
+    // then everything at once
+    const k1 = 1 - Math.exp((-TAU * 350) / sr), k2 = 1 - Math.exp((-TAU * 2800) / sr);
+    const dec = spec.rt.map((rt) => Math.exp(-6.91 / (rt * sr)));
+    let e0 = 1, e1 = 1, e2 = 1, l1 = 0, l2 = 0;
+    const from = Math.floor(0.012 * sr), full = Math.floor(0.07 * sr), k = 0.075 * Math.sqrt(24 / (X * Y));
+    for (let i = from; i < n; i++) {
+      const w = Math.random() * 2 - 1;
+      l1 += k1 * (w - l1); l2 += k2 * (w - l2);
+      e0 *= dec[0]; e1 *= dec[1]; e2 *= dec[2];
+      d[i] += (l1 * 1.6 * e0 + (l2 - l1) * e1 + (w - l2) * 0.42 * e2) * Math.min(1, (i - from) / full) * k * 2;
+    }
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += d[i];
+    mean /= n;
+    const fade = Math.floor(sr * 0.05);
+    for (let i = 0; i < n; i++) d[i] = (d[i] - mean) * (n - i < fade ? (n - i) / fade : 1);
+  }
+  return buf;
+}
+
 /**
  * Build the mixer on any BaseAudioContext (the live one or an OfflineAudioContext for tests).
- *   one-shots → world ─────────────┐
- *   loops → loopBus ┐              │
- *   moods → amb ────┴→ duck ───────┼→ mix → muffle (LP) → pause → pre → compressor → soft clip → master → out
- *   sends (→ duckSend) → reverb ───┘                        ui ───┘
- * duck() closes `duck` and `duckSend` (the silence bubble); sounds flagged { bubble: true } bypass it.
+ *   one-shots → world ──────────────────────────┐
+ *   people and events that loop → sig ──────────┤
+ *   your own heart, breath and shoes → body ────┤
+ *   loops → loopBus ┐                           │
+ *   room, far life → amb ┴→ duck → side ────────┼→ mix → muffle (LP) → pause → pre → compressor → soft clip → master → out
+ *   speech ─────────────────────────────────────┤                       │     │
+ *   sends (→ duckSend → sideSend) → reverb ─────┘    stems → music → musicSide ┘     ui
+ * duck() closes `duck`, `duckSend` and `music` (the silence bubble). Speech pushes everything but itself down (GIVE, speechOn): your own body most,
+ *   because it is the loudest thing in a chase and tells you nothing you need; the slams and screams in HARD go through `hard`, which nothing pushes down.
  */
 export function createEngine(ctx, { live = true, lite = false } = {}) {
   const g = (v) => { const n = ctx.createGain(); n.gain.value = v; return n; };
@@ -200,10 +244,12 @@ export function createEngine(ctx, { live = true, lite = false } = {}) {
     patches: new Set(), voices: new Set(), curves: new Map(),
     L: { x: 0, y: 1.62, z: 0, yaw: 0, sin: 0, cos: 1 },
   };
-  E.white = noiseBuffer(ctx, 'white', 2);
-  E.pink = noiseBuffer(ctx, 'pink', 4);
-  E.brown = noiseBuffer(ctx, 'brown', 6);
-  E.crackle = crackleBuffer(ctx, 4);
+  // the fallback synth's raw material: made only if a file did not come
+  const lazy = (key, make) => Object.defineProperty(E, key, { configurable: true, get() { const b = make(); Object.defineProperty(E, key, { value: b }); return b; } });
+  lazy('white', () => noiseBuffer(ctx, 'white', 2));
+  lazy('pink', () => noiseBuffer(ctx, 'pink', 4));
+  lazy('brown', () => noiseBuffer(ctx, 'brown', 6));
+  lazy('crackle', () => crackleBuffer(ctx, 4));
   E.waves = new Map();
 
   E.master = g(1);
@@ -224,22 +270,56 @@ export function createEngine(ctx, { live = true, lite = false } = {}) {
   E.muffle.type = 'lowpass'; E.muffle.frequency.value = 20000; E.muffle.Q.value = -3;
   E.mix = g(1);
   E.mix.connect(E.muffle); E.muffle.connect(E.pause); E.pause.connect(E.pre);
-  E.world = g(1); E.amb = g(1); E.ui = g(1); E.loopBus = g(1); E.duck = g(1); E.duckSend = g(1);
-  E.world.connect(E.mix); E.ui.connect(E.pre);
-  E.amb.connect(E.duck); E.loopBus.connect(E.duck); E.duck.connect(E.mix);
+  for (const k of ['world', 'body', 'hard', 'sig', 'speech', 'amb', 'ui', 'loopBus', 'duck', 'side', 'duckSend', 'sideSend', 'music', 'musicSide', 'cues']) E[k] = g(1);
+  E.world.connect(E.mix); E.body.connect(E.mix); E.hard.connect(E.mix); E.sig.connect(E.mix); E.speech.connect(E.mix); E.ui.connect(E.pre);
+  E.amb.connect(E.duck); E.loopBus.connect(E.duck); E.duck.connect(E.side); E.side.connect(E.mix);
+  E.music.connect(E.musicSide); E.musicSide.connect(E.pause); E.cues.connect(E.musicSide);
 
-  // shared corridor reverb: mono send → high-pass → convolver → return
+  // the room: mono send → high-pass → convolver → return. Two convolvers cross over when you walk through a door.
   E.revIn = g(1);
   E.revIn.channelCount = 1; E.revIn.channelCountMode = 'explicit';
   const revHp = ctx.createBiquadFilter();
-  revHp.type = 'highpass'; revHp.frequency.value = 200; revHp.Q.value = -3;
-  E.rev = ctx.createConvolver();
-  E.revOut = g(REVERB_RETURN);
-  E.revIn.connect(revHp); revHp.connect(E.rev); E.rev.connect(E.revOut);
-  E.duckSend.connect(E.revIn);
+  revHp.type = 'highpass'; revHp.frequency.value = 160; revHp.Q.value = -3;
+  E.revIn.connect(revHp);
+  E.revOut = g(1);
+  E.duckSend.connect(E.sideSend); E.sideSend.connect(E.revIn);
+  E.lite = lite;
+  E.revs = [];
+  for (let i = 0; i < (lite ? 1 : 2); i++) {
+    const c = ctx.createConvolver(), out = g(0);
+    c.connect(out); out.connect(E.revOut);
+    E.revs.push({ c, out, kind: null, fed: false });
+  }
+  E.impulses = new Map();
+  E.room = null; E.revNow = 0;
+  E.setRoom = (kind, instant = false) => {
+    const spec = ROOM_KINDS[kind];
+    if (!spec || kind === E.room) return;
+    if (!E.impulses.has(kind)) E.impulses.set(kind, roomImpulse(ctx, spec, lite ? 1 : 2));
+    const now = ctx.currentTime, old = E.revs[E.revNow], first = !E.room;
+    E.room = kind;
+    const feed = (r) => { if (!r.fed) { revHp.connect(r.c); r.fed = true; } };
+    if (first || instant) { old.c.buffer = E.impulses.get(kind); old.out.gain.value = spec.wet; feed(old); return; }
+    if (lite) {                                                    // one convolver: dip, change, come back
+      old.out.gain.cancelScheduledValues(now); old.out.gain.setTargetAtTime(0, now, 0.03);
+      clearTimeout(E.revT);
+      E.revT = setTimeout(() => {
+        try { old.c.buffer = E.impulses.get(E.room); old.out.gain.setTargetAtTime(ROOM_KINDS[E.room].wet, ctx.currentTime, 0.06); } catch (err) { /* closed */ }
+      }, 130);
+      return;
+    }
+    E.revNow ^= 1;
+    const nu = E.revs[E.revNow];
+    try { nu.c.buffer = E.impulses.get(kind); } catch (err) { /* keeps the last room */ }
+    feed(nu);
+    nu.out.gain.cancelScheduledValues(now); nu.out.gain.setTargetAtTime(spec.wet, now, 0.12);
+    old.out.gain.cancelScheduledValues(now); old.out.gain.setTargetAtTime(0, now, 0.25);      // the old room rings out behind you
+    clearTimeout(E.revT);
+    E.revT = setTimeout(() => { if (E.revs[E.revNow] !== old && old.fed) { try { revHp.disconnect(old.c); } catch (err) { /* already */ } old.fed = false; } }, 2500);
+  };
+  E.setRoom('corridor', true);
   if (lite) {
     // phones: one mono convolution (a third of the cost), widened afterwards with a few short delays
-    E.rev.buffer = corridorImpulse(ctx, 1.9, 1.8, 1);
     const m = ctx.createChannelMerger(2);
     const tap = (seconds, gain, ch) => {
       const d = ctx.createDelay(0.1), k = g(gain);
@@ -249,16 +329,11 @@ export function createEngine(ctx, { live = true, lite = false } = {}) {
     E.revOut.connect(m, 0, 0);
     tap(0.0173, 1, 1); tap(0.0311, -0.42, 0); tap(0.0437, 0.42, 1);
     m.connect(E.mix);
-  } else {
-    E.rev.buffer = corridorImpulse(ctx, 2.7, 2.3, 2);
-    E.revOut.connect(E.mix);
-  }
-  E.lite = lite;
+  } else E.revOut.connect(E.mix);
   return E;
 }
 
 const COMP_TRIM = 0.82;        // undoes the compressor's built-in make-up gain for quiet signals
-const REVERB_RETURN = 1.0;
 
 /* =================================================================== Patch */
 
@@ -2725,6 +2800,11 @@ const REACH = {
   elevator_ding: [60, 0.7], elevator_door: [45, 0.5], lift_jolt: [45, 0.5], scream_far: [70, 0.8],
 };
 for (const k in REACH) if (S[k]) { S[k].maxDist = REACH[k][0]; S[k].carry = REACH[k][1]; }
+S.door_slam.flat = 0.4;                                           // a slam is meant for you: it loses less than half of what distance takes from other sounds
+// Gideon's wheel, keys and shoes (and his hum, actors.js) add up when he passes at arm's length. Outside a chase none of them
+// grows past its level at about four metres, so that walking by you is not as loud as a scare. In a chase they do.
+const HIS_CEILING = 0.58;
+for (const k of ['wheel_loaded', 'keys_gideon']) S[k].ceil = HIS_CEILING;
 // Loops that are an event or a person, not part of the ward's background: duck() leaves these audible
 // unless the caller says { bubble: false }. (Everything else that loops closes with the silence bubble.)
 for (const k of ['wheel_loaded', 'wheel_empty', 'hum_waltz', 'radio_waltz', 'ringtone_mobile', 'call_buzz', 'ringback', 'dial_tone',
@@ -2754,8 +2834,8 @@ const ALIAS = {
   cup: 'cup_down', mug: 'cup_down', tray: 'pickup', sign: 'paper', sign_chart: 'paper', pen: 'paper', clipboard: 'paper',
   heart: 'heartbeat', drone: 'drone_low', dread_drone: 'drone_low', stinger: 'stinger_soft', objective: 'chime',
   torch: 'switch', torch_on: 'switch', torch_off: 'switch', flashlight: 'switch', light_switch: 'switch', lights: 'switch',
-  fridge: 'fridge_hum', fridge_open: 'door_unlock', phone_hangup: 'phone_pickup', phone_down: 'phone_pickup', hangup: 'phone_pickup',
-  pa: 'pa_announce', pa_mic: 'pa_open', open_mic: 'pa_open', body_fall: 'thud', fall: 'thud', sheet: 'cloth', blanket: 'cloth',
+  body_fall: 'thud', fridge: 'fridge_hum', fridge_open: 'door_unlock', phone_hangup: 'phone_pickup', phone_down: 'phone_pickup', hangup: 'phone_pickup',
+  pa: 'pa_announce', pa_mic: 'pa_open', open_mic: 'pa_open', fall: 'thud', sheet: 'cloth', blanket: 'cloth',
   strip_bed: 'cloth', coat: 'cloth', slam: 'door_slam', door_far: 'door_close', door_shut: 'door_close', wristband: 'click',
 };
 /** Audible radius: the caller's maxDist, except that a sound the design needs heard down the hall never gets less than its own. */
@@ -2767,24 +2847,613 @@ function reachOf(d, o) {
 function soundDef(name) {
   return S[name] || (ALIAS[name] && S[ALIAS[name]]) || null;
 }
-const HEART_TRIM = 0.55;
-const FAR_GAIN = 2.2;         // far-off events are low-passed almost to nothing: bring them back up
+const HEART_TRIM = 0.55;         // (the synthesised heart)
+const FAR_GAIN = 1.2;        // far-off events are low-passed almost to nothing: bring them back up
+
+/* =========================================================== the recordings */
+
+// samples.js lists every file: its takes, its group, its level. A name that has no file yet plays another file of its
+// family; failing that the old synthesiser (which is all it is for now: audioDebug().synthPlays counts it).
+const bank = new Map();
+const FAM = new Map();
+const held = new Set();                         // groups this machine keeps in memory now
+const count = { synth: 0, synthNames: {}, missing: {} };
+for (const name of Object.keys(SAMPLES)) {
+  const s = SAMPLES[name];
+  const it = { name, ...s, groups: s.group.split(' '), family: s.family || null, buf: null, raw: null, waking: null, used: 0, on: 0, need: 0, shift: 0, state: 'idle', p: null, asked: 0, bag: [], last: -1, solo: [[name]] };
+  bank.set(name, it);
+  if (it.family && !it.loop) { if (!FAM.has(it.family)) FAM.set(it.family, []); FAM.get(it.family).push(it); }
+  if (it.family && it.loop) { const f = 'loop:' + it.family; if (!FAM.has(f)) FAM.set(f, []); FAM.get(f).push(it); }
+}
+const isLow = () => !!(G.assets ? G.assets.tier === 'low' : G.isTouch);
+const isHeld = (it) => it.groups.some((g) => held.has(g));
+
+/** Every file starts with one click 30 ms in: where it lands tells how much silence this browser's decoder put in front. */
+function clickShift(buf) {
+  const d = buf.getChannelData(0), n = Math.min(d.length, Math.floor(buf.sampleRate * 0.125));
+  let best = 0, at = 0;
+  for (let i = 0; i < n; i++) { const a = Math.abs(d[i]); if (a > best) { best = a; at = i; } }
+  return best > 0.1 ? clamp(at / buf.sampleRate - 0.0301, -0.03, 0.09) : 0;
+}
+
+// Beds and long pieces are kept as they came (small) and decoded when they are about to be heard; everything short,
+// and everything that must answer at once, is decoded as soon as it arrives.
+const AT_ONCE = new Set(['wheel_loaded', 'wheel_empty', 'rt_corridor', 'reveal', 'catch', 'stinger_hard', 'stinger_soft', 'line', 'heart_stop', 'riser', 'chime', 'hum_waltz', 'chase_a', 'chase_b']);
+// On a small device that goes for everything that is not critical or sudden.
+const isCold = (it) => !AT_ONCE.has(it.name) && (!!it.loop || it.family === 'music' || it.name.startsWith('hum_') || (isLow() && !it.crit && !HARD.has(it.name) && !/^(breath|st)_/.test(it.name)));
+const LOW_STEM = /^n\d_low$/;                                       // (bowed low strings: nothing up there to keep)
+const rateFor = (it) => (LOW_STEM.test(it.name) ? (isLow() ? 12000 : 16000) : isLow() ? 22050 : 32000);        // (no file holds more than 32 kHz)
+
+/** Decode what has arrived. Resolves true / false. */
+function wake(it) {
+  if (it.buf) return Promise.resolve(true);
+  if (it.waking) return it.waking;
+  if (!it.raw) return Promise.resolve(false);
+  it.used = realNow();
+  it.waking = decode(it.raw.slice(0), { rate: rateFor(it) }).then((buf) => {
+    it.waking = null;
+    if (!buf || !it.raw) { if (it.raw) { it.state = 'failed'; it.raw = null; } return false; }
+    it.shift = clickShift(buf); it.buf = buf; it.state = 'ready'; it.used = realNow();
+    return true;
+  });
+  return it.waking;
+}
+/** Fetch one sound (and decode it, if it is one of the quick ones). Resolves true / false, never rejects. */
+function loadSample(it, load, priority = 1) {
+  if (it.raw) return isCold(it) ? Promise.resolve(true) : wake(it);
+  if (it.p) { if (priority > 2 && G.assets) G.assets.load(it.files[0], { as: 'buffer', priority }); return it.p; }
+  it.state = 'wait'; it.asked = realNow();
+  const get = load || (G.assets ? G.assets.load : plainLoad);
+  it.p = Promise.resolve(get(it.files[0], { as: 'buffer', priority })).catch(() => null).then((bytes) => {
+    it.p = null;
+    if (!bytes || bytes.byteLength < 200) { it.state = 'failed'; return false; }
+    it.raw = bytes; it.state = 'here';
+    return isCold(it) ? true : wake(it);
+  });
+  return it.p;
+}
+/** Put down what has not been played for a while (what is playing keeps its own hold on the data). */
+function sweepBank() {
+  const now = realNow();
+  for (const it of bank.values()) if (it.buf && it.raw && isCold(it) && !it.on && now - it.used > (isLow() ? 15 : 30)) { it.buf = null; it.state = 'here'; }
+}
+async function plainLoad(path) {
+  try { const r = await fetch(new URL('../assets/' + path, import.meta.url)); return r.ok ? await r.arrayBuffer() : null; } catch (err) { return null; }
+}
+/** Something wants a sound whose night has not been fetched: get it now. */
+function fetchNow(it) {
+  if (it.raw) { if (!it.buf) wake(it); return; }
+  if (it.state === 'idle' || (it.state === 'failed' && realNow() - it.asked > 20)) loadSample(it, null, 4).then((ok) => { if (ok) wake(it); });
+}
+
+function registerSounds() {
+  const A_ = G.assets;
+  if (!A_ || !A_.provide) return false;
+  const groups = new Set();
+  for (const it of bank.values()) for (const g of it.groups) if (g !== 'title') groups.add(g);
+  for (const g of groups) {
+    const mine = [...bank.values()].filter((it) => it.groups.includes(g));
+    const all = (crit) => (load) => { held.add(g); return Promise.all(mine.filter((it) => !!it.crit === crit).map((it) => loadSample(it, load, crit ? 3 : it.family === 'music' ? 1.2 : 1.8))); };
+    if (mine.some((it) => it.crit)) A_.provide(g, 'sounds first', all(true), { critical: true });
+    A_.provide(g, 'sounds', all(false));
+  }
+  events.on('assets:release', (e) => {
+    held.delete(e && e.group);
+    for (const it of bank.values()) if (it.raw && !isHeld(it) && !it.groups.includes('title')) { it.buf = null; it.raw = null; it.state = 'idle'; it.bag.length = 0; }
+  });
+  return true;
+}
+
+/** Load whole groups without G.assets (test pages). */
+export function loadSounds(groups = null) {
+  return Promise.all([...bank.values()].filter((it) => !groups || it.groups.some((g) => groups.includes(g))).map((it) => loadSample(it, plainLoad).then(() => wake(it))));
+}
+
+/** The files cannot be had at all (offline, ?noassets): the synthesiser keeps the game readable. */
+const filesDead = () => { const it = bank.get('st_soft'); return !it || it.state === 'failed'; };
+
+/** A take that is not the one before it: a shuffled bag, refilled. */
+function nextTake(it) {
+  const n = it.takes.length;
+  if (n < 2) return 0;
+  if (!it.bag.length) {
+    for (let i = 0; i < n; i++) it.bag.push(i);
+    for (let i = n - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [it.bag[i], it.bag[j]] = [it.bag[j], it.bag[i]]; }
+    if (it.bag[n - 1] === it.last) { it.bag[n - 1] = it.bag[0]; it.bag[0] = it.last; }
+  }
+  return (it.last = it.bag.pop());
+}
+
+const dbGain = (d) => Math.pow(10, d / 20);
+
+/** One take of a recording inside a patch. Returns its length in seconds. */
+function take(p, it, { at = 0, v = 1, rate = 1, dest = null, i = -1, plain = false, from = 0 } = {}) {
+  it.used = realNow();
+  if (!it.buf) { fetchNow(it); return it.takes[0][1]; }
+  const k = i >= 0 ? i : nextTake(it), [off, len] = it.takes[k];
+  const loose = !plain && it.family !== 'music' && len < 6;
+  const r = rate * p.rate * (loose ? rnd(0.965, 1.035) : 1);
+  const s = p.ctx.createBufferSource(), g = p.gain(it.gain * v * (loose ? dbGain(rnd(-1.5, 1.5)) : 1));
+  s.buffer = it.buf; s.playbackRate.value = r;
+  s.start(p.t0 + at, Math.max(0, off + it.shift + from), Math.max(0.01, len - from));
+  s.connect(g); g.connect(dest || p.out);
+  p.srcs.push(s); p.rated.push(s.playbackRate, r / (p.rate || 1));
+  return at + (len - from) / r;
+}
+
+/** A recorded bed going round: the file carries 100 ms of itself on both sides of the seam. */
+function bed(p, it, { v = 1, rate = 1, dest = null, phase = -1, at = 0 } = {}) {
+  it.used = realNow();
+  const [off, len] = it.takes[0], s = p.ctx.createBufferSource(), g = p.gain(it.gain * v), a = off + it.shift;
+  s.buffer = it.buf; s.loop = true; s.loopStart = a; s.loopEnd = a + len; s.playbackRate.value = rate * p.rate;
+  it.on++; s.addEventListener('ended', () => { it.on--; it.used = realNow(); });
+  s.start(p.t0 + at, a + (phase >= 0 ? phase % len : Math.random() * len));
+  s.connect(g); g.connect(dest || p.out);
+  p.srcs.push(s); p.rated.push(s.playbackRate, rate);
+  return { s, g };
+}
+
+// A name that is really several recordings: [file, volume, delay, rate].
+const LAYERS = {
+  step_tile: [['st_soft']], step_run: [['st_run']], step_npc: [['st_soft']], step_wet: [['st_soft', 0.7], ['st_wet', 0.8]],
+  step_limp: [['st_leather'], ['st_drag', 0.6, 0.34]], step_drag: [['st_drag']], step_shuffle: [['st_slip']],
+  heartbeat: [['hb_lub'], ['hb_dub', 0.8, 0.27]], stinger_reveal: [['reveal']], slat_breath: [['breath_out', 0.8], ['breath_in', 0.7, 0.9]],
+  pa_voice: [['pa_open']], pa_announce: [['pa_chime'], ['pa_open', 0.7, 3.4]],
+  door_slam: [['door_slam', 1.4], ['bang', 0.75, 0.012, 0.86], ['metal_clatter', 0.18, 0.05]], bang: [['bang'], ['door_locked', 0.3, 0.03]],
+  light_pop: [['light_pop'], ['light_tick', 0.7, 0.02]], scare_scream: [['scare_scream'], ['gasp', 0.3]],
+  lift_jolt: [['lift_jolt'], ['metal_clatter', 0.25, 0.08]], tile_smash: [['tile_smash'], ['thud', 0.5]],
+  body_fall: [['thud'], ['cloth', 0.8]], grab: [['grab'], ['cloth', 0.6, 0.02]],
+};
+/** What to play for a name right now, or null. */
+function layersFor(name) {
+  const own = LAYERS[name], it = bank.get(own ? own[0][0] : name);
+  if (!it) return null;
+  let asleep = false;
+  if (own) for (const l of own) { const x = bank.get(l[0]); if (x && !x.buf) { fetchNow(x); if (x.raw) asleep = true; } }
+  if (it.buf && !asleep) return own || it.solo;
+  fetchNow(it);
+  if (it.family && !it.loop && !it.raw) for (const o of FAM.get(it.family) || []) if (o.buf) return o.solo;
+  return null;
+}
+/** Its recording is on the way (or only has to be unpacked): a promise. null = there is none to wait for. */
+function onItsWay(name) {
+  const own = LAYERS[name], it = bank.get(own ? own[0][0] : name);
+  if (!it) return null;
+  const packed = (own || [[name]]).map((l) => bank.get(l[0])).filter((x) => x && x.raw && !x.buf);
+  if (packed.length) return Promise.all(packed.map(wake)).then(() => !!it.buf);
+  if (it.buf) return null;
+  if (!it.p) return null;
+  if (!it.need) it.need = realNow();
+  return realNow() - it.need < 90 ? it.p.then((ok) => ok && wake(it)) : null;
+}
+/** A sound a moment late is still that sound; a sound seconds late is a mistake, and is left out. */
+function later(d, o, coming) {
+  const t0 = realNow(), limit = d.name.startsWith('hum_') || d.filesOnly ? 3 : 0.6, pos = o.pos ? { x: o.pos.x, y: o.pos.y, z: o.pos.z } : o.pos;
+  let h = null, off = false, vol = -1;
+  coming.then((ok) => {
+    const late = realNow() - t0;
+    if (off || !ok || late > limit + (+o.delay || 0)) return;
+    h = play(d.name, { ...o, pos, delay: Math.max(0, (+o.delay || 0) - late) });
+    if (vol >= 0) h.setVolume(vol);
+  });
+  return {
+    stop(fade) { off = true; if (h) h.stop(fade); }, setVolume(v, ramp) { vol = v; if (h) h.setVolume(v, ramp); },
+    setPos(p) { if (h) h.setPos(p); }, setRate() { /* as one-shots do */ },
+  };
+}
+function playLayers(p, layers, opts = NO_OPTS) {
+  let end = 0;
+  for (const [n, v = 1, at = 0, rate = 1] of layers) {
+    const it = bank.get(n);
+    if (it && it.buf && !it.loop) end = Math.max(end, take(p, it, { at, v, rate, i: opts.take ?? -1 }));
+  }
+  return end;
+}
+function countSynth(name) {
+  count.synth++; count.synthNames[name] = (count.synthNames[name] || 0) + 1;
+  if (!filesDead()) warnOnce(`"${name}": no recording yet, the old synthesiser plays`);
+}
+
+/* ---- recorded loops ---- */
+
+const readyLoop = (name) => {
+  const it = bank.get(name);
+  if (!it) return null;
+  if (it.buf) return it;
+  fetchNow(it);
+  for (const o of FAM.get('loop:' + it.family) || []) if (o.buf) return o;
+  return null;
+};
+const ready = (name) => { const it = bank.get(name); if (!it) return null; if (it.buf) return it; fetchNow(it); return null; };
+
+/** Repeats a single recording: beat(p) → seconds to the next one; go(c, n) plays it into the child patch, returns its length. */
+function pattern(p, first, beat, go) {
+  let next = p.t0 + first, n = 0;
+  return { tick(to, now) {
+    if (next < now - 0.1) next = now;
+    while (next < to) {
+      const c = p.at(next);
+      const d = go(c, n++);
+      c.finish(d + 0.05);
+      next += beat(p);
+    }
+  } };
+}
+const REST = (a, b) => (p) => rnd(a, b) / p.tempo;
+
+function wheelLoop(name, turn, squeak, pitch) {
+  return (p) => {
+    const it = readyLoop(name);
+    if (!it) return null;
+    const g = p.gain(0);
+    p.env(g.gain, 0, [[0, 0], [0.25, 1]]);
+    g.connect(p.out);
+    const b = bed(p, it, { dest: g });
+    let speed = 1, rolling = true, next = p.t0 + rnd(0.2, 0.5);
+    return {
+      setRate(r) {
+        rolling = wheelRolling(p, g, r, rolling); speed = clamp(r, 0.2, 3);
+        b.s.playbackRate.setTargetAtTime(clamp(Math.sqrt(speed), 0.62, 1.4), p.ctx.currentTime, 0.12);
+      },
+      tick(to, now) {
+        if (!rolling) { next = to + 0.15; return; }
+        if (next < now - 0.1) next = now;
+        while (next < to) {                                        // the bad wheel cries once a turn, never quite the same way
+          const sq = bank.get('wheel_squeak');
+          if (sq && sq.buf && !chance(0.12)) { const c = p.at(next); c.finish(take(c, sq, { v: squeak * rnd(0.65, 1), rate: pitch * rnd(0.985, 1.015) }) + 0.03); }
+          next += (turn / speed) * rnd(0.96, 1.05);
+        }
+      },
+    };
+  };
+}
+
+// The hum is a man, not a loop: he takes the two phrases again, a little differently, and breathes between them.
+function humChain(p, o) {
+  if (!ready('hum_waltz')) return null;
+  let next = p.t0 + 0.03, last = null;
+  const starts = [];
+  return { starts, tick(to, now) {
+    if (next < now - 0.3) next = now;
+    while (next < to) {
+      const pool = [];
+      const add = (it) => { if (it && !it.buf) fetchNow(it); if (it && it.buf) for (let i = 0; i < it.takes.length; i++) pool.push([it, i]); };
+      const L = p.E.L, near = o && o.pos && Math.hypot(o.pos.x - L.x, o.pos.z - L.z) < 2.2;
+      if (near) add(bank.get('hum_close'));
+      if (!pool.length) { add(bank.get('hum_waltz')); add(bank.get('hum_waltz_b')); }
+      let c = pick(pool);
+      if (pool.length > 1) while (last && c[0] === last[0] && c[1] === last[1]) c = pick(pool);
+      last = c;
+      const k = p.at(next), d = take(k, c[0], { i: c[1], plain: true, rate: p.tempo > 0.5 && p.tempo < 2 ? p.tempo : 1 });
+      k.finish(d + 0.03);
+      starts.push([next, d]); if (starts.length > 4) starts.shift();
+      next += d;
+    }
+  } };
+}
+/** Another voice on the same tune, starting each phrase when the first one does ({ sync: handle }). */
+function humSecond(p, o) {
+  const it = ready('hum_duet');
+  if (!it) return null;
+  const lead = o && o.sync && o.sync.ctl;
+  let seen = -1, next = p.t0 + 0.03;
+  return { tick(to, now) {
+    const st = lead && lead() && lead().starts;
+    if (!st) { while (next < to) { const c = p.at(Math.max(next, now)); const d = take(c, it, { plain: true }); c.finish(d + 0.03); next = Math.max(next, now) + d; } return; }
+    for (const [t, d] of st) {
+      if (t <= seen + 0.01 || t + d < now + 0.5) continue;
+      seen = t;
+      const from = Math.max(0, now + 0.02 - t), c = p.at(Math.max(t, now + 0.02));
+      take(c, it, { plain: true, from }); c.finish(d - from + 0.03);
+    }
+  } };
+}
+
+const breathing = (p) => {
+  let next = p.t0 + 0.1;
+  return { tick(to, now) {
+    if (next < now - 0.1) next = now;
+    while (next < to) {
+      const per = (4.3 / p.tempo) * rnd(0.9, 1.1), c = p.at(next), a = bank.get('breath_in'), b = bank.get('breath_out');
+      let d = 0.1;
+      if (a.buf) d = take(c, a, { v: 0.6 });
+      if (b.buf) d = Math.max(d, take(c, b, { at: per * 0.42, v: 0.8 }));
+      c.finish(d + 0.05);
+      next += per;
+    }
+  } };
+};
+/** k 0..1: from holding it together to not. */
+const fastBreathing = (level) => (p) => {
+  let next = p.t0 + 0.08;
+  return { tick(to, now) {
+    if (next < now - 0.1) next = now;
+    while (next < to) {
+      const k = level(p), per = (2.7 - 1.75 * k) * rnd(0.88, 1.12), c = p.at(next);
+      let d = 0.1;
+      const f = bank.get('breath_fast'), a = bank.get('breath_in'), b = bank.get('breath_out');
+      if (k < 0.45 && a.buf && b.buf) { d = take(c, a, { v: 0.8, rate: 1.05 + 0.3 * k }); d = Math.max(d, take(c, b, { at: per * 0.42, v: 1, rate: 1.05 + 0.3 * k })); }
+      else if (f.buf) { d = take(c, f, { v: 0.85, rate: 1.04 }); d = Math.max(d, take(c, f, { at: per * 0.5, v: 1.1, rate: 0.9 })); }
+      const g = bank.get('gulp');
+      if (g.buf && chance(0.05)) d = Math.max(d, take(c, g, { at: per * 0.86, v: 0.5 }));
+      c.finish(d + 0.05);
+      next += per;
+    }
+  } };
+};
+const stemName = (l) => `n${clamp(G.night || 1, 1, 5) | 0}_${l}`;
+
+const beat1 = (name) => (c) => take(c, bank.get(name));
+const RECORDED = {
+  monitor_beep: (p) => ready('beep') && pattern(p, 0.03, (q) => 60 / clamp(q.tempo > 4 ? q.tempo : 60 * q.tempo, 20, 240), beat1('beep')),
+  clock_tick: (p) => ready('clock_tick') && pattern(p, 0.05, (q) => 1 / q.tempo, (c, n) => take(c, bank.get('clock_tick'), { v: n % 2 ? 0.75 : 1, rate: n % 2 ? 0.93 : 1 })),
+  drip: (p) => ready('drip1') && pattern(p, 0.05, REST(1.2, 3.1), beat1('drip1')),
+  breath: (p) => ready('breath_in') && breathing(p),
+  breath_scared: (p) => ready('breath_fast') && fastBreathing((q) => clamp01(0.75 + 0.2 * q.tempo))(p),
+  breath_dread: (p) => ready('breath_fast') && fastBreathing((q) => clamp01(q.tempo - 1))(p),
+  wheel_loaded: wheelLoop('wheel_loaded', 0.95, 0.75, 0.84),
+  wheel_empty: wheelLoop('wheel_empty', 0.7, 0.6, 1.08),
+  hum_waltz: humChain, hum_duet: humSecond,
+  drone_low: (p) => { const it = ready(stemName('low')); return it && (bed(p, it), {}); },
+};
+const BEDS = { elevator_hum: 'lift_motor', hum_room: 'rt_soft', saw: 'drag', gurney_roll: 'wheel_loaded' };
+// (these begin at the beginning: a phone does not start in the middle of a ring)
+const FROM_TOP = new Set(['phone_ring', 'ringtone_mobile', 'ringback', 'dial_tone', 'call_buzz', 'monitor_alarm', 'flatline', 'drag', 'saw', 'ventilator', 'radio_waltz']);
+/** Danger must be heard whatever the connection does: these do not wait for their file. */
+const DANGER = new Set(['hum_waltz', 'wheel_loaded', 'wheel_empty']);
+
+/** Build a loop from recordings into p. Returns its controller ({} for a plain bed) or null if the files are not here. */
+function recordedLoop(p, name, o) {
+  if (RECORDED[name]) return RECORDED[name](p, o) || null;
+  const it = readyLoop(BEDS[name] || name);
+  if (!it) return null;
+  bed(p, it, { phase: FROM_TOP.has(name) ? 0 : -1 });
+  return {};
+}
+/** 'yes' | 'wait' (its file is on the way) | 'no' */
+function loopState(name) {
+  const n = { monitor_beep: 'beep', drip: 'drip1', breath: 'breath_in', breath_scared: 'breath_fast', breath_dread: 'breath_fast', drone_low: stemName('low') }[name] || BEDS[name] || name;
+  const it = bank.get(n);
+  if (!it) return 'no';
+  if (it.buf || (it.loop && readyLoop(n))) return 'yes';
+  fetchNow(it);
+  return it.waking || it.state === 'wait' ? 'wait' : 'no';
+}
+
+// Sounds that exist only as recordings: how wet, how far.
+for (const [n, wet, maxDist, extra] of [
+  ['comb', 0.15], ['ring_down', 0.2], ['fob_watch', 0.15], ['knock_wall', 0.5, 40, { carry: 0.5 }], ['fingers_unpick', 0.1], ['mint_drop', 0.35],
+  ['bulb_squeak', 0.25], ['trolley_hit', 0.5, 50, { carry: 0.5 }], ['chair_roll', 0.4], ['chair_hit', 0.45], ['lights_day', 0.5, 70, { carry: 1 }],
+  ['breaker_trip', 0.5, 60, { carry: 0.7 }], ['marker', 0.15], ['badge_glass', 0.25], ['mic_feedback', 0.6, 70, { carry: 1 }], ['sheet_slide', 0.2],
+  ['pencil', 0.1], ['sleeve', 0.08], ['torch_dead', 0.05], ['breath_hold', 0.04], ['breath_out', 0.05], ['breath_in', 0.05], ['breath_fast', 0.05],
+  ['whimper', 0.15], ['gulp', 0.03], ['wood_creak', 0.5], ['thunder_near', 0.35], ['thunder_far', 0.2], ['catch', 0.1], ['reveal', 0.1],
+  ['hum_close', 0.2, 60, { carry: 1 }], ['st_soft', 0.35, 45, { carry: 0.5 }], ['st_run', 0.35, 45, { carry: 0.5 }], ['st_leather', 0.45, 55, { carry: 0.7 }],
+  ['st_drag', 0.4, 50, { carry: 0.6 }], ['st_slip', 0.35, 30, { carry: 0.3 }], ['st_wet', 0.4], ['st_metal', 0.5], ['st_squeak', 0.35], ['hb_lub', 0], ['hb_dub', 0],
+]) if (!S[n]) def(n, { wet, maxDist: maxDist || 30, filesOnly: true, make: () => 0, ...(extra || {}) });
+for (const it of bank.values()) {
+  if (S[it.name] || it.family === 'music' || it.groups.includes('title')) continue;
+  def(it.name, { wet: 0.2, maxDist: 30, filesOnly: true, loop: !!it.loop, make: () => (it.loop ? null : 0) });
+}
+S.st_leather.ceil = S.st_drag.ceil = HIS_CEILING;
+if (!S.hum_duet) def('hum_duet', { loop: true, filesOnly: true, make: () => null });
+Object.assign(S.hum_duet, { loop: true, tempo: true, wet: 0.5, maxDist: 40, carry: 0.6, bubble: true });
+/** The same definition with the synthesiser's trim taken out (a recording carries its own level). */
+const recDefs = new Map();
+function recDef(d) {
+  let r = recDefs.get(d.name);
+  if (!r) { r = Object.create(d); r.gain = 1; recDefs.set(d.name, r); }
+  return r;
+}
+// A hard hit leaves a small hole in the room behind it.
+const HARD = new Set(['door_slam', 'bang', 'stinger_hard', 'scare_scream', 'pa_scream', 'tile_smash', 'glass_slap', 'thunder_near', 'catch', 'light_pop', 'breaker_trip', 'metal_clatter']);
+const BODY = new Set(['breath', 'breath_scared', 'breath_dread', 'breath_in', 'breath_out', 'gasp']);
+function dip(E, amount = 0.6, hold = 0.3) {
+  if (!E.live || E.talk) return;
+  const now = E.ctx.currentTime;
+  for (const n of [E.side, E.musicSide]) { n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(amount, now, 0.015); n.gain.setTargetAtTime(1, now + hold, 0.25); }
+}
 
 /** Play a library sound as if it happened far away in the building (ambience bus, mostly reverb). */
 function farEvent(E, name, { vol = 0.3, lp = 1500, pan = rnd(-0.85, 0.85), wet = 0.9, rate = 1, at = 0, dry = false, opts = {} } = {}) {
-  const d = S[name];
+  const d = S[name], layers = layersFor(name);
   if (!d || d.loop) return 0;
+  if (!layers && !filesDead()) {                                    // its file is on the way, or asleep: it comes a little later
+    const coming = E.live && !opts.again && onItsWay(name);
+    if (coming) coming.then((ok) => { if (ok && A === E && layersFor(name)) farEvent(E, name, { vol, lp, pan, wet, rate, dry, opts: { ...opts, again: true } }); });
+    return 0;
+  }
   const p = new Patch(E, E.ctx.currentTime + 0.06 + at, rate);
   let dur;
-  try { dur = d.make(p, opts); } catch (err) { p.dispose(); return 0; }
-  const g = p.gain(vol * d.gain * FAR_GAIN), f = p.ctx.createBiquadFilter(), pn = p.pan(pan), send = p.gain(dry ? 0.25 : wet);
+  try { dur = layers ? playLayers(p, layers) : d.make(p, opts); } catch (err) { p.dispose(); return 0; }
+  if (!layers) countSynth(name);
+  const g = p.gain(vol * (layers ? 1 : d.gain) * FAR_GAIN), f = p.ctx.createBiquadFilter(), pn = p.pan(pan), send = p.gain(dry ? 0.25 : wet);
   f.type = 'lowpass'; f.frequency.value = lp; f.Q.value = -3;
   chain(p.out, f, g, pn, E.amb);
   chain(g, send, E.duckSend);
-  p.finish(dur, [f, g, pn, send]);
+  p.finish(dur + 0.03, [f, g, pn, send]);
   return dur;
 }
 
+/* ---- the room you are in, and the rest of the building ---- */
+
+// tone: level of the room's own air. floor: the least dread the score plays at. gap / events: the far life of the ward.
+// The old rule stands: no far event is ever a wheel, keys, a whisper or a scream. Those belong to the story.
+const MOOD = {
+  silence: { tone: 0, score: 0, floor: 0 },
+  calm: { tone: 1, score: 0.7, floor: 0, gap: [16, 34], events: [
+    [1.4, 'door_close', 0.3, 0.5, 700], [1.1, 'pipe_knock', 0.2, 0.4, 1100], [1.2, 'cough', 0.12, 0.24, 1300], [1, 'steps', 0.3, 0.45, 900],
+    [0.8, 'drawer', 0.15, 0.3, 1200], [0.7, 'light_tick', 0.4, 0.7, 5200], [0.5, 'elevator_ding', 0.08, 0.16, 1600], [0.5, 'cup_down', 0.15, 0.3, 1500]] },
+  uneasy: { tone: 1, score: 1, floor: 0.2, gap: [11, 24], events: [
+    [1.3, 'door_close', 0.4, 0.65, 700], [1.3, 'pipe_knock', 0.25, 0.45, 1100], [1.2, 'steps', 0.35, 0.5, 850], [1.1, 'wood_creak', 0.3, 0.55, 1700],
+    [0.9, 'door_creak', 0.18, 0.32, 1400], [0.8, 'light_tick', 0.5, 0.8, 5200], [0.6, 'cough', 0.1, 0.2, 1100], [0.5, 'locker_open', 0.15, 0.3, 1100], [0.4, 'metal_clatter', 0.08, 0.16, 1200]] },
+  dread: { tone: 1.15, score: 1, floor: 0.45, gap: [6, 14], events: [
+    [1.5, 'door_creak', 0.25, 0.45, 1500], [1.4, 'pipe_knock', 0.3, 0.55, 1000], [1.2, 'steps', 0.4, 0.58, 800], [1.1, 'door_close', 0.5, 0.85, 700],
+    [1, 'scrape', 0.2, 0.35, 1400], [1, 'light_tick', 0.5, 0.8, 5000], [0.9, 'wood_creak', 0.4, 0.7, 1700], [0.7, 'metal_clatter', 0.12, 0.22, 1300],
+    [0.6, 'knock', 0.2, 0.35, 800], [0.4, 'bang', 0.1, 0.22, 600]] },
+  chase: { tone: 0.55, score: 0, floor: 0, chase: true },
+  room: { tone: 1, nine: true, score: 0.45, floor: 0.25, gap: [16, 34], events: [[1, 'pipe_knock', 0.08, 0.16, 900, { dry: true }], [0.6, 'wood_creak', 0.1, 0.2, 1200, { dry: true }]] },
+  ending: { tone: 0.8, score: 0, floor: 0, end: true },
+};
+const TONE = { corridor: 'rt_corridor', tile: 'rt_tile', soft: 'rt_soft', low: 'rt_low', lift: 'rt_low', nine: 'rt_nine' };
+const RAIN_IN = { corridor: 0.8, tile: 0.75, soft: 1.1, low: 0.3, lift: 0.12 };       // the windows are in the rooms
+
+/** A bed on its own gain, faded by hand; removes itself when it has been silent for a while. */
+function makeLayer(E, it, dest, phase = -1, at = 0) {
+  const p = new Patch(E, E.ctx.currentTime + 0.02 + at), g = p.gain(0), node = bed(p, it, { phase });
+  chain(p.out, g, dest); p.extra.push(g);
+  const l = { it, p, g, node, to: 0, quiet: E.ctx.currentTime };
+  l.set = (v, tc) => {
+    if (Math.abs(v - l.to) < 0.004 && (v > 0) === (l.to > 0)) return;
+    l.to = v; l.quiet = E.ctx.currentTime;
+    g.gain.cancelScheduledValues(E.ctx.currentTime); g.gain.setTargetAtTime(v, E.ctx.currentTime, tc);
+  };
+  l.end = (tc = 0.3) => { l.set(0, tc); p.kill(E.ctx.currentTime + tc * 6); };
+  return l;
+}
+
+function createBuilding(E) {
+  const b = { mood: 'silence', nextEvent: Infinity, tone: null, stems: {}, v: 0, resting: false, turnAt: 0, chase: null, cues: 0, gone: 0, wet: 1 };
+  const now0 = () => E.ctx.currentTime;
+
+  b.set = (mood, seconds = 3) => {
+    const m = MOOD[mood], now = now0();
+    if (!m || (mood === b.mood)) return;
+    b.mood = mood; b.fade = Math.max(0.05, seconds) / 3;
+    b.nextEvent = m.gap ? now + rnd(m.gap[0] * 0.5, m.gap[1] * 0.6) : Infinity;
+    b.resting = false; b.turnAt = now + rnd(60, 110);
+    if (mood === 'silence') b.drop(b.fade);
+    b.tick(now + 0.3, now, true);
+  };
+  b.drop = (tc = 0.3) => {
+    if (b.tone) { b.tone.end(tc); b.tone = null; }
+    for (const k in b.stems) { b.stems[k].end(tc); delete b.stems[k]; }
+    stopChase(tc);
+  };
+  function stopChase(tc) { if (b.chase) { b.chase.a.end(tc); b.chase.b.end(tc); b.chase = null; } }
+
+  b.event = (at) => {
+    const m = MOOD[b.mood];
+    if (!m || !m.events) return;
+    let total = 0;
+    for (const e of m.events) total += e[0];
+    let r = Math.random() * total, ev = m.events[0];
+    for (const e of m.events) { r -= e[0]; if (r <= 0) { ev = e; break; } }
+    if (ev[1] === b.lastEvent) ev = pick(m.events);                  // not the same thing twice in a row, as a rule
+    b.lastEvent = ev[1];
+    const [, name, v0, v1, lp, extra] = ev;
+    const vol = rnd(v0, v1), pan = rnd(-0.85, 0.85);
+    if (name === 'steps') {                                          // someone walking, a floor away
+      const n = 3 + ((Math.random() * 5) | 0), gap = rnd(0.5, 0.68);
+      for (let i = 0; i < n; i++) {
+        const k = Math.sin(((i + 0.5) / n) * Math.PI);               // they pass and are gone
+        farEvent(E, 'step_npc', { vol: vol * (0.4 + 0.6 * k), lp, pan: clamp(pan + (i - n / 2) * 0.06, -1, 1), at: at + i * gap * rnd(0.97, 1.03), rate: 0.95 });
+      }
+    } else farEvent(E, name, { vol, lp, pan, at, rate: rnd(0.92, 1.06), ...(extra || {}) });
+    if (weather.kind === 'storm' || weather.kind === 'rain') { if (chance(0.16) && ready('thunder_far')) farEvent(E, 'thunder_far', { vol: rnd(0.4, 0.8), lp: 900, wet: 0.3, at: at + rnd(1, 4), rate: rnd(0.9, 1) }); }
+  };
+
+  function toneTick(m) {
+    const kind = m.nine ? 'nine' : E.room || 'corridor';
+    if (b.tone && m.tone > 0 && b.tone.it.name === TONE[kind]) { b.tone.set(m.tone, 0.45); return; }
+    const it = m.tone > 0 ? readyLoop(TONE[kind]) : null;
+    if (b.tone && (!it || b.tone.it !== it)) { b.tone.end(b.fade && m.tone === 0 ? b.fade : 0.5); b.tone = null; }
+    if (it && !b.tone) b.tone = makeLayer(E, it, E.amb);
+    if (b.tone) b.tone.set(m.tone, 0.45);
+  }
+
+  // The score: three recordings of real instruments per night, long rests, faded by dread.
+  function scoreTick(m, now, dt) {
+    const live = m.score > 0 && G.state !== 'menu';
+    const aim = live ? Math.max(m.floor, dread.v) : 0;
+    b.v += (aim - b.v) * Math.min(1, dt / (aim > b.v ? 1.6 : 4));
+    if (now > b.turnAt) { b.resting = !b.resting; b.turnAt = now + (b.resting ? rnd(35, 80) : rnd(80, 170)); }
+    const v = b.v, hush = (b.resting && v < 0.5 ? 0 : 1) * (b.cues > 0 ? 0.25 : 1) * m.score;
+    const lift = 0.8 + 0.35 * v;
+    const want_ = live ? {
+      air: hush * lift * clamp01(0.45 + v),
+      low: hush * lift * clamp01((v - 0.08) / 0.35) * (m.nine ? 0 : 1),
+      high: hush * lift * clamp01((v - 0.3) / 0.4),
+    } : { air: 0, low: 0, high: 0 };
+    for (const k of ['air', 'low', 'high']) {
+      const name = stemName(k);
+      let l = b.stems[k];
+      if (l && l.it.name !== name) { l.end(1); l = null; delete b.stems[k]; }
+      const to = want_[k];
+      if (!l) { if (to < 0.02) continue; const it = ready(name); if (!it) continue; l = b.stems[k] = makeLayer(E, it, E.music, k === 'low' ? 0 : -1); }
+      l.set(to, k === 'low' ? 1.6 : 2.4);
+      if (to === 0 && now - l.quiet > 20) { l.end(0.1); delete b.stems[k]; }
+    }
+  }
+
+  // The chase music is tied to his hum: he hums while he has you, and when the hum stops the music stops with it.
+  function chaseTick(m, now) {
+    let him = null;
+    if (m.chase) for (const h of loops) if (h.name === 'hum_waltz' && !h.stopped && h.vol > 0.05) { him = h; break; }
+    if (!him) { if (b.chase) stopChase(0.05); return; }
+    if (!b.chase) {
+      const a = ready('chase_a'), c = ready('chase_b');
+      if (!a || !c) return;
+      b.chase = { a: makeLayer(E, a, E.music, 0, 0.05), b: makeLayer(E, c, E.music, 0, 0.05), k: 0 };
+      b.chase.a.set(1, 0.12);
+    }
+    const L = E.L, d = him.pos ? Math.hypot(him.pos.x - L.x, him.pos.z - L.z) : 9;
+    b.chase.near = d;
+    const on = d < (b.chase.k ? 9.5 : 8);
+    if (on !== !!b.chase.k) b.chase.k = on ? 1 : 0;
+    b.chase.b.set(b.chase.k ? 1 : 0, b.chase.k ? 0.25 : 1.2);
+  }
+
+  function endTick(m, now) {
+    if (!m.end) return;
+    if (!b.endAt) b.endAt = now + 2;
+    if (now > b.endAt && b.cues === 0 && ready('waltz_full')) { b.endAt = now + 75; cue('waltz_full', { volume: 0.8, fade: 0.5 }); }
+  }
+
+  let last = 0, slow = 0;
+  b.tick = (to, now = now0(), force = false) => {
+    const m = MOOD[b.mood], dt = clamp(now - last, 0, 1);
+    if (force || dt > 0.1) {
+      last = now;
+      if (now - slow > 0.3 || force) {
+        slow = now;
+        const kind = ROOM_KIND[roomIdAt(E.L.x, E.L.z)] || E.room || 'corridor';
+        if (kind !== E.room) E.setRoom(kind);
+        toneTick(m);
+        rainTick();
+      }
+      scoreTick(m, now, dt); chaseTick(m, now); endTick(m, now);
+    }
+    if (b.nextEvent < now - 0.5) b.nextEvent = now;
+    while (b.nextEvent < to) {
+      if (!m.gap) { b.nextEvent = Infinity; break; }
+      b.event(Math.max(0, b.nextEvent - now));
+      const calmDown = 1 - 0.35 * dread.v;
+      b.nextEvent += rnd(m.gap[0], m.gap[1]) * calmDown;
+    }
+  };
+  function rainTick() {
+    if (!weather.h) return;
+    const f = b.mood === 'room' ? 0.45 : RAIN_IN[E.room] ?? 1;
+    if (Math.abs(f - weather.room) > 0.01) { weather.room = f; weather.h.setVolume(weather.vol * f, 1.2); if (weather.wind) weather.wind.setVolume(weather.vol * f, 1.5); }
+  }
+  return b;
+}
+
+/** Recordings when they are there, the old synthesised moods when the files cannot be had at all. */
+function createMoods(E) {
+  const real = createBuilding(E), synth = createAmbience(E);
+  const m = {
+    real, get cur() { return real; },
+    set(mood, seconds) { m.want = [mood, seconds]; real.set(mood, seconds); synth.set(filesDead() ? mood : 'silence', seconds); },
+    tick(to, now) {
+      if (m.want && filesDead() !== m.dead) { m.dead = filesDead(); if (synth.mood !== (m.dead ? m.want[0] : 'silence')) { if (m.dead) countSynth('mood ' + m.want[0]); synth.set(m.dead ? m.want[0] : 'silence', 2); } }
+      real.tick(to, now); synth.tick(to, now);
+    },
+  };
+  return m;
+}
+
+// The synthesised moods, for a game without files.
 function createAmbience(E) {
   const amb = { mood: 'silence', cur: null, fading: [], nextEvent: Infinity };
   function fade(layer, to, seconds, now) {
@@ -2866,7 +3535,7 @@ function createAmbience(E) {
 function createHeart(E) {
   const h = { bpm: 0, vol: 0, next: 0, pending: [], out: E.ctx.createGain() };
   h.out.gain.value = 0;
-  h.out.connect(E.world);
+  h.out.connect(E.body);
   h.set = (bpm, vol) => {
     const now = E.ctx.currentTime;
     if (bpm > 0 && !(h.bpm > 0)) h.next = now + 0.06;
@@ -2882,8 +3551,14 @@ function createHeart(E) {
       const period = 60 / h.bpm;
       const p = new Patch(E, h.next);
       p.out.connect(h.out);
-      heartHit(p, 0, 1, false);
-      heartHit(p, Math.min(0.3, period * 0.33), 0.68, true);
+      const lub = ready('hb_lub'), dub = ready('hb_dub'), gap = Math.min(0.3, period * 0.33);
+      if (lub && dub) {
+        take(p, lub, { v: 1 / HEART_TRIM, rate: 0.96 + 0.05 * clamp01((h.bpm - 60) / 70) });
+        take(p, dub, { v: 0.8 / HEART_TRIM, at: gap });
+      } else {
+        countSynth('heartbeat');
+        heartHit(p, 0, 1, false); heartHit(p, gap, 0.68, true);
+      }
       p.finish(0.65);
       h.pending.push(h.next);
       h.next += period * rnd(0.985, 1.015);
@@ -2915,7 +3590,7 @@ let lastLoopPass = -1;
 let lastSweep = 0;
 let line = null;              // the voice line being murmured
 let duckAmt = 0;
-const weather = { kind: 'dry', h: null, auto: true, nextThunder: 0 };
+const weather = { kind: 'dry', h: null, wind: null, vol: 1, room: 1, auto: true, nextThunder: 0 };
 const loops = new Set();      // loop records, started or waiting (deferred until unlock / in range)
 const want = { mood: 'silence', bpm: 0, hbVol: 1, beatAt: 0, muffle: 0 };
 const listener = { x: 0, y: 1.62, z: 0, yaw: 0 };
@@ -2929,6 +3604,9 @@ export function initAudio() {
   inited = true;
   masterVol = G.settings?.volume ?? 0.8;
   events.on('settings', (s) => { if (s && typeof s.volume === 'number') setMasterVolume(s.volume); });
+  registerSounds();
+  events.on('state', (e) => titleMusic(!!e && e.state === 'menu'));
+  events.on('night:start', () => titleMusic(false));
 }
 
 /** Call from a tap/click/key handler. Creates the AudioContext the first time, resumes it afterwards. Returns true when audio exists. */
@@ -2942,7 +3620,7 @@ export function unlockAudio() {
       try { ctx = new AC({ latencyHint: 'interactive' }); } catch (err) { ctx = new AC(); }
       A = createEngine(ctx, { live: true, lite: !!G.isTouch });
       if (A.lite) { MAX_VOICES = 18; MAX_LOOPS = 8; }
-      A.moods = createAmbience(A);
+      A.moods = createMoods(A);
       A.heart = createHeart(A);
     } catch (err) {
       A = null; dead = true;
@@ -2953,11 +3631,12 @@ export function unlockAudio() {
     A.L.x = listener.x; A.L.y = listener.y; A.L.z = listener.z; A.L.yaw = listener.yaw;
     A.L.sin = Math.sin(listener.yaw); A.L.cos = Math.cos(listener.yaw);
     if (softSuspended) { A.pause.gain.value = 0; suspendTimer = setTimeout(hardSuspend, 60); }
-    if (duckAmt) { A.duck.gain.value = A.duckSend.gain.value = (1 - duckAmt) * (1 - duckAmt); }
+    if (duckAmt) { A.duck.gain.value = A.duckSend.gain.value = A.music.gain.value = (1 - duckAmt) * (1 - duckAmt); }
     if (want.muffle) A.muffle.frequency.value = 20000 * Math.pow(0.02, want.muffle);
     A.moods.set(want.mood, 2);
     A.heart.set(want.bpm, want.hbVol);
     refreshLoops(A.ctx.currentTime);
+    for (const c of [...live]) c.begin();
   }
   const ctx = A.ctx;
   if (!softSuspended && ctx.state !== 'running' && ctx.resume) {
@@ -2993,14 +3672,19 @@ export function setListener(pos, yaw = 0) {
   L.x = listener.x; L.y = listener.y; L.z = listener.z; L.yaw = yaw;
   L.sin = Math.sin(yaw); L.cos = Math.cos(yaw);
   const now = A.ctx.currentTime;
-  for (const v of A.voices) if (v.spatial) updateVoice(A, v, now, false);
+  for (const v of A.voices) {
+    if (!v.spatial) continue;
+    if (v.follow) { v.pos.x = v.follow.x; v.pos.z = v.follow.z; if (typeof v.follow.y === 'number') v.pos.y = v.follow.y; }
+    updateVoice(A, v, now, false);
+  }
   for (const h of loops) if (h.v && h.v.spatial) updateVoice(A, h.v, now, false);
   if (realNow() - lastTickReal > 0.015) tick();
 }
 
 /* ---- spatialisation ---- */
 
-const SP = { d: 0, g: 1, l: 0.84, r: 0.84, cut: 20000, send: 1 };
+const SP = { d: 0, g: 1, l: 0.84, r: 0.84, cut: 20000, send: 1, itd: 0 };
+const HEAD = 0.00062;           // seconds: how much later a sound from the side reaches the far ear
 
 /**
  * Fill SP for a source: equal-power pan from the listener yaw, inverse-distance gain, distance low-pass.
@@ -3029,6 +3713,7 @@ function spatialise(E, pos, maxDist, muffled, occl, carry = 0) {
   const a = (right * near * 0.88 + 1) * Math.PI * 0.25;
   SP.d = d; SP.g = g; SP.cut = Math.max(180, cut); SP.send = send;
   SP.l = Math.cos(a) * 1.25; SP.r = Math.sin(a) * 1.25;
+  SP.itd = right * near * HEAD;
 }
 
 /** A wall or a closed door between the listener and the source? (uses the collision world when it exists) */
@@ -3046,12 +3731,14 @@ function routeVoice(E, p, d, o, isLoop = false) {
   const ctx = E.ctx;
   // loops are part of the ambient world and close with duck(); one-shots are not, unless flagged { ambient: true }
   const ducked = d.bus !== 'ui' && (o.ambient ?? (isLoop && !(o.bubble ?? d.bubble)));
-  const bus = d.bus === 'ui' ? E.ui : ducked ? E.loopBus : E.world;
-  const revBus = ducked ? E.duckSend : E.revIn;
+  const mine = !o.pos && (o.body || BODY.has(d.name));             // your own body: it gives way when somebody speaks
+  const bus = d.bus === 'ui' ? E.ui : d.bus === 'speech' ? E.speech : mine ? E.body : ducked ? E.loopBus : isLoop ? E.sig : HARD.has(d.name) ? E.hard : E.world;
+  const revBus = mine ? E.sideSend : ducked ? E.duckSend : E.revIn;
   const vol = clamp(o.volume ?? 1, 0, 4);
   const v = {
     p, def: d, vol, spatial: !!o.pos, pos: null, maxDist: reachOf(d, o), carry: clamp01(o.carry ?? d.carry ?? 0),
-    muffled: !!o.muffled, occlude: o.occlude !== false, occl: false, occlT: -1,
+    muffled: !!o.muffled, occlude: o.occlude !== false, occl: false, occlT: -1, flat: o.flat || d.flat || 1,
+    ceil: o.ceil ?? d.ceil ?? 0, follow: o.follow && o.pos ? o.pos : null, dl: null, dr: null, ci: 9,
     vg: p.gain(vol * d.gain), lp: null, gl: null, gr: null, send: null, nodes: [],
     cg: -1, cl: -1, cr: -1, cc: -1, cs: -1,
   };
@@ -3077,7 +3764,11 @@ function routeVoice(E, p, d, o, isLoop = false) {
     v.gl = p.gain(0); v.gr = p.gain(0);
     const m = ctx.createChannelMerger(2);
     tail.connect(v.gl); tail.connect(v.gr);
-    v.gl.connect(m, 0, 0); v.gr.connect(m, 0, 1);
+    if (E.lite) { v.gl.connect(m, 0, 0); v.gr.connect(m, 0, 1); } else {
+      v.dl = p.delay(0, 0.002); v.dr = p.delay(0, 0.002);
+      v.gl.connect(v.dl); v.gr.connect(v.dr); v.dl.connect(m, 0, 0); v.dr.connect(m, 0, 1);
+      v.nodes.push(v.dl, v.dr);
+    }
     m.connect(bus);
     v.nodes.push(v.gl, v.gr, m);
     v.wet = wet;
@@ -3095,6 +3786,12 @@ function setP(param, value, now, instant) {
 function updateVoice(E, v, now, instant) {
   if (v.occlude && !v.muffled && (instant || now - v.occlT > 0.3)) { v.occl = occluded(E, v.pos); v.occlT = now; }
   spatialise(E, v.pos, v.maxDist, v.muffled, v.occl, v.carry);
+  if (v.flat !== 1) SP.g = Math.pow(SP.g, v.flat);                 // speech is lifted: the words matter more than the metres
+  if (v.ceil && want.mood !== 'chase') SP.g = Math.min(SP.g, v.ceil);
+  if (v.dl && (instant || Math.abs(SP.itd - v.ci) > 0.00004)) {
+    v.ci = SP.itd;
+    setP(v.dl.delayTime, Math.max(0, SP.itd), now, instant); setP(v.dr.delayTime, Math.max(0, -SP.itd), now, instant);
+  }
   const l = SP.g * SP.l, r = SP.g * SP.r;
   if (instant || Math.abs(l - v.cl) > 0.003 + v.cl * 0.02) { setP(v.gl.gain, l, now, instant); v.cl = l; }
   if (instant || Math.abs(r - v.cr) > 0.003 + v.cr * 0.02) { setP(v.gr.gain, r, now, instant); v.cr = r; }
@@ -3145,12 +3842,22 @@ export function play(name, opts = {}) {
     spatialise(E, o.pos, maxDist, false, false, 0);
     if (SP.d >= maxDist) return NULL_HANDLE;
   }
-  if (E.voices.size >= MAX_VOICES) {
-    for (const old of E.voices) { E.voices.delete(old); fadeKill(E, old, 0.03); break; }
-  }
+  const layers = layersFor(d.name);
+  if (!layers) { const coming = onItsWay(d.name); if (coming) return later(d, o, coming); }
+  if (!layers && d.filesOnly) { count.missing[d.name] = (count.missing[d.name] || 0) + 1; return NULL_HANDLE; }
   const p = new Patch(E, E.ctx.currentTime + 0.004 + Math.max(0, +o.delay || 0), clamp(+o.rate || 1, 0.25, 4));
   let dur;
-  try { dur = d.make(p, o); } catch (err) { warnOnce(`"${name}" failed: ${err && err.message}`); p.dispose(); return NULL_HANDLE; }
+  try { dur = layers ? playLayers(p, layers, o) : d.make(p, o); } catch (err) { warnOnce(`"${name}" failed: ${err && err.message}`); p.dispose(); return NULL_HANDLE; }
+  if (!layers) countSynth(d.name);
+  if (HARD.has(d.name) && (o.volume ?? 1) > 0.5) dip(E);
+  return launch(E, p, layers ? recDef(d) : d, o, dur);
+}
+
+/** Give a finished patch its place in the world and a handle. */
+function launch(E, p, d, o, dur) {
+  if (E.voices.size >= MAX_VOICES) {
+    for (const old of E.voices) { if (old.speech) continue; E.voices.delete(old); fadeKill(E, old, 0.03); break; }
+  }
   const v = routeVoice(E, p, d, o);
   p.onDone = () => E.voices.delete(v);
   p.finish(dur + 0.03, v.nodes);
@@ -3169,6 +3876,8 @@ export function play(name, opts = {}) {
  * Start a looping source. Same opts as play(); `rate` is pitch, or event speed for rhythmic loops
  * (monitor_beep: 1 = 60 bpm, or pass the bpm itself; drip, breath, phone_ring…).
  * Spatial loops out of range cost nothing: they are only synthesized while audible.
+ * sync: another loop's handle, for a second voice in step with it (hum_duet).
+ * ceil: the loudest it may get by coming close (0..1), except in a chase.
  * Returns { setVolume(v, ramp = 0.3), setPos(vec3), setRate(r), stop(fade = 0.5) }. Safe before unlockAudio().
  */
 export function loop(name, opts = {}) {
@@ -3184,13 +3893,14 @@ export function loop(name, opts = {}) {
     v: null, ctl: null, stopped: false, dieAt: Infinity, score: 0, startAt: 0, api: null,
   };
   h.api = {
+    ctl: () => h.ctl,
     setVolume(vol, ramp = 0.3) {
       h.vol = clamp(+vol || 0, 0, 4);
       if (h.v && A) {
         const now = A.ctx.currentTime, g = h.v.vg.gain;
         h.v.vol = h.vol;
         g.cancelScheduledValues(now);                              // (the loop's own fade-in may still be ahead of us)
-        g.setTargetAtTime(h.vol * d.gain, now, Math.max(0.005, ramp / 3));
+        g.setTargetAtTime(h.vol * h.v.def.gain, now, Math.max(0.005, ramp / 3));
       }
     },
     setPos(pos) {
@@ -3228,11 +3938,19 @@ export function loop(name, opts = {}) {
 }
 
 function startLoop(E, h, first) {
-  const d = h.def, now = E.ctx.currentTime;
-  const p = new Patch(E, now + 0.01, d.tempo ? 1 : h.rate);
-  p.tempo = d.tempo ? h.rate : 1;
-  let ctl;
-  try { ctl = d.make(p, h.o) || null; } catch (err) {
+  const now = E.ctx.currentTime;
+  // its file is on the way: wait for it, unless not hearing this could cost you
+  const state = loopState(h.name);
+  if (state === 'wait' && (!DANGER.has(h.name) || now - (h.waiting ??= now) < 6)) return;
+  if (state === 'no' && h.def.filesOnly) return;
+  const p = new Patch(E, now + 0.01, h.def.tempo ? 1 : h.rate);
+  p.tempo = h.def.tempo ? h.rate : 1;
+  let ctl = null, rec = false, d = h.def;
+  try {
+    ctl = recordedLoop(p, h.name, h);
+    rec = !!ctl;
+    if (!rec) { if (d.filesOnly) { p.dispose(); return; } ctl = d.make(p, h.o) || null; countSynth(h.name); } else d = recDef(d);
+  } catch (err) {
     warnOnce(`"${h.name}" failed: ${err && err.message}`);
     p.dispose(); h.stopped = true; loops.delete(h);
     return;
@@ -3242,7 +3960,7 @@ function startLoop(E, h, first) {
   v.vg.gain.value = 0;                                             // fade in (slower when re-entering earshot)
   v.vg.gain.setTargetAtTime(h.vol * d.gain, now + 0.01, first ? 0.012 : 0.09);
   p.drift(now + LOOKAHEAD);
-  h.v = v; h.ctl = ctl;
+  h.v = v; h.ctl = ctl; h.synth = !rec;
   if (ctl && ctl.setRate && (h.raw ?? h.rate) !== 1) ctl.setRate(h.raw ?? h.rate);
 }
 
@@ -3254,6 +3972,7 @@ function refreshLoops(now) {
   loopSort.length = 0;
   for (const h of loops) {
     if (now < h.startAt) continue;
+    if (h.v && h.synth && !filesDead() && loopState(h.name) === 'yes') { fadeKill(A, h.v, 0.4); h.v = null; h.ctl = null; }   // its recording has arrived
     if (!h.pos) { if (!h.v) startLoop(A, h, true); continue; }
     spatialise(A, h.pos, h.maxDist * (h.v ? 1.08 : 1), false, false, h.carry);
     h.score = SP.g * (0.05 + h.vol) * (h.v ? 1.2 : 1) * (h.def.bubble ? 6 : 1);    // people and events before furniture
@@ -3272,7 +3991,7 @@ function refreshLoops(now) {
 
 /** 'silence' | 'calm' | 'uneasy' | 'dread' | 'chase' | 'room' | 'ending' — crossfades over `seconds`. */
 export function setAmbience(mood, seconds = 3) {
-  if (!MOODS[mood]) { warnOnce(`unknown ambience "${mood}"`); return; }
+  if (!MOOD[mood]) { warnOnce(`unknown ambience "${mood}"`); return; }
   want.mood = mood;
   if (A) A.moods.set(mood, seconds);
 }
@@ -3298,8 +4017,9 @@ function tick() {
   lastTickReal = realNow();
   if (softSuspended) return;
   if (weather.kind === 'storm' && weather.auto && lastTickReal >= weather.nextThunder) {
-    weather.nextThunder = lastTickReal + rnd(22, 55);
-    thunder();
+    // not on top of somebody, nor in the breath between two lines
+    if (A && (A.talk || A.ctx.currentTime - (A.saidAt ?? -9) < 3)) weather.nextThunder = lastTickReal + rnd(2, 6);
+    else { weather.nextThunder = lastTickReal + rnd(22, 55); thunder(); }
   }
   if (!A || A.ctx.state !== 'running') {
     // no audio (yet, or ever): the heartbeat still drives the screen pulse
@@ -3326,16 +4046,17 @@ function tick() {
   }
   E.moods.tick(to, now);
   if (now - lastLoopPass > 0.25) refreshLoops(now);
-  if (line && now >= line.end) endLine(line);
   if (now - lastSweep > 2) {                                       // safety net for patches whose 'ended' never fired
     lastSweep = now;
     for (const p of E.patches) if (p.end < now - 1) p.dispose();
+    sweepBank();
   }
 }
 
 /* ---- voices ---- */
 
-// A voice: pitch (Hz), rate (speaking speed, 1 = normal), formant (head size, > 1 smaller and brighter),
+// How long a line without a recording takes. rate (speaking speed, 1 = normal); the rest is what the old murmur used:
+// pitch (Hz), formant (head size, > 1 smaller and brighter),
 // wave (glottal oscillator), breath (0..1), thin (no chest), fx ('pa' | 'phone' | 'whisper'), volume.
 // The cast comes from the design: nobody raises their voice in the whole game.
 const VOICES = {
@@ -3397,77 +4118,29 @@ function lineSeconds(toks, speed) {
   return est;
 }
 
-/** Build one murmured line into patch p. mode: 'near' | 'distant' | 'phone' | 'pa' | 'muffled' | 'whisper'. Returns { dur, wet, vol }. */
-function voiceLine(p, cfg, toks, text, mode, spatial = false) {
-  const s = String(text || '').trim();
-  const ask = s.endsWith('?'), shout = s.endsWith('!');
-  const ph = Math.random() * TAU;
-  const fx = mode === 'phone' || mode === 'pa' || mode === 'whisper' ? mode : cfg.fx;
-  const fm = clamp(cfg.formant || 1, 0.8, 1.3);
-  let dest, wet, vol = cfg.volume ?? 1;
-  if (fx === 'pa') { dest = paSpeaker(p); wet = 0.7; vol *= 0.7; }
-  else {
-    dest = p.gain(1);
-    if (fx === 'phone') { chain(dest, p.bq('highpass', 520, 2), p.bq('lowpass', 2700, 3), p.shape(2.5), p.gain(0.5), p.out); wet = 0.04; }
-    else if (fx === 'whisper') { chain(dest, p.bq('highpass', 500, 0), p.out); vol *= 0.4; }
-    else chain(dest, p.bq('highpass', cfg.thin ? 320 : 110, 0), p.bq('lowpass', 1500 * fm, 0), p.out);    // behind a mask, down a corridor
-  }
-  // 'distant' with a position: the distance itself does the work, so only soften it; without one, fake the distance
-  if (mode === 'distant') { p.tail = chain(p.out, p.bq('lowpass', spatial ? 1700 : 1000, 0)); wet = 0.6; vol *= spatial ? 1 : 0.5; }
-  else if (mode === 'muffled') { p.tail = chain(p.out, p.bq('lowpass', 380, 0)); wet = 0.08; vol *= 0.55; }   // through a wall
-  const dur = speak(p, 0, toks, {
-    voiced: fx !== 'whisper', pitch: cfg.pitch * (shout ? 1.06 : 1), speed: 0.8 / clamp(cfg.rate || 1, 0.4, 2.5), shift: fm,
-    peak: shout ? 1.15 : 1, breath: cfg.breath ?? 0.12, wave: cfg.wave || 'sawtooth', dest,
-    contour: (u, i) => (1.07 - 0.17 * u) * (1 + 0.04 * Math.sin(i * 2.3 + ph)) * (ask && u > 0.72 ? 1 + (u - 0.72) * 1.2 : 1),
-  });
-  return { dur, wet, vol };
-}
-
 function endLine(l) {
   if (!l || l.done) return;
   l.done = true;
   if (line === l) line = null;
   if (l.timer) clearTimeout(l.timer);
-  if (l.v && A && !l.v.p.dead) fadeKill(A, l.v, 0.06);
   l.resolve();
 }
 
 /**
- * Murmur a subtitle line: speech-shaped mumbling that follows the text's syllables and punctuation
- * in the speaker's own pitch. Resolves when the line is over (also without audio, after the same time).
- * A new line cuts the previous one.
- * opts: { mode: 'near' | 'distant' | 'phone' | 'pa' | 'muffled', pos (Vector3 → spatial), volume }.
+ * A subtitle line that has no recording: whoever it is draws breath, and the promise takes as long as the words would.
+ * (Recorded lines go through playVoice.) A new line cuts the previous one. opts: { mode, pos }.
  */
 export function voice(speaker, text, opts = {}) {
   if (line) endLine(line);
-  const o = opts || {};
-  const toks = textTokens(text);
-  const cfg = voiceFor(speaker);
+  const o = opts || {}, toks = textTokens(text), cfg = voiceFor(speaker);
   const est = lineSeconds(toks, 0.8 / clamp(cfg.rate || 1, 0.4, 2.5));
-  const l = { done: false, v: null, end: 0, timer: 0, resolve: noop };
+  const l = { done: false, timer: 0, resolve: noop };
   const promise = new Promise((res) => { l.resolve = res; });
   line = l;
-  const d = S.__voice;
-  if (!toks.length || !canPlay(d) || cfg.volume === 0) {
-    l.timer = setTimeout(() => endLine(l), Math.min(est, 8) * 1000);
-    return promise;
-  }
-  const E = A;
-  try {
-    const p = new Patch(E, E.ctx.currentTime + 0.02);
-    const r = voiceLine(p, cfg, toks, text, o.mode, !!o.pos);
-    const v = routeVoice(E, p, d, { pos: o.pos, volume: (o.volume ?? 1) * r.vol, wet: r.wet, tail: p.tail, carry: o.mode === 'distant' ? 1 : undefined });
-    p.finish(r.dur + 0.1, v.nodes);
-    if (v.spatial) { E.voices.add(v); p.onDone = () => E.voices.delete(v); }
-    l.v = v; l.end = p.t0 + r.dur - 0.1;
-    l.timer = setTimeout(() => endLine(l), (r.dur + 2) * 1000);      // never leave a script waiting on a stalled context
-  } catch (err) {
-    warnOnce(`voice failed: ${err && err.message}`);
-    l.timer = setTimeout(() => endLine(l), Math.min(est, 8) * 1000);
-  }
+  l.timer = setTimeout(() => endLine(l), Math.min(est, 8) * 1000);
+  if (toks.length && cfg.volume !== 0) playVoiceBreath({ mode: o.mode || 'near', pos: o.pos });
   return promise;
 }
-def('__voice', { wet: 0.16, gain: 0.6, maxDist: 80, carry: 0.8, make: () => 0 });
 
 /* ---- global control ---- */
 
@@ -3476,7 +4149,9 @@ export function stopAll(fade = 0.5) {
   for (const h of [...loops]) h.api.stop(fade);
   if (line) endLine(line);
   want.mood = 'silence'; want.bpm = 0;
-  weather.kind = 'dry'; weather.h = null;
+  weather.kind = 'dry'; weather.h = null; weather.wind = null;
+  for (const c of [...live]) c.api.stop(fade);
+  title = null;
   dread.v = 0; dread.applied = -1; dread.drone = null; dread.breath = null; dread.heart = false;
   duck(0, fade);
   if (!A) return;
@@ -3493,7 +4168,7 @@ export function duck(amount, seconds = 1) {
   duckAmt = clamp01(+amount || 0);
   if (!A) return;
   const now = A.ctx.currentTime, v = (1 - duckAmt) * (1 - duckAmt), tc = Math.max(0.01, seconds / 4);
-  for (const n of [A.duck, A.duckSend]) { n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(v, now, tc); }
+  for (const n of [A.duck, A.duckSend, A.music]) { n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(v, now, tc); }
 }
 
 /** Every bus to zero at once, then back after `seconds` (the three seconds of nothing). Resolves when sound returns. */
@@ -3517,12 +4192,15 @@ export function setWeather(kind, opts = {}) {
   if (!(kind in WEATHER)) { warnOnce(`unknown weather "${kind}"`); return; }
   const { seconds = 4, volume = 1, thunder: auto = true } = opts || {};
   weather.auto = auto;
-  if (kind === weather.kind) { if (weather.h) weather.h.setVolume(volume, seconds); return; }
+  weather.vol = volume;
+  if (kind === weather.kind) { if (weather.h) weather.h.setVolume(volume * weather.room, seconds); return; }
   if (weather.h) weather.h.stop(seconds);
-  weather.kind = kind; weather.h = null;
+  if (weather.wind) weather.wind.stop(seconds);
+  weather.kind = kind; weather.h = null; weather.wind = null;
   if (WEATHER[kind]) {
     weather.h = loop(WEATHER[kind], { volume: 0 });
-    weather.h.setVolume(volume, seconds);
+    weather.h.setVolume(volume * weather.room, seconds);
+    if (kind === 'storm' && S.wind_low) { weather.wind = loop('wind_low', { volume: 0 }); weather.wind.setVolume(volume * weather.room, seconds); }
   }
   weather.nextThunder = realNow() + rnd(10, 25);
   if (kind === 'storm') ensureTimer();
@@ -3537,7 +4215,17 @@ export function thunder(opts = {}) {
   const delay = Math.max(0, o.delay ?? rnd(0.3, 1.8));
   const intensity = clamp01(o.intensity ?? rnd(0.6, 1));
   events.emit('thunder', { delay, intensity });
-  return play('thunder', { delay, volume: (o.volume ?? 1) * (0.45 + 0.55 * intensity), ambient: true });
+  const close = intensity > 0.82 && delay < 1.2 && !!ready('thunder_near');
+  // near thunder is a crack over your head for five seconds: kept under the scares
+  const volume = (o.volume ?? 1) * (0.45 + 0.55 * intensity) * (close ? 0.65 : 1);
+  const h = play(close ? 'thunder_near' : 'thunder', { delay, volume, ambient: true });
+  weather.roll = { h, volume };
+  if (A && A.talk) hushThunder();
+  return h;
+}
+/** Somebody speaks while it is still rolling: it moves off. */
+function hushThunder() {
+  if (weather.roll) { weather.roll.h.setVolume(weather.roll.volume * 0.35, 0.5); weather.roll = null; }
 }
 
 /**
@@ -3559,11 +4247,11 @@ const dread = { v: 0, applied: -1, drone: null, breath: null, heart: false };
 
 /**
  * The design's dread value (0..1) as sound, all three outputs at once:
- *   the drone      two sines three hertz apart (48 and 51 Hz); silent at 0, swelling with the value
+ *   the score      three layers of tonight's music fade in one after another (createBuilding); without files, the old drone
  *   the heartbeat  off below 0.25, then 60 bpm rising to 130 at 1.0, and louder ('heartbeat' events as usual)
  *   your breath    above 0.6, quickening and starting to shake toward 1.0
  * Cheap to call every frame. opts { drone, heartbeat, breath }: pass false to leave that part alone
- * (e.g. the ending drives setHeartbeat itself). The drone is part of the ambient world and closes inside
+ * (e.g. the ending drives setHeartbeat itself). The score closes inside
  * the silence bubble; the heartbeat and the breath are yours and do not.
  */
 export function setDread(v, opts = null) {
@@ -3572,7 +4260,7 @@ export function setDread(v, opts = null) {
   if (Math.abs(v - dread.applied) < 0.008 && (v > 0) === (dread.applied > 0)) return;
   dread.applied = v;
   const o = opts || NO_OPTS;
-  if (o.drone !== false) {
+  if (o.drone !== false && (dread.drone || filesDead())) {
     const lv = 0.85 * Math.pow(v, 1.15);
     if (lv > 0.004) {
       if (!dread.drone) dread.drone = loop('drone_low', { volume: 0 });
@@ -3639,14 +4327,19 @@ export function resume() {
 /* ---- introspection and tests ---- */
 
 /** Every name play()/loop() accepts. */
-export const SOUND_NAMES = Object.keys(S).filter((n) => !n.startsWith('__'));
+export const SOUND_NAMES = [...new Set([...Object.keys(S), ...bank.keys()])].filter((n) => !n.startsWith('__') && S[n]);
 export const LOOP_NAMES = SOUND_NAMES.filter((n) => S[n].loop);
-export const AMBIENCE_MOODS = Object.keys(MOODS);
+export const AMBIENCE_MOODS = Object.keys(MOOD);
+/** Set pieces for cue(). */
+export const CUE_NAMES = [...bank.values()].filter((it) => it.files[0].startsWith('music/')).map((it) => it.name);
 
 /** Counters for the debug overlay. */
 export function audioDebug() {
   let real = 0;
   for (const h of loops) if (h.v) real++;
+  let bytes = 0, have = 0, bad = 0;
+  for (const it of bank.values()) { if (it.raw) have++; if (it.buf) { bytes += it.buf.length * it.buf.numberOfChannels * 4; } else if (it.state === 'failed') bad++; }
+  const b = A && A.moods.real;
   if (A && !A.cap && A.ctx.renderCapacity) {                       // Chrome: share of the audio thread's budget in use
     A.cap = { load: 0, peak: 0, underruns: 0 };
     try {
@@ -3658,33 +4351,51 @@ export function audioDebug() {
     load: A && A.cap ? A.cap.load : 0, loadPeak: A && A.cap ? A.cap.peak : 0, underruns: A && A.cap ? A.cap.underruns : 0,
     available: !dead, unlocked: !!A, state: A ? A.ctx.state : 'none', suspended: softSuspended,
     voices: A ? A.voices.size : 0, loops: loops.size, loopsLive: real, patches: A ? A.patches.size : 0,
+    synthPlays: count.synth, synthNames: { ...count.synthNames }, missing: { ...count.missing }, samples: have, samplesFailed: bad, decodedMB: +(bytes / 1048576).toFixed(1),
+    room: A ? A.room : null, tone: b && b.tone ? b.tone.it.name : null, stems: b ? Object.fromEntries(Object.values(b.stems).map((l) => [l.it.name, +l.to.toFixed(2)])) : {},
+    chaseMusic: b && b.chase ? (b.chase.k ? 'near' : 'far') : null, cues: [...live].filter((c) => c.v).map((c) => c.name), talking: A ? A.talk || 0 : 0,
     mood: want.mood, bpm: want.bpm, weather: weather.kind, duck: duckAmt, dread: dread.v, muffle: want.muffle, sampleRate: A ? A.sr : 0,
   };
 }
 
 /**
- * Render a sound, a mood, a voice line or the heartbeat through the full mixer into an AudioBuffer
- * (tests, debugging). kind: 'sound' | 'ambience' | 'voice' | 'heartbeat'.
- * Resolves { buffer, dur, lead } — dur is the length the synth reported (one-shots); the sound starts
- * `lead` seconds in (0.3 s by default: Chrome's compressor fades in over its first 200 ms).
+ * Render something through the full mixer into an AudioBuffer (tests, debugging). Uses the recordings that are loaded.
+ * kind: 'sound' (one-shot or loop) | 'step' (name = who, opts = step's) | 'speech' (opts.buffer) | 'cue' | 'far' (something elsewhere in the building) | 'ambience' (the fallback moods) | 'heartbeat'.
+ * Resolves { buffer, dur, lead, synth }: dur is the sound's own length (one-shots); it starts `lead` seconds in
+ * (0.3 s by default: Chrome's compressor fades in over its first 200 ms).
  */
-export async function renderOffline(name, { kind = 'sound', seconds = 0, sampleRate = 44100, opts = {}, master = true, listener: lis = null, layers = null, lead = 0.3 } = {}) {
+export async function renderOffline(name, { kind = 'sound', seconds = 0, sampleRate = 44100, opts = {}, master = true, listener: lis = null, room = 'corridor', layers = null, lead = 0.3, synth = false } = {}) {
   const OAC = typeof window !== 'undefined' ? (window.OfflineAudioContext || window.webkitOfflineAudioContext) : null;
   if (!OAC) throw new Error('OfflineAudioContext unavailable');
   const d = kind === 'sound' ? soundDef(name) : null;
   if (kind === 'sound' && !d) throw new Error(`unknown sound "${name}"`);
-  let len = seconds;
-  if (!len) {
-    if (kind === 'sound' && !d.loop) {
-      const dry = createEngine(new OAC(1, 64, sampleRate), { live: false, lite: true });
-      len = d.make(new Patch(dry, 0, opts.rate || 1), opts) * 1.2 + 3 + lead;
-    } else len = 6;
-  }
+  const len = seconds || (kind === 'speech' ? opts.buffer.duration + 2 : kind === 'cue' ? bank.get(name).takes[0][1] + 1 : d && !d.loop ? 9 : 6);
   const ctx = new OAC(2, Math.ceil(len * sampleRate), sampleRate);
   const E = createEngine(ctx, { live: false, lite: !!opts.lite });
+  if (room !== 'corridor') E.setRoom(room, true);
   if (!master) { E.pre.disconnect(); E.pre.gain.value = 1; E.pre.connect(ctx.destination); }
   if (lis) { E.L.x = lis.x || 0; E.L.z = lis.z || 0; E.L.yaw = lis.yaw || 0; E.L.sin = Math.sin(E.L.yaw); E.L.cos = Math.cos(E.L.yaw); }
-  let dur = len;
+  const st = { dur: len, synth: false };
+  const addSound = (def_, o, at) => {
+    const p = new Patch(E, at, def_.tempo ? 1 : o.rate || 1);
+    p.tempo = def_.tempo ? o.rate || 1 : 1;
+    if (def_.loop) {
+      let r = synth ? null : recordedLoop(p, def_.name, { pos: o.pos, o });
+      const rec = !!r;
+      if (!r) { r = def_.make(p, o); st.synth = true; }
+      routeVoice(E, p, rec ? recDef(def_) : def_, o, true);
+      if (r && r.setRate && o.rate) r.setRate(o.rate);
+      if (r && r.tick) r.tick(len, 0);
+      p.drift(len);
+      return len;
+    }
+    const ls = synth ? null : layersFor(def_.name);
+    const dur = ls ? playLayers(p, ls, o) : def_.make(p, o);
+    if (!ls) st.synth = true;
+    routeVoice(E, p, ls ? recDef(def_) : def_, o);
+    p.finish(dur + 0.03);
+    return dur;
+  };
   if (kind === 'ambience') {
     const amb = createAmbience(E);
     amb.set(name, opts.fade ?? 0.5);
@@ -3694,26 +4405,245 @@ export async function renderOffline(name, { kind = 'sound', seconds = 0, sampleR
     heart.set(opts.bpm || 80, opts.volume ?? 1);
     heart.out.gain.value = (opts.volume ?? 1) * HEART_TRIM;
     heart.tick(len);
-  } else if (kind === 'voice') {
-    const cfg = voiceFor(name), p = new Patch(E, lead);
-    const r = voiceLine(p, cfg, textTokens(opts.text || ''), opts.text, opts.mode, !!opts.pos);
-    dur = r.dur;
-    const v = routeVoice(E, p, S.__voice, { ...opts, volume: (opts.volume ?? 1) * r.vol, wet: r.wet, tail: p.tail, carry: opts.mode === 'distant' ? 1 : undefined });
-    p.finish(dur + 0.1, v.nodes);
-  } else {
-    const p = new Patch(E, d.loop ? 0.01 : lead, d.tempo ? 1 : opts.rate || 1);
-    p.tempo = d.tempo ? opts.rate || 1 : 1;
-    const r = d.make(p, opts);
-    routeVoice(E, p, d, opts, d.loop);
-    if (d.loop) { if (r && r.setRate && opts.rate) r.setRate(opts.rate); if (r && r.tick) r.tick(len, 0); p.drift(len); } else { dur = r; p.finish(r + 0.03); }
-  }
-  for (const l of layers || []) {                                 // extra sounds mixed in: [{ name, at, opts }]
+  } else if (kind === 'step') {
+    const p = new Patch(E, lead), w = FEET[name] || FEET.dani, surface = opts.surface || 'lino';
+    st.dur = stepInto(p, name, { ...opts, surface });
+    routeVoice(E, p, recDef(S[w.walk[0]]), { pos: opts.pos, volume: opts.volume ?? 1, wet: w.wet * (surface === 'tile' ? 1.3 : surface === 'carpet' ? 0.4 : 1), maxDist: w.reach || 45, carry: w.carry ?? 0.5 });
+    p.finish(st.dur + 0.03);
+  } else if (kind === 'speech') {
+    const p = new Patch(E, lead);
+    speechInto(E, p, opts.buffer, opts);
+    p.finish(opts.buffer.duration + 0.05);
+    st.dur = opts.buffer.duration;
+  } else if (kind === 'cue') {
+    const p = new Patch(E, lead), it = bank.get(name), g = p.gain(opts.volume ?? 1);
+    if (it.loop) bed(p, it, { phase: 0 }); else st.dur = take(p, it, { plain: true });
+    chain(p.out, g, E.cues);
+    p.finish(it.loop ? len : st.dur + 0.05);
+  } else if (kind === 'far') {
+    st.dur = farEvent(E, name, { ...opts, pan: opts.pan ?? 0.3, at: lead });
+  } else st.dur = addSound(d, opts, d.loop ? 0.01 : lead);
+  for (const l of layers || []) {                                  // extra sounds mixed in: [{ name, at, opts }]
     const ld = S[l.name];
-    if (!ld) continue;
-    const lp = new Patch(E, (l.at || 0.01) + (ld.loop ? 0 : lead)), r = ld.make(lp, l.opts || {});
-    routeVoice(E, lp, ld, l.opts || {}, ld.loop);
-    if (ld.loop) { if (r && r.tick) r.tick(len, 0); lp.drift(len); } else lp.finish(r + 0.03);
+    if (ld) addSound(ld, l.opts || {}, (l.at || 0.01) + (ld.loop ? 0 : lead));
   }
   const buffer = await ctx.startRendering();
-  return { buffer, dur, lead };
+  return { buffer, dur: st.dur, lead, synth: st.synth };
+}
+
+/* ---- contract 6 (3.3): speech, steps, cues ---- */
+
+def('__speech', { wet: 0.12, gain: 1, maxDist: 90, carry: 1, bus: 'speech', flat: 0.42, make: () => 0 });
+
+// What gives way while somebody speaks, in dB: [a voice close by, or on a wire; a voice far off, behind glass or a mask].
+const GIVE = [['side', -7, -12], ['sideSend', -7, -12], ['musicSide', -6, -10], ['sig', -8, -8], ['world', -5, -10], ['body', -10, -15]];
+function speechOn(E, on, faint) {
+  E.talk = Math.max(0, (E.talk || 0) + (on ? 1 : -1));
+  if (faint) E.faint = Math.max(0, (E.faint || 0) + (on ? 1 : -1));
+  if (E.talk) hushThunder(); else E.saidAt = E.ctx.currentTime;
+  const k = !E.talk ? 0 : E.faint ? 2 : 1;
+  if (k === (E.give || 0)) return;
+  E.give = k;
+  const now = E.ctx.currentTime;
+  for (const row of GIVE) {                                        // 120 ms in, 600 ms out; your own pulse takes a second to come back
+    const n = E[row[0]];
+    n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(k ? dbGain(row[k]) : 1, now, k ? 0.04 : row[0] === 'body' ? 0.35 : 0.2);
+  }
+}
+
+// What stands between the mouth and your ear. faint: the rest gives way further (GIVE); chase: he calls out over your running.
+const SPEECH = {
+  near: { gain: 0.8, wet: 0.1, make: (p, a) => chain(a, p.bq('highpass', 75, 0), p.out) },
+  masked: { faint: true, flat: 0.3, gain: 0.88, wet: 0.12, make: (p, a) => chain(a, p.bq('highpass', 130, 0), p.bq('peaking', 700, 0.9, 2.5), p.bq('lowpass', 3200, -2), p.out) },
+  phone: { gain: 0.35, wet: 0.02, make: (p, a) => chain(a, p.bq('highpass', 400, 0), p.bq('highpass', 380, 0), p.bq('peaking', 1900, 1, 4), p.shape(1.9), p.bq('lowpass', 3400, 0), p.bq('lowpass', 3500, 0), p.gain(0.7), p.out) },
+  pa: { gain: 0.41, wet: 0.75, make: (p, a, pos) => {
+    // one voice, several tired horns down a long corridor: the far ones are late
+    const h = chain(a, p.bq('highpass', 380, 1), p.bq('peaking', 1500, 1.6, 6), p.shape(2.6), p.bq('lowpass', 4000, 0), p.gain(0.62));
+    h.connect(p.out);
+    if (!pos && !p.E.lite) for (const [t, g, pan] of [[0.052, 0.42, -0.6], [0.097, 0.3, 0.65]]) chain(h, p.delay(t, 0.2), p.bq('lowpass', 2400, 0), p.gain(g), p.pan(pan), p.out);
+    return h;
+  } },
+  muffled: { faint: true, flat: 0.25, gain: 0.68, chase: 1.55, wet: 0.1, make: (p, a) => chain(a, p.bq('highpass', 150, 0), p.bq('lowpass', 2200, 0), p.bq('lowpass', 3300, 0), p.out) },
+  distant: { faint: true, flat: 0.28, gain: 0.8, chase: 1.32, wet: 0.5, make: (p, a) => chain(a, p.bq('highpass', 170, 0), p.bq('lowpass', 3300, 0), p.out) },
+};
+const OVER = Object.freeze({ stop: noop, ended: Promise.resolve() });
+
+function speechInto(E, p, buffer, { mode = 'near', pos = null, volume = 1, offset = 0 }) {
+  const m = SPEECH[mode] || SPEECH.near, s = p.ctx.createBufferSource();
+  s.buffer = buffer;
+  s.start(p.t0, Math.max(0, offset));
+  p.srcs.push(s);
+  m.make(p, s, pos);
+  const v = routeVoice(E, p, S.__speech, { pos, volume: volume * m.gain * (want.mood === 'chase' ? m.chase || 1 : 1), wet: m.wet, occlude: false, carry: 1, maxDist: 90, follow: true, flat: m.flat });
+  v.faint = !!m.faint;
+  return v;
+}
+
+/**
+ * Speech: { mode: near | distant | phone | pa | muffled | masked, pos (followed while it speaks), volume = 1, offset = 0 s }.
+ * → { stop(fade = 0.06), ended }. The room, the weather, the machines and the score step back while it lasts.
+ */
+export function playVoice(buffer, opts = {}) {
+  const o = opts || {};
+  if (!buffer || !canPlay(S.__speech)) return OVER;
+  const E = A;
+  let p, v;
+  try { p = new Patch(E, E.ctx.currentTime + 0.015); v = speechInto(E, p, buffer, o); } catch (err) { warnOnce(`speech failed: ${err && err.message}`); if (p) p.dispose(); return OVER; }
+  let over;
+  const ended = new Promise((res) => { over = res; });
+  let on = true;
+  const end = () => { if (!on) return; on = false; E.voices.delete(v); speechOn(E, false, v.faint); over(); };
+  p.onDone = end;
+  speechOn(E, true, v.faint);
+  p.finish(Math.max(0.05, buffer.duration - (o.offset || 0)) + 0.05, v.nodes);
+  v.speech = true;
+  E.voices.add(v);
+  return { ended, stop(fade = 0.06) { if (p.dead || !on) return; fadeKill(E, v, fade); setTimeout(end, fade * 1000 + 40); } };
+}
+/** Someone draws breath where a line should have been. */
+export function playVoiceBreath({ mode = 'near', pos = null } = {}) {
+  return play(chance(0.6) ? 'breath_out' : 'breath_in', { pos: pos || undefined, volume: mode === 'near' ? 0.9 : 0.6, occlude: false });
+}
+
+const decoders = new Map();
+/** ArrayBuffer → Promise<AudioBuffer | null>. Works before the first gesture, resamples to `rate`, never rejects. */
+export function decode(bytes, { rate = 44100 } = {}) {
+  return new Promise((res) => {
+    try {
+      const O = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      let c = decoders.get(rate);
+      if (!c) { try { c = new O(1, 1, rate); } catch (err) { c = new O(1, 1, 44100); } decoders.set(rate, c); }
+      const p = c.decodeAudioData(bytes, res, () => res(null));
+      if (p && p.catch) p.catch(() => res(null));
+    } catch (err) { res(null); }
+  });
+}
+
+// Who is walking. You: rubber soles, close and nearly dry. Dani: the same shoes, quicker. A friend: lighter still.
+// Gideon: leather, slow, all his weight on one side. Edie and the other patients: slippers that never leave the floor.
+const FEET = {
+  player: { walk: ['st_soft', 1, 1], run: ['st_run', 1, 1], rubber: true, wet: 0.16, cloth: 0.13 },
+  dani: { walk: ['st_soft', 1.35, 1.08], run: ['st_run', 1.3, 1.06], rubber: true, wet: 0.35 },
+  peer: { walk: ['st_soft', 0.95, 1.03], run: ['st_run', 0.9, 1.02], rubber: true, wet: 0.32, cloth: 0.08 },
+  starter: { walk: ['st_soft', 0.9, 0.95], run: ['st_run', 0.9, 0.98], rubber: true, wet: 0.35 },
+  gideon: { walk: ['st_leather', 1.15, 0.93], run: ['st_leather', 1.25, 1.02], wet: 0.5, reach: 60, carry: 0.75 },
+  edie: { walk: ['st_slip', 0.9, 1], run: ['st_slip', 1.1, 1.1], wet: 0.3, reach: 32 },
+};
+const PATIENTS = new Set(['edie', 'pym', 'okoro', 'aggie', 'unknown', 'fake_aggie']);
+const TILED = new Set(['sluice', 'bathroom', 'mortuary', 'kitchen', 'treatment_room']);
+
+function surfaceUnder(x, z) {
+  try { const s = G.blood && G.blood.surfaceAt && G.blood.surfaceAt(x, z); if (s) return s; } catch (err) { /* dry */ }
+  try { if (G.level && G.level.surfaceAt) { const s = G.level.surfaceAt(x, z); if (s) return s; } } catch (err) { /* unknown */ }
+  const r = roomIdAt(x, z);
+  return !r ? 'lino' : TILED.has(r) ? 'tile' : r === 'b_corridor' ? 'concrete' : r === 'lift_car' || r === 'b_lift_car' ? 'metal' : 'lino';
+}
+/** Floor: a filter on the shoe, and what the shoe picks up. Returns the node the shoe plays into. */
+function floorUnder(p, surface) {
+  if (surface === 'tile') return tie(p, p.bq('highshelf', 2600, 0, 3.5), p.bq('peaking', 260, 0.8, -2.5));
+  if (surface === 'carpet') return tie(p, p.bq('lowpass', 1300, 0), p.gain(0.8));
+  if (surface === 'concrete') return tie(p, p.bq('peaking', 240, 0.8, 3), p.bq('lowpass', 6500, 0));
+  if (surface === 'metal') return tie(p, p.bq('peaking', 420, 1.4, 4));
+  if (surface === 'lino_old') return tie(p, p.bq('peaking', 180, 0.8, 3));
+  return p.out;
+}
+function tie(p, ...n) { chain(...n, p.out); return n[0]; }
+
+function stepInto(p, who, { surface = 'lino', foot = null, gait = 'walk', rate: hurry = 1 }) {
+  const w = FEET[who] || FEET.dani, drag = gait === 'drag', wetFloor = surface === 'blood' || surface === 'water';
+  const s = drag ? ['st_drag', 0.9, 1] : gait === 'shuffle' ? FEET.edie.walk : gait === 'run' ? w.run : w.walk;
+  const it = layersFor(s[0]);
+  if (!it) return 0;
+  const dest = floorUnder(p, surface);
+  let v = s[1], rate = s[2] * clamp(hurry || 1, 0.8, 1.25);
+  // a limp: the good leg lands with all of him, the bad one is put down quickly
+  if (gait === 'limp') { if (foot === 'L') { v *= 0.5; rate *= 1.07; } else v *= 1.1; }
+  if (wetFloor) v *= 0.7;
+  let d = take(p, bank.get(it[0][0]), { v, rate, dest });
+  const add = (n, vol, at = 0, r = 1) => { const b = bank.get(n); if (b && !b.buf) fetchNow(b); if (b && b.buf) d = Math.max(d, take(p, b, { v: vol, at, rate: r, dest })); };
+  if (wetFloor) add('st_wet', surface === 'blood' ? 1 : 0.8);
+  if (surface === 'metal') add('st_metal', 0.6);
+  if (surface === 'lino_old' && chance(0.06)) add('wood_creak', 0.12, 0.05);
+  if (w.rubber && !drag && (surface === 'lino' || surface === 'tile') && chance(gait === 'run' ? 0.12 : 0.05)) add('st_squeak', 0.3, 0.02);
+  if (w.cloth) add('cloth', w.cloth * (gait === 'run' ? 2 : 1) * rnd(0.6, 1.2), rnd(0, 0.06), 1.1);
+  return d;
+}
+
+/**
+ * One footstep. who: player | dani | gideon | edie | peer | starter (anyone else is a member of staff; patients wear slippers).
+ * opts { pos, surface (default: asked from the floor), foot 'L' | 'R', gait walk | run | limp | shuffle | drag, volume }.
+ */
+export function step(who, opts = {}) {
+  try { return stepNow(who, opts || NO_OPTS); } catch (err) { warnOnce(`step failed: ${err && err.message}`); return NULL_HANDLE; }
+}
+function stepNow(who, o) {
+  if (!canPlay(S.st_soft)) return NULL_HANDLE;
+  const id = FEET[who] ? who : PATIENTS.has(who) ? 'edie' : 'dani', w = FEET[id], own = id === 'player';
+  const pos = own ? null : o.pos;
+  const at = o.pos || listener, drag = o.gait === 'drag';
+  const d = S[drag ? 'st_drag' : (w.walk[0])];
+  if (pos) { spatialise(A, pos, w.reach || 45, false, false, 0); if (SP.d >= (w.reach || 45)) return NULL_HANDLE; }
+  const first = bank.get(drag ? 'st_drag' : o.gait === 'run' ? w.run[0] : w.walk[0]);
+  if (!first || !layersFor(first.name)) return play(drag ? 'cloth' : own ? (o.gait === 'run' ? 'step_run' : 'step_tile') : 'step_npc', { pos: pos || undefined, volume: o.volume });
+  const E = A, p = new Patch(E, E.ctx.currentTime + 0.004);
+  const surface = o.surface || surfaceUnder(at.x, at.z);
+  const dur = stepInto(p, id, { ...o, surface });
+  let tail;
+  if (own && o.foot) tail = chain(p.out, p.pan(o.foot === 'L' ? -0.09 : 0.09));
+  return launch(E, p, recDef(d), { pos: pos || undefined, volume: (o.volume ?? 1), wet: w.wet * (surface === 'tile' ? 1.3 : surface === 'carpet' ? 0.4 : 1), maxDist: w.reach || 45, carry: w.carry ?? 0.5, tail, body: own }, dur);
+}
+
+/* ---- the score's set pieces ---- */
+
+const live = new Set();                         // cues that are playing (or waiting for the first gesture)
+/**
+ * A piece of the score, or any recording, outside the world: { volume = 1, fade = 0 s (in) } → { stop(fade = 0), done }.
+ * title, chase_a, chase_b loop. stop(0) cuts dead. Unknown or not loaded: silent, `done` resolves (a loop waits for its file).
+ */
+export function cue(name, opts = {}) {
+  const { volume = 1, fade = 0 } = opts || {};
+  const it = bank.get(name);
+  let over;
+  const done = new Promise((res) => { over = res; });
+  const c = { name, stopped: false, v: null, loop: !!(it && it.loop) };
+  const end = () => { if (c.over) return; c.over = true; live.delete(c); if (c.counted && A) { c.counted = false; A.moods.real.cues--; } over(); };
+  const api = { done, stop(f = 0) {
+    if (c.stopped) return;
+    c.stopped = true;
+    if (c.v && A) {
+      const now = A.ctx.currentTime, g = c.v.g.gain;
+      g.cancelScheduledValues(now);
+      if (f > 0.02) { g.setTargetAtTime(0, now, f / 4); c.v.p.kill(now + f + 0.05); } else { g.setTargetAtTime(0, now, 0.002); c.v.p.kill(now + 0.03); }
+    }
+    end();
+  } };
+  c.api = api;
+  if (!it) { warnOnce(`unknown cue "${name}"`); end(); return api; }
+  c.begin = () => {
+    if (c.stopped || c.v || !A || softSuspended || !it.buf) return;
+    const E = A, p = new Patch(E, E.ctx.currentTime + 0.01), g = p.gain(fade > 0 ? 0 : volume);
+    const d = it.loop ? (bed(p, it, { phase: 0 }), Infinity) : take(p, it, { plain: true });
+    if (fade > 0) g.gain.setTargetAtTime(volume, p.t0, fade / 3);
+    chain(p.out, g, E.cues); p.extra.push(g);
+    p.onDone = end;
+    if (!it.loop) p.finish(d + 0.05);
+    c.v = { p, g };
+    c.counted = true; E.moods.real.cues++;
+    if (HARD.has(name)) dip(E, 0.5, 0.5);
+  };
+  live.add(c);
+  if (it.buf && A) c.begin();
+  else if (it.raw || it.loop) loadSample(it, null, 4).then((ok) => ok && wake(it)).then((ok) => { if (ok) c.begin(); else api.stop(); });
+  else { fetchNow(it); c.stopped = true; end(); }
+  return api;
+}
+
+/* ---- the menu has its own music: it is loaded when the menu shows and stops when you clock in ---- */
+let title = null;
+function titleMusic(on) {
+  const it = bank.get('title');
+  if (!it) return;
+  if (on) { if (!title && !(G.assets && G.assets.saver)) title = cue('title', { volume: 1, fade: 2.5 }); return; }
+  if (title) { title.stop(1.6); title = null; }
+  if (it.buf) setTimeout(() => { if (!title) { it.buf = null; it.raw = null; it.state = 'idle'; } }, 4000);
 }

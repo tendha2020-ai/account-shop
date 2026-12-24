@@ -52,8 +52,9 @@ import * as audio from './audio.js';
 import { fx, lights as fixtureApi } from './render.js';
 import { addInteractable, removeInteractable, listInteractables, isEnabled } from './interact.js';
 import { vibrate } from './input.js';
-import { spawnCast } from './cast.js';
+import { spawnCast, CAST } from './cast.js';
 import * as TEXT from './text.js';
+import { coldOpen, wantsCold } from './nights/cold.js';
 import { LIGHTS } from './leveldata.js';
 
 /** Co-op (CONTRACT5 §4): the other games' toast when one player goes into Room 9 early. */
@@ -61,7 +62,7 @@ const TEXT_WENT_IN = (name) => (String(name || '').trim() || 'Someone') + ' went
 
 const NIGHT_FILES = {
   1: './nights/night1.js', 2: './nights/night2.js', 3: './nights/night3.js', 4: './nights/night4.js',
-  5: './nights/night5.js', ending: './nights/ending.js',
+  5: './nights/night5.js', room9: './nights/night5_room.js', ending: './nights/ending.js',
 };
 
 const T_START = 20 * 60 + 47;                 // every shift begins at 20:47
@@ -110,16 +111,37 @@ let story = null;
 export function initStory() {
   if (story) return story;
 
-  const mods = new Map();
+  const mods = new Map(), tried = {};
+  /** The script of a night, 'room9' or 'ending' → module | null. A dropped line is not the end of the night: about fifteen
+   *  tries in 45 s, sooner when the line is back. (Browsers remember a failed address, so every retry has a new one.) */
   function loadNight(key) {
     if (!mods.has(key)) {
-      mods.set(key, import(NIGHT_FILES[key]).catch((err) => {
-        console.error('[story] could not load ' + NIGHT_FILES[key], err);
-        mods.delete(key);
-        return null;
-      }));
+      mods.set(key, (async () => {
+        const url = NIGHT_FILES[key];
+        for (let i = 0; ; i++) {
+          const n = tried[key] || 0;
+          try { return await import(n ? url + '?try=' + n : url); } catch (err) {
+            tried[key] = n + 1;
+            if (i >= 14 || err instanceof SyntaxError) { console.error('[story] could not load ' + url, err); mods.delete(key); return null; }
+            console.warn('[story] ' + url + ' did not come (' + (i + 1) + '), trying again');
+            await new Promise((next) => {
+              const go = () => { clearTimeout(t); window.removeEventListener('online', go); next(); };
+              const t = setTimeout(go, Math.min(4000, 500 * Math.pow(1.6, i)));
+              window.addEventListener('online', go);
+            });
+          }
+        }
+      })());
     }
     return mods.get(key);
+  }
+  /** The same, for a moment that cannot go on without it: after two seconds it says why nothing is happening. */
+  async function needNight(key) {
+    let there = false;
+    const early = mods.has(key);                        // fetched ahead: its tries may be nearly used up, so it gets a second round
+    const p = loadNight(key).then((m) => m || (early ? loadNight(key) : m)).then((m) => { there = true; return m; });
+    const t = setInterval(() => { const h = hud(); if (!there && h && h.toast) safe(() => h.toast('Slow connection. Still loading\u2026', 3)); }, 2500);
+    try { return await p; } finally { clearInterval(t); }
   }
 
   /* ------------------------------------------------------------- state */
@@ -134,7 +156,7 @@ export function initStory() {
     hall: { dead: 0, flicker: 0, mode: 'eve' },
     fade: null,
     marks: [], mark: null, skipTarget: null, skipping: false, mute: 0,
-    sayChain: Promise.resolve(),
+    sayChain: Promise.resolve(), sayEpoch: 0,
     startFlags: null, touched: new Map(), lamps: new Map(), loops: new Set(), props: new Set(), actors: new Set(), taps: new Set(),
     chair: null, poseT: 0, okoroLook: false,
     baseFov: 0, fovOn: false,
@@ -544,6 +566,7 @@ export function initStory() {
     }
   }
   function updateDread(dt) {
+    if (S.dreadOwn) return;
     S.senseT -= dt;
     if (S.senseT <= 0) { S.senseT = 0.25; senseDread(); }
     const P = S.parts;
@@ -701,31 +724,37 @@ export function initStory() {
 
   const voiceIdOf = (who) => TEXT.SPEAKER_IDS[who] || String(who || '').toLowerCase();
 
-  /** One line: subtitle + murmur. Resolves after the line's time (game seconds). */
-  function speak(who, text, { actor = null, mode = null, seconds = 0, thought = false, pad = false, style = null } = {}) {
+  /**
+   * One line: subtitle + the recorded voice (js/voices.js). Resolves after the line's time (game seconds). A spoken line
+   * lasts as long as its clip: the length comes from the table, never from whether the file is here, so co-op stays in step.
+   */
+  function speak(who, text, { actor = null, mode = null, seconds = 0, gap = 0.18, thought = false, pad = false, style = null } = {}) {
     if (!text || quiet()) return Promise.resolve();
     const scope = S.scope;
-    const secs = seconds > 0 ? seconds : Math.max(lineSeconds(text), pad ? 3.0 : 0);
+    const c = thought || pad || !G.voices ? null : G.voices.clip(who, text);
+    const secs = seconds > 0 ? seconds : c ? Math.max(c.d + 0.35, text.length / 24, 1.2) : Math.max(lineSeconds(text), pad ? 3.0 : 0);
     const h = hud();
     if (thought) {
       if (h && h.thought) h.thought(text, { seconds: secs });
     } else {
-      const a = actor || (S.ctx && S.ctx.cast[voiceIdOf(who)]) || null;
+      const id = voiceIdOf(who);
+      const a = actor || (S.ctx && S.ctx.cast[id]) || null;
       let pos = null;
       if (a && a.character && a.visible !== false) {
         pos = safe(() => a.character.headWorldPos(new THREE.Vector3()), null);
         if (!mode && distToPlayer(a.pos) > 11) mode = 'distant';
+        if (!mode && a.variant === 'gideon_r9') mode = 'masked';      // Room 9: he speaks through the mask
       }
       const st = style || (mode === 'distant' ? { distant: true } : mode === 'muffled' ? { small: true, grey: true } : null);
       if (h && h.subtitle) h.subtitle(pad ? who + ' (pad)' : who, text, st ? { seconds: secs, ...st } : { seconds: secs });
       if (pad) safe(() => audio.play('paper', pos ? { pos, volume: 0.8 } : { volume: 0.6 }));
       else {
         const flat = mode === 'pa' || mode === 'phone' || who === 'CASEY';
-        safe(() => audio.voice(voiceIdOf(who), text, { mode: mode || 'near', pos: flat ? undefined : pos || undefined }));
+        safe(() => G.voices.say(who, text, { mode: mode || 'near', pos: flat ? undefined : pos || undefined, actorId: a ? a.id : id }));
       }
       if (a && a.lookAt && who !== 'CASEY' && !a.bedPose && a.autoLook !== false) safe(() => a.lookAt('player'));
     }
-    return scope ? scope.sleep(secs + 0.18) : Promise.resolve();
+    return scope ? scope.sleep(secs + gap) : Promise.resolve();
   }
   function sayOne(entry, opts) {
     let e = entry;
@@ -736,28 +765,56 @@ export function initStory() {
     if (!e || !e.text) return Promise.resolve();
     const note = e.note || null;
     const mode = opts.mode || (note === 'pa' || note === 'phone' || note === 'distant' || note === 'muffled' || note === 'whisper' ? note : null);
-    return speak(e.who || opts.who || '', e.text, { actor: opts.actor, mode, seconds: opts.seconds, thought: note === 'thought' || opts.thought, pad: note === 'pad', style: opts.style });
+    return speak(e.who || opts.who || '', e.text, { actor: opts.actor, mode, seconds: opts.seconds, gap: opts.gap, thought: note === 'thought' || opts.thought, pad: note === 'pad', style: opts.style });
   }
   function say(ids, opts = {}) {
     if (quiet()) return Promise.resolve();
     const list = Array.isArray(ids) ? ids : [ids];
     const scope = S.scope;
-    const run = async () => { for (const id of list) { if (scope && scope.cancelled) return; await sayOne(id, opts); } };
+    if (G.voices) safe(() => G.voices.prefetch(list.slice(0, 3)));
+    // { cut: true }: what is being said stops and what is waiting to be said is dropped; this comes next, now.
+    // { unless: fn }: asked when its turn comes; true = the moment has gone, it is not said
+    // { drop: true }: whoever is speaking finishes the sentence; what was still waiting behind it is not said
+    if (opts.cut) cutSpeech(); else if (opts.drop) S.sayEpoch++;
+    const epoch = S.sayEpoch;
+    const run = async () => {
+      for (let i = 0; i < list.length; i++) {
+        if (scope && scope.cancelled) return;
+        if (epoch !== S.sayEpoch || (opts.unless && safe(opts.unless, false))) return;
+        if (i > 0 && G.voices) safe(() => G.voices.prefetch(list.slice(i + 1, i + 3)));
+        await sayOne(list[i], opts);
+      }
+    };
     // { now: true }: barge in at once instead of queuing behind the lines/PA already waiting (a grab, a scream)
-    if (opts.now) { const q = run(); return opts.wait === false ? Promise.resolve() : guard(q); }
+    if (opts.now) { const q = run(); S.sayChain = Promise.all([S.sayChain, q]); return opts.wait === false ? Promise.resolve() : guard(q); }   // (what comes next waits for it too)
     const p = (S.sayChain = S.sayChain.then(run, run));
     return opts.wait === false ? Promise.resolve() : guard(p);
   }
+  /** Whoever is speaking stops; every line and announcement still waiting its turn is dropped. */
+  function cutSpeech() {
+    S.sayEpoch++;
+    S.sayChain = Promise.resolve();
+    if (G.voices && G.voices.stop) safe(() => G.voices.stop(0.08));
+  }
+  /** opts: wait, seconds, cut and unless (as say()), onStart (called as the words begin, after the chime). */
   async function announce(id, opts = {}) {
     const e = typeof id === 'string' ? TEXT.line(id) : id;
     if (!e || quiet()) return;
+    if (G.voices && e.voice !== false) safe(() => G.voices.prefetch([e]));
+    if (opts.cut) cutSpeech();
+    const epoch = S.sayEpoch;
+    const gone = () => epoch !== S.sayEpoch || !!(opts.unless && safe(opts.unless, false));
     const run = async () => {
+      if (gone()) return;
       safe(() => audio.play('pa_chime', { volume: 0.7 }));
       await S.scope.sleep(1.3);
-      const secs = opts.seconds || lineSeconds(e.text) + 0.6;
+      if (epoch !== S.sayEpoch) return;
+      if (opts.onStart) safe(opts.onStart);
+      const c = e.voice !== false && G.voices ? G.voices.clip(e.who, e.text) : null;
+      const secs = opts.seconds || (c ? Math.max(c.d + 0.6, e.text.length / 24) : lineSeconds(e.text) + 0.6);
       const h = hud();
       if (h && h.subtitle) h.subtitle('PA', e.text, { seconds: secs });
-      if (e.voice !== false) safe(() => audio.voice('pa', e.text, { mode: 'pa' }));
+      if (e.voice !== false) safe(() => G.voices.say(e.who, e.text, { mode: 'pa', actorId: voiceIdOf(e.who) }));
       else safe(() => audio.play('pa_open', { volume: 0.7 }));
       await S.scope.sleep(secs + 0.2);
     };
@@ -874,7 +931,16 @@ export function initStory() {
           const dx = pl.pos.x - t.x, dz = pl.pos.z - t.z, d = Math.hypot(dx, dz);
           if (d < 0.75) return true;
           const k = 0.45 / d;                                       // step off the wall / out of the prop itself
-          return w.segmentClear(pl.pos.x, pl.pos.z, t.x + dx * k, t.z + dz * k);
+          const sx = t.x + dx * k, sz = t.z + dz * k;
+          // …but never through the wall: a clipboard on the far side of a thin one is not in reach from this side
+          // (hung on that wall, its middle may lie a little inside it: then it belongs to the side it is nearer to)
+          const mySide = (b) => {
+            if (b.tag !== 'wall') return true;
+            if (t.x < b.minX || t.x > b.maxX || t.z < b.minZ || t.z > b.maxZ) return false;
+            const ax = b.maxX - b.minX < b.maxZ - b.minZ, off = ax ? t.x - (b.minX + b.maxX) / 2 : t.z - (b.minZ + b.maxZ) / 2;
+            return Math.abs(off) < 0.01 || off * (ax ? dx : dz) > 0;
+          };
+          return w.segmentClear(pl.pos.x, pl.pos.z, sx, sz) && w.segmentClear(sx, sz, t.x, t.z, { ignore: mySide });
         };
         const end = (value) => {
           if (finished) return;
@@ -1021,6 +1087,7 @@ export function initStory() {
       light(id, on, o = {}) {
         const f = setFixture(id, on, { instant: o.instant || S.skipping, flicker: o.flicker, broken: o.broken });
         if (f && o.intensity != null && f.base != null) f.intensity = f.base * o.intensity;
+        if (f && o.color != null && f.color && f.color.set) f.color.set(o.color);
         return f;
       },
       /** One-shot sound; `at` (or opts.pos) makes it spatial. Silent while fast-forwarding. */
@@ -1157,7 +1224,9 @@ export function initStory() {
       /* ---- systems ---- */
       /** A scripted spike: dread jumps to at least v, then decays at 0.05/s (still under the night's cap). */
       dread(v) { S.dread = Math.max(S.dread, clamp01(v)); },
-      dreadSetup({ floor, cap, gideon } = {}) {
+      /** own: true — the script has the heart and the fear from here (endings); nothing is worked out from the ward. */
+      dreadSetup({ floor, cap, gideon, own } = {}) {
+        if (own != null) { S.dreadOwn = !!own; if (own) resetDread(); }
         if (floor != null) S.floor = floor;
         if (cap != null) S.cap = cap;
         if (gideon != null) S.gideonBonus = gideon;
@@ -1262,6 +1331,7 @@ export function initStory() {
     const scope = S.scope = createScope();
     const ctx = S.ctx = story.ctx = makeCtx(night, scope);
     S.t = T_START; S.lastSnap = T_START; S.shown = -1;
+    S.dreadOwn = false;
     S.floor = DREAD_FLOOR[night] || 0; S.cap = night === 1 ? 0.3 : 1; S.gideonBonus = night === 3 || night === 4 ? 0.2 : 0;
     S.skipTarget = opts.skipTo || null;
     S.skipping = !!S.skipTarget;
@@ -1282,15 +1352,44 @@ export function initStory() {
     events.emit('night:start', { night });
 
     // the night card runs while the script dresses the ward behind it
-    ctx.cardDone = ctx.skipIntro ? Promise.resolve() : ctx.card(TEXT.CARDS[night] || '', { seconds: 3.0 });
+    // … and stays up until what the night cannot start without has come (six seconds at most, then it starts without)
+    const as = G.assets, grp = 'n' + night;
+    if (as && as.want) {
+      safe(() => { for (let n = 1; n <= 5; n++) if (n !== night && n !== night + 1) as.release('n' + n); if (night < 5) as.release('f'); });
+      safe(() => { as.want('core'); as.want(grp, 1); });
+    }
+    S.nextWanted = false; S.nightClock = 0;
+    const gate = !ctx.skipIntro && as && as.gate ? safe(() => as.gate(grp, 6), null) : null;
+    // the very first time, before the first card: twelve seconds from somebody else's pillow
+    const cold = night === 1 && !script && !ctx.skipIntro && safe(wantsCold, false) ? (async () => {
+      try { await coldOpen(ctx); } catch (err) { if (G.debug) console.warn('[story] cold open', err); }
+      if (gen !== S.gen) return;
+      fx.fade = 1; lightsApi.eve({ instant: true }); showClock(true);
+    })() : null;
+    ctx.cardDone = ctx.skipIntro ? Promise.resolve() : (async () => {
+      if (cold) await cold;
+      if (gen !== S.gen) return;
+      const h = hud();
+      if (h && h.titleCard) h.titleCard({ big: TEXT.CARDS[night] || '', seconds: 3.0, style: 'night', until: gate, progress: () => (as && as.progress ? as.progress(grp) : 1) });
+      await scope.sleep(3.35);
+      if (gate) { let open = false; gate.then(() => { open = true; }, () => { open = true; }); await scope.until(() => open, 8); }
+    })();
+    // whose sleeves these are, and clean hands
+    if (p && p.hands) safe(() => {
+      const slot = ctx.duo ? ctx.slot || 0 : 0, c = CAST[slot > 0 ? 'casey_' + slot : 'casey'] || CAST.casey;
+      p.hands.sleeve(c ? c.scrubs ?? null : null); p.hands.blood(0); p.hands.tremble(0); p.hands.pose('L', null); p.hands.pose('R', null);
+    });
 
     (async () => {
       let run = script;
       if (!run) {
-        const mod = await loadNight(night);
+        const mod = await needNight(night);
         if (gen !== S.gen) return;
         run = mod && mod.run;
+        // the next scripts now, while there is all the time in the world (small files; Room 9 and the end on Friday)
+        for (const k of night < 5 ? [night + 1, 'ending'] : ['room9', 'ending']) loadNight(k);
       }
+      if (cold) { await cold; if (gen !== S.gen) return; }
       if (typeof run !== 'function') { await toBeContinued(ctx, 'Night ' + night + ' is missing.'); return; }
       try { await run(ctx); } catch (err) {
         console.error('[story] night ' + night + ' script failed', err);
@@ -1374,6 +1473,7 @@ export function initStory() {
       }
     }
     S.earlyHold = null;
+    if (id === 'bed9' && G.assets && G.assets.want) safe(() => G.assets.want('f', 2));      // its voices and the waltz, now
     S.endingId = id;
     if (G.scares && G.scares.setWindow) safe(() => G.scares.setWindow(false));      // endings are authored: no random scares
     const old = S.scope;
@@ -1381,12 +1481,13 @@ export function initStory() {
     if (old) old.cancel();
     const scope = S.scope = createScope();
     const ctx = S.ctx = story.ctx = Object.assign(makeCtx(G.night, scope), { cast: (story.ctx && story.ctx.cast) || {} });
-    S.sayChain = Promise.resolve();
+    S.sayChain = Promise.resolve(); S.sayEpoch++;
     S.running = true;
     S.skipping = false; S.skipTarget = null;
+    S.dreadOwn = false; S.floor = 0; S.gideonBonus = 0;              // the night's own fear stops being fed: from here it only sinks
     // endings: put the ward back to the level's defaults (the night's actors, props, loops, doors, lights, HUD) mid-ending
     ctx.resetWorld = () => { cleanupNight(); ctx.cast = {}; };
-    const mod = await loadNight('ending');
+    const mod = await needNight('ending');
     if (gen !== S.gen) return;
     if (!mod || typeof mod.run !== 'function') { await toBeContinued(ctx, ''); return; }
     try { await mod.run(ctx, { id, ...opts }); } catch (err) {
@@ -1418,6 +1519,12 @@ export function initStory() {
     updateBubble();
     updatePatients(dt);
     updateChair(dt);
+    // two minutes in: tomorrow's files, quietly (tonight's end, on Friday)
+    if (!S.nextWanted && (S.nightClock = (S.nightClock || 0) + dt) > 120) {
+      S.nextWanted = true;
+      const as = G.assets;
+      if (as && as.want && !(typeof navigator !== 'undefined' && navigator.connection && navigator.connection.saveData)) safe(() => as.want(story.night < 5 ? 'n' + (story.night + 1) : 'f', 0.1));
+    }
     S.wpT -= dt;
     if (S.wpTargets) {
       if (S.wpT <= 0) { S.wpT = 0.4; pickWaypoint(); } else if (S.wpBest) wpPos(S.wpBest, wpVec);
@@ -1446,6 +1553,8 @@ export function initStory() {
       begin(n, null, {});
     },
     update,
+    /** A story script by name (1..5, 'room9', 'ending') → module | null, with patience for a bad line. */
+    load: needNight,
     /** Restart the current night fast-forwarded to a mark. Returns false when no night was ever started. */
     skipTo(label, night) {
       if (!label) return false;

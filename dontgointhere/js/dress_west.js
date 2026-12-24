@@ -27,6 +27,7 @@ const N = 0, S = Math.PI, E = -Math.PI / 2, W = Math.PI / 2;
 // still hums on the north wall, the norovirus notices where you cannot miss them on the way in (DOC-03).
 
 const LIFT_LOBBY = [
+  { type: 'clutter', room: 'lift_lobby', x: 4, z: 20.5, rot: 0, snap: false, opts: { set: 'lobby', origin: [4, 20.5] } },
   { type: 'lift_doors_dead', room: 'lift_lobby', x: 2.5, z: 23.9 },
   { type: 'lift_doors_dead', room: 'lift_lobby', x: 5.3, z: 23.9 },
   { type: 'boxes', room: 'lift_lobby', x: 0.72, z: 23.42, rot: 0.5, opts: { seed: 5 } },
@@ -80,6 +81,7 @@ const LOCKERS = [1, 2, 3, 4, 5, 6].map((n) => ({
 }));
 
 const STAFF_ROOM = [
+  { type: 'clutter', room: 'staff_room', x: 4, z: 13.5, rot: 0, snap: false, opts: { set: 'staff', origin: [4, 13.5] } },
   // the table and the three seats the script uses
   { id: 'staff_table', type: 'desk_office', room: 'staff_room', x: 4.8, z: 13.0, rot: N },
   { id: 'staff_chair_player', type: 'chair', room: 'staff_room', x: 3.7, z: 13.25, rot: E },   // = staff_seat

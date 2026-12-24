@@ -7,6 +7,8 @@
 // locked. At 03:07 Gideon wheels Aggie the length of the hall, awake, calling to Casey, and thanks Casey for getting
 // her settled. Dani "goes down to see her in"; her phone rings behind Room 9's door. Then the lights go, come back one
 // panel at a time, and Gideon is standing in the middle of the hall with the empty chair, facing the staff room.
+// The promise is a held hand: Aggie reaches from the chair, and for as long as the player holds on she holds back.
+// Holding is never required: letting go, or never taking it, goes on to the same doors.
 //
 // Marks (for __dgit.skipTo): arrive, clockin, handover, obs, n4:bath, n4:phone, fridge, tray, blacklid, n4:tuck,
 // n4:tea, n4:promise, n4:dani, n4:ring, n4:wait, n4:relight, lights, clockout, gohome.
@@ -14,9 +16,10 @@
 // to the end of the night (everything from 02:50 on is authored).
 // Room 9: the outer door stands ajar for 75 s once Gideon has taken Aggie in (room9Window, early ending variant 4).
 
-import { THREE, G } from '../core.js';
+import { THREE, G, clamp } from '../core.js';
 import * as TEXT from '../text.js';
-import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, approach, eastOf } from './common.js';
+import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, approach, eastOf, fridgeDone } from './common.js';
+import { act, face, holdBeat, key, cue, sound, narrow, holdView, handTo, palm, clasp, headOf, over, reduceMotion } from './stage.js';
 
 const { OBJ, PROMPTS, SPECIAL, LOOKS } = TEXT;
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
@@ -267,11 +270,12 @@ export async function run(ctx) {
   ctx.mark('n4:bath', { at: 'h_c' });
   ctx.scares?.(true);
   ctx.lamp('bath', 'amber');
+  let tapOff = false;
   if (dani) {
     (async () => {
       await daniTo(ctx, { x: 29.6, z: 13.3 }, { timeout: 14 });
-      await ctx.until(() => dani.distToPlayer() < 9, 6);
-      await ctx.say('N4-07');
+      await ctx.until(() => tapOff || dani.distToPlayer() < 9, 6);
+      if (!tapOff) await ctx.say('N4-07');
     })();
   }
   const tapAt = ['bath_tap'];
@@ -283,6 +287,7 @@ export async function run(ctx) {
     if (await ctx.lookAt(['bath', 'bath_tub'], { angle: 0.45, dist: 6, fallback: 6 })) ctx.look(LOOKS.bath);
   });
   await ctx.tap({ id: 'bath_tap', at: tapAt, prompt: PROMPTS.turnOffTap, y: 0.85, radius: 2.4, lamp: 'bath' });
+  tapOff = true;
   {
     const b = ctx.api('bath');
     if (b) { b.setRunning && b.setRunning(false); b.setWater && b.setWater(1.0); }
@@ -293,6 +298,8 @@ export async function run(ctx) {
   ctx.lamp('bath', 'off');
   ctx.objective(null);
   ctx.clock('22:30');
+  // while Casey is in there she has done the fridge herself: it stands open, nine in it, the row signed, the tray out
+  fridgeDone(ctx, 9, { open: true });
   // dripping silence; then the shower curtain behind the tub moves, just once (nobody is there)
   ctx.after(2.2, () => {
     if (!anyone(ctx, (pl) => pl.room === 'bathroom')) return;
@@ -339,7 +346,8 @@ export async function run(ctx) {
   await ctx.say(['N4-08', 'N4-09', 'N4-10']);
   await ctx.wait(daniComes, 8);
   if (dani && !ctx.skipping) { dani.autoLook = false; dani.lookAt('player'); dani.setAnim('reach', { fade: 0.3 }); }
-  await ctx.say('N4-11', { seconds: 3.4 });                     // "Who told you I—" (cut off by the hand)
+  cue(ctx, 'found_3');
+  await ctx.say('N4-11');                                        // "Who told you I—" (cut off by the hand)
   // E4-07: Dani's arm comes into frame and takes the receiver
   if (receiver && dani && dani.character && dani.character.attach) {
     ctx.hold(null);
@@ -355,15 +363,65 @@ export async function run(ctx) {
   if (receiver) { receiver.removeFromParent(); receiver = null; }
   if (phone && phone.setHandset) phone.setHandset(true);
   untether();
-  if (dani) { dani.autoLook = true; dani.lookAt('player'); }
-  await ctx.say(['N4-13', 'N4-14', 'N4-15', 'N4-16']);
+  // "I lied to you." A metre away, lit from the desk lamp, the cord still round her fingers.
+  let lampOn = null;
+  if (dani && !ctx.skipping) {
+    dani.autoLook = false;
+    dani.lookAt('player');
+    lampOn = key(ctx, 'n4_phone', { actor: dani, offset: { x: -0.7, y: 1.25, z: 0.55 }, color: 0xffc98a, intensity: 0.9, distance: 2.6, fade: 0.8 });
+    const cord = handTo(dani, 'L', V(10.02, 0.93, 11.2), { seconds: 0.7 });          // on the receiver, as if it might ring again
+    face(dani, 'neutral');
+    if (Math.hypot(p.pos.x - dani.pos.x, p.pos.z - dani.pos.z) < 4) {
+      const see = holdView(ctx, headOf(dani, -0.05), 0.7);                              // the eyes go to her, then they are yours again
+      ctx.after(2.2, see);
+      narrow(ctx, 5);
+    }
+    ctx.after(26, () => cord.off(0.8));
+  }
+  await ctx.say('N4-13');
+  face(dani, 'sad');
+  await ctx.say('N4-14');
+  await ctx.sleep(0.5);
+  await ctx.say('N4-15');
+  face(dani, 'stern');
+  await ctx.say('N4-16');
+  narrow(ctx, 0);
+  if (lampOn) lampOn.off(1.5);
+  face(dani, 'neutral', 1, 1.5);
+  if (dani) dani.autoLook = true;
   ctx.clock('01:10');
   ctx.scares?.(true);
 
-  /* ------------------------------------------------------------------ the drug fridge, the tray (E4-08) */
-  if (dani) daniTo(ctx, SPOTS.daniHallTreat);
-  const { tray } = await R.drugFridge(9);
-  const { cup } = await R.trayToCounter({ tray, lines: ['N4-17', 'N4-18'] });
+  /* ------------------------------------------------------------------ the fridge stands open; one black lid (E4-08) */
+  ctx.mark('fridge', { at: 'stFront' });
+  if (dani) daniTo(ctx, SPOTS.daniCounter);
+  ctx.mark('tray', { at: 'stFront' });
+  const trayTop = ctx.pos(['counter_tray'], 1.2);
+  const tray = ctx.prop('blue_tray', { at: { x: trayTop.x, z: trayTop.z }, y: 1.1, rot: 0.2, opts: { syringe: false } });
+  const cup = ctx.prop('cup_lidded', { at: { x: trayTop.x + 0.3, z: trayTop.z }, y: 1.1, opts: { lid: 'black' } });
+  ctx.objective(OBJ.blackLid(6), trayTop);
+  const cupTap = ctx.tap({ id: 'counter_tray', at: V(trayTop.x + 0.2, 1.15, trayTop.z), prompt: PROMPTS.take, radius: 2.3 });
+  // the open fridge (you see it through the door she left open), or six seconds at the counter, or the cup in your hand
+  let atCounter = 0;
+  const fridgeV = ctx.pos(['drug_fridge', 'fridge'], 1.0);
+  await ctx.until(() => {
+    if (cupTap.done) return true;
+    atCounter = anyone(ctx, (pl) => distTo(pl, trayTop.x, trayTop.z) < 3) ? atCounter + G.dt : 0;
+    return atCounter > 6 || (p.isLookingAt && p.isLookingAt(fridgeV, 0.3, 11));
+  });
+  ctx.say(['N4-17', 'N4-18'], { wait: false });
+  await cupTap;
+  if (cup) ctx.hold(cup);
+  ctx.item('cup', true);
+  ctx.sound('pickup');
+  ctx.objective(null);
+  if (tray) {
+    let away = 0;
+    const stop = ctx.every(2, () => {
+      away = distTo(p, trayTop.x, trayTop.z) > 7 ? away + 2 : 0;
+      if (away >= 16 && !p.canSee(trayTop, 40)) { stop(); ctx.removeProp(tray); }
+    });
+  }
 
   /* ------------------------------------------------------------------ E4-09: the black lid; she won't take it */
   aggie = ctx.cast.aggie;
@@ -454,6 +512,7 @@ export async function run(ctx) {
   ctx.dread(0.75);
   { const m = ctx.api('monitor_bed6'); if (m && m.setState) m.setState('off'); }
   if (ctx.ward.monitors[6]) { ctx.ward.monitors[6].stop(0.3); delete ctx.ward.monitors[6]; }
+  ctx.wheelchair(null);                                              // the one that stood outside Bay C: he has it
   if (aggie) ctx.despawn('aggie');
   { const b = ctx.api('bed6'); if (b && b.setState) b.setState('rumpled'); }
   if (dani && stayed && !ctx.skipping) { dani.autoLook = false; dani.lookAt(V(MUG_AT.x - 0.4, 0.74, MUG_AT.z - 0.2)); }   // E4-14: she stares into her tea
@@ -462,7 +521,11 @@ export async function run(ctx) {
   const gideon = ctx.spawn('gideon', null, { x: 31.5, z: 16.35 });
   const chair = ctx.prop('wheelchair', { at: { x: 31.5, z: 15.4 }, id: 'n4_chair' });
   const rider = ctx.spawn('aggie', null, { x: 31.5, z: 15.4 });
-  if (rider) { rider.autoLook = false; rider.repose = false; }
+  if (rider) { rider.autoLook = false; rider.repose = false; face(rider, 'fear'); }
+  // the hall goes out ahead of him: one panel is left, two thirds of the way down, and that is where he is taking her
+  if (!ctx.skipping) for (let i = 3; i <= 7; i++) ctx.after(0.25 * (8 - i), () => { ctx.light('P' + i, false); ctx.sound('light_tick', { pos: V(6 + 4 * i, 2.7, 13.5), volume: 0.35 }); });
+  for (const i of [1, 2]) ctx.light('P' + i, true, { intensity: 0.22 });
+  ctx.after(1.6, () => { ctx.light('P8', true, { intensity: 0.75 }); ctx.sound('light_tick', { pos: V(38, 2.7, 13.5), volume: 0.6 }); });
   let unride = () => {};
   const lap = rider ? ctx.prop('red_coat', { at: { x: 31.5, z: 15.4 }, y: 0.5, opts: { pose: 'lap' } }) : null;
   if (gideon) {
@@ -485,10 +548,14 @@ export async function run(ctx) {
   ctx.door('d_bath', { open: true, by: 'gideon' });
   ctx.door('d_9_inner', { locked: true, prompt: '', onUse: () => true });     // nobody gets past him tonight
   let r9close = () => {};
-  let procAbort = false, procDone = false;
+  let procAbort = false, procDone = false, procOn = false;            // procOn: the goodbye is over, he is walking again
+  let music = { stop() {} };
+  let east = false;                                                          // which way her chair faces for the goodbye
   const spill = doorSpill(ctx);
   /** Where the procession ends: Gideon at his work in Room 9, Aggie in the chair by the bed, the red lamp on. */
   const settleProcession = () => {
+    procOn = true;
+    music.stop(0);
     if (procDone) return;
     procAbort = true; procDone = true;
     spill.to(0, 0.05);
@@ -499,25 +566,155 @@ export async function run(ctx) {
     ctx.door('d_9_inner', { open: false, instant: true });
     ctx.light('R9_in_use', true);
   };
+  let relighting = false;
+  /**
+   * The goodbye (contract 6, 2.4). He waits for whoever is coming, twelve seconds at most. Her hand is out. Taking it
+   * holds the eyes on her face; he unpicks her fingers one at a time. Not taken, it stays out until the chair turns.
+   * Nothing anybody does here changes where she is going.
+   */
+  const theGoodbye = async () => {
+    const c = chair ? worldPose(chair) : { x: 38.2, z: 13.5 };
+    const near = (d) => anyone(ctx, (pl) => distTo(pl, c.x, c.z) < d);
+    await ctx.until(() => near(4), stayed ? 5 : 12);
+    if (procAbort) return;
+    if (rider) rider.lookAt('player');
+    await ctx.say('N4-47');
+    if (procAbort) return;
+    const out = V(0, 0, 0);
+    // her hand goes out toward the nearest of you
+    const reachAt = () => {
+      const q = people(ctx).filter((pl) => pl && pl.pos).sort((a, b) => distTo(a, c.x, c.z) - distTo(b, c.x, c.z))[0];
+      const dx = q ? q.pos.x - c.x : -1, dz = q ? q.pos.z - c.z : 0, d = Math.hypot(dx, dz) || 1;
+      const L = Math.min(0.62, Math.max(0.35, d - 0.45));
+      return out.set(c.x + (dx / d) * L, 1.0, c.z + (dz / d) * L);
+    };
+    const arm = rider ? handTo(rider, 'R', reachAt, { seconds: 0.9 }) : null;
+    sound(ctx, ['sleeve', 'cloth'], { pos: V(c.x, 1, c.z), volume: 0.6 });
+    const light = rider ? key(ctx, 'n4_aggie', { actor: rider, offset: { x: -0.62, y: 1.42, z: 0.62 }, color: 0xf0ead8, intensity: 0.62, distance: 2.4 }) : null;
+    let took = { ok: false, mine: false };
+    if (near(9)) took = await holdBeat(ctx, { id: 'n4_hand', at: () => V(out.x, 1.0, out.z), prompt: PROMPTS.takeHerHand, timeout: 8, radius: 2.4, angle: 0.95 });
+    else await ctx.sleep(2.5);
+    if (procAbort) { if (arm) arm.off(0.1); return; }
+    if (took.ok) {
+      const f = east ? 1 : -1, wrist = clasp(rider, 'R', 'L');       // f: the way she faces
+      music = cue(ctx, 'promise');
+      ctx.dread(0.85);
+      let release = () => {}, finish1 = () => {};
+      if (took.mine) {
+        // she grips: you are not going anywhere, and she is all there is to look at
+        p.canRun = false;
+        p.hands.pose('L', 'hold_hand');
+        const front = { x: c.x + f * 0.86, z: clamp(p.pos.z, c.z - 0.12, c.z + 0.12) };
+        ctx.wait(p.walkTo(front, { speed: 2.0, yaw: f < 0 ? E : W }), 1.2).then(() => { if (!done1) p.speedMul = 0; });
+        let done1 = false;
+        finish1 = () => { done1 = true; };
+        release = trackHead(rider, 0.95, -0.22);          // (her face, and under it the two hands, clear of the words)
+        narrow(ctx, reduceMotion() ? 8 : 17);
+        if (arm) arm.to(wrist);
+        if (rider && rider.character && rider.character.setHand) rider.character.setHand('R', 'grip');
+        p.hands.tremble(0.5);
+        try { ctx.audio.duck(0.8, 0.4); } catch (e) { /* no audio */ }
+      }
+      ctx.sound('grab', { pos: V(out.x, 1, out.z), volume: 0.5 });
+      face(rider, 'cry');
+      const pleading = ctx.say('N4-28');
+      // he lets go of the chair and comes round the side of it, where you can see what he does
+      if (gideon) {
+        await ctx.sleep(0.8);
+        if (!procAbort) {
+          if (chair) gideon.detachProp();
+          const beside = { x: c.x + f * 0.10, z: c.z + 0.80 };
+          await ctx.walk(gideon, beside, { speed: 1.2, arriveYaw: N, timeout: 4 });
+          // exactly there, square to the two hands: his walk stops short of the chair and of you by up to 15 cm, which put
+          // his head out of the picture and his sleeve across it
+          if (!procAbort) {
+            const x0 = gideon.pos.x, z0 = gideon.pos.z, y0 = Math.atan2(Math.sin(gideon.yaw), Math.cos(gideon.yaw));
+            gideon.stop();
+            gideon.stoop = 0.3;
+            await over(ctx, 0.4, (k) => { if (!procAbort) gideon.place({ x: x0 + (beside.x - x0) * k, z: z0 + (beside.z - z0) * k }, { yaw: y0 * (1 - k), y: 0 }); });
+          }
+        }
+      }
+      await pleading;
+      if (gideon && !procAbort) {
+        // …and bends down to it, one finger at a time; she has seen what he is going to do
+        face(rider, 'terror');
+        gideon.stoop = 0.3;
+        gideon.lookAt(took.mine ? palm('L').clone() : out.clone());
+        act(gideon, 'unpick_fingers', 'work_bent', { fade: 0.4 });
+        const onto = clasp(gideon, 'R', 'L', 0.10, 0.05);
+        const g2h = handTo(gideon, 'R', () => (took.mine ? onto() : out), { seconds: 0.6 });
+        const fingers = (async () => { for (let i = 0; i < 4; i++) { await ctx.sleep(0.75); if (!procAbort) { sound(ctx, ['fingers_unpick', 'cloth'], { pos: V(out.x, 1, out.z), volume: 0.55 }); if (took.mine) p.cameraKick(-0.006, 0.3); } } })();
+        await ctx.say('N4-48');
+        await ctx.wait(fingers, 1.5);
+        face(rider, 'cry');                                          // the last one goes, and so does she
+        g2h.off(0.4);
+        gideon.stoop = 0;
+      }
+      if (took.mine) {
+        release(); finish1();
+        narrow(ctx, 0);
+        p.hands.pose('L', 'reach', 1.2);
+        p.hands.tremble(0);
+        p.speedMul = 1; p.canRun = true;
+        try { ctx.audio.duck(0, 0.6); } catch (e) { /* no audio */ }
+      }
+      if (rider && rider.character && rider.character.setHand) rider.character.setHand('R', null);
+      if (gideon && !procAbort) {                                    // back behind her, and his hands on the handles again
+        if (arm) arm.off(0.5);
+        gideon.setAnim('idle', { fade: 0.3 });
+        const behind = { x: c.x - f * 0.95, z: 13.45 };
+        await ctx.walk(gideon, behind, { speed: 1.25, arriveYaw: f < 0 ? W : E, timeout: 4 });
+        if (!procAbort) { gideon.teleport(behind, f < 0 ? W : E); if (chair) gideon.attachProp(chair, { offset: { x: 0, z: -0.92 }, sound: 'wheel_loaded' }); }
+      }
+    }
+    if (procAbort) { if (arm) arm.off(0.1); if (light) light.off(0.1); return; }
+    if (gideon) { gideon.stoop = 0; gideon.setAnim('push', { fade: 0.4 }); gideon.lookAt('player'); }
+    if (arm) arm.off(took.ok ? 0.5 : 1.6);
+    if (light) light.off(1.2);
+    if (took.ok) await ctx.say('N4-29');
+    else ctx.say(['N4-28', 'N4-29'], { wait: false });               // called down the hall after you, wherever you got to
+  };
+  /** The view stays on somebody's face while they move (returns the letting go). */
+  const trackHead = (who, k, dy = -0.03) => {
+    const at = V(0, 0, 0);
+    const upd = () => { if (who) at.copy(headOf(who, dy)); };
+    upd();
+    const t = ctx.every(0.03, upd);
+    const r = holdView(ctx, at, k);
+    return () => { t(); r(); };
+  };
+  ctx.onCleanup(() => { p.speedMul = 1; p.canRun = true; });
   const procession = (async () => {
-    if (!gideon) { procDone = true; return; }
+    if (!gideon) { procDone = true; procOn = true; return; }
     const stopped = () => procAbort;
     await ctx.walk(gideon, { x: 31.5, z: 13.8 }, { anim: 'push', speed: 0.75, timeout: 9 });
     if (stopped()) return;
     if (rider && !ctx.skipping) { rider.lookAt('player'); }          // her head finds you and stays on you (spec H #11)
-    const lines = (async () => {
-      await ctx.say(['N4-26', 'N4-27']);
-      await ctx.until(() => gideon.pos.x > 39.5, 14);
-      await ctx.say('N4-28');
-      await ctx.until(() => gideon.pos.x > 45.8, 10);
-      await ctx.say('N4-29');
-    })();
+    ctx.say(['N4-26', 'N4-27'], { wait: false });
+    // he stops under the one lit panel and turns the chair round, so that she can see who is coming
+    // (from the station that is west; if you were already down by Bay C, he turns her to you all the same)
+    await ctx.walk(gideon, { x: 38.4, z: 13.5 }, { anim: 'push', speed: 1.0, timeout: 14 });
+    if (stopped()) return;
+    gideon.hum(false);
+    {
+      const q = people(ctx).filter((pl) => pl && pl.pos).sort((a, b) => distTo(a, 38.2, 13.5) - distTo(b, 38.2, 13.5))[0];
+      east = !!q && q.pos.x > 39.2;
+    }
+    await ctx.walk(gideon, { x: 38.2 + (east ? -0.95 : 0.95), z: 13.45 }, { anim: 'push', speed: 0.6, arriveYaw: east ? E : W, timeout: 5 });
+    if (stopped()) return;
+    gideon.lookAt('player');
+    if (!ctx.skipping) await theGoodbye();
+    if (stopped()) return;
+    procOn = true;
+    gideon.lookAt(null);
+    gideon.hum(true);
+    ctx.light('P8', true, { intensity: 0.75, flicker: 0.4 });
     await ctx.walk(gideon, { x: 46.9, z: 13.5 }, { anim: 'push', speed: 0.9, arriveYaw: E, timeout: 30 });
     if (stopped()) return;
     if (rider) rider.lookAt(null);                                   // snaps forward at the door
+    ctx.light('P8', false);                                           // and the hall is dark from end to end
     gideon.hum(false);
-    await ctx.wait(lines, 12);
-    if (stopped()) return;
     ctx.sound('reader_ok', { pos: V(47.9, 1.2, 12.75), volume: 0.8 });
     { const r = ctx.api('reader_d_9_outer'); if (r) { r.setLed && r.setLed('green'); r.setText && r.setText('PORTER KEY \u2014 OK'); } }
     await ctx.sleep(0.5);
@@ -548,6 +745,9 @@ export async function run(ctx) {
     procDone = true;
     ctx.door('d_9_inner', { open: false, by: 'gideon' });
     ctx.sound('door_close', { pos: V(51, 1.2, 13.5), volume: 0.8 });
+    music.stop(0);                                                   // cut dead, in the middle of a note
+    for (const i of [1, 2]) ctx.light('P' + i, true, { intensity: 0.45 });
+    for (let i = 3; i <= 7; i++) ctx.after(1.2 + 0.5 * i, () => { if (!relighting) ctx.light('P' + i, true, { flicker: i === 7 ? 0.5 : 0 }); });
     // inside: the chair by the bed, Gideon at his work (the early ending finds them like this)
     gideon.detachProp();
     if (chair) ctx.place(chair, 55.6, 0, 14.4, -2.4);
@@ -568,7 +768,8 @@ export async function run(ctx) {
 
   /* ------------------------------------------------------------------ E4-15: Dani reaches you */
   ctx.mark('n4:dani', { at: { x: 9.6, z: 13.5, yaw: E } });
-  await ctx.until(() => anyone(ctx, (pl) => distTo(pl, R9_DOOR.x, R9_DOOR.z) < 4), 20);
+  await ctx.until(() => procOn, 75);
+  await ctx.until(() => procDone || anyone(ctx, (pl) => distTo(pl, R9_DOOR.x, R9_DOOR.z) < 4), 16);
   if (dani) {
     await ctx.wait(daniSettled, 3);
     dani.autoLook = true;
@@ -600,6 +801,18 @@ export async function run(ctx) {
   if (dani && !daniGone) { dani.stop(); dani.teleport({ x: 52.3, z: 16.5 }, E); dani.setVisible(false); daniGone = true; }
   if (panel && panel.setLamp) panel.setLamp(9, true);
   const bell = ctx.loop('call_buzz', { at: ['call_panel'], volume: 0.75 });
+  // it does not blink like a fault: it comes and goes like somebody pressing, and letting go, and pressing
+  let bellVol = 0.75, pressing = true;
+  const PRESS = [1.1, 0.35, 0.25, 0.2, 0.6, 0.5, 0.18, 0.16, 0.22, 0.9, 1.6, 0.3];
+  const bellPulse = (async () => {
+    if (ctx.skipping) return;
+    for (let i = 0; pressing; i++) {
+      const on = i % 2 === 0;
+      if (panel && panel.setLamp) panel.setLamp(9, on);
+      bell.setVolume(on ? bellVol : 0.0001, 0.03);
+      await ctx.sleep(PRESS[i % PRESS.length]);
+    }
+  })();
   ctx.objective(OBJ.ringDani, phoneAt);
   await ctx.tap({ id: 'phone_ring_dani', at: phoneAt, prompt: PROMPTS.ringDani, y: 1.0, radius: 2.3 });
   ctx.sound('phone_pickup', { at: phoneAt });
@@ -610,12 +823,12 @@ export async function run(ctx) {
     ctx.hold(receiver);
   }
   tether();
-  bell.setVolume(0.35, 0.3);
+  bellVol = 0.3;
   const ringback = ctx.loop('ringback', { volume: 0.55 });
-  await ctx.sleep(1.4);
+  await ctx.sleep(1.2);
   const mobile = ctx.loop('ringtone_mobile', { pos: RINGTONE_AT, muffled: true, volume: 2 });
   ctx.dread(0.7);
-  await ctx.sleep(6.5);
+  await ctx.sleep(3.3);
   mobile.stop(0.02);                                             // cut off as she answers
   ringback.stop(0.02);
   ctx.sound('click', { volume: 0.4 });
@@ -625,27 +838,37 @@ export async function run(ctx) {
   if (receiver) { receiver.removeFromParent(); receiver = null; }
   if (phone && phone.setHandset) phone.setHandset(true);
   untether();
-  bell.setVolume(0.75, 0.2);
+  bellVol = 0.75;
   await ctx.say('N4-36');
 
   /* ------------------------------------------------------------------ E4-18: cancel the bell */
   const panelAt = ['call_panel'];
   ctx.objective(OBJ.cancelBell, panelAt);
-  await ctx.tap({ id: 'cancel_bell_9', at: panelAt, prompt: PROMPTS.cancelBell, y: 1.4, radius: 2.3 });
-  bell.stop(0.05);
+  await ctx.tap({ id: 'cancel_bell_9', at: panelAt, prompt: PROMPTS.cancelHold, hold: 1.2, y: 1.4, radius: 2.3 });
+  pressing = false;
+  bell.setVolume(0.0001, 0.02);
   if (panel && panel.setLamp) panel.setLamp(9, false);
   ctx.sound('click', { at: panelAt, volume: 0.7 });
+  ctx.objective(null);
   ctx.clock('03:20');
+  // two seconds of nothing. Then once more, hardly at all, and it goes out by itself.
+  ctx.after(2.0, () => {
+    if (relighting || ctx.skipping) return;
+    if (panel && panel.setLamp) panel.setLamp(9, true);
+    bell.setVolume(0.16, 0.25);
+    ctx.after(1.1, () => { bell.setVolume(0.0001, 0.5); if (panel && panel.setLamp) panel.setLamp(9, false); ctx.after(0.8, () => bell.stop(0.1)); });
+  });
 
   /* ------------------------------------------------------------------ E4-19: the relight */
   ctx.mark('n4:wait', { at: 'stFront' });
-  ctx.objective(OBJ.waitStaffRoom, ['staff_chair_player', 'staff_seat']);
   ctx.lamp('staff', 'amber');
-  await ctx.inZone('staff_room');
+  await ctx.until(() => anyone(ctx, (pl) => pl.room === 'staff_room'), 7);
   ctx.lamp('staff', 'off');
-  ctx.objective(null);
+  relighting = true;
   ctx.mark('n4:relight', { at: { x: 5.2, z: 14.4, yaw: E } });
   ctx.clock('03:40');
+  if (panel && panel.setLamp) panel.setLamp(9, false);
+  bell.stop(0.05);
   if (dani) { dani.stop(); dani.setVisible(false); dani.teleport({ x: 52.3, z: 16.5 }, E); }
   r9close();
   // thunder; every light on the ward dies for four seconds
@@ -657,12 +880,12 @@ export async function run(ctx) {
   ctx.sound('light_pop', { volume: 0.5 });
   ctx.door('d_staff', { open: true, locked: false });               // when the lights come back, the staff door stands open
   // in the dark: Gideon, mid-hall, with the empty chair and her coat folded on the seat
-  const g2 = ctx.spawn('gideon', null, 'gideon_hall_mid');
-  const chair2 = ctx.prop('wheelchair', { at: { x: 27.1, z: 13.5 }, id: 'n4_chair_empty' });
-  const coat2 = chair2 ? ctx.prop('red_coat', { at: { x: 27.1, z: 13.5 }, y: 0.5, opts: { pose: 'folded' } }) : null;
+  const g2 = ctx.spawn('gideon', null, { x: 22, z: 13.5 });
+  const chair2 = ctx.prop('wheelchair', { at: { x: 21.1, z: 13.5 }, id: 'n4_chair_empty' });
+  const coat2 = chair2 ? ctx.prop('red_coat', { at: { x: 21.1, z: 13.5 }, y: 0.5, opts: { pose: 'folded' } }) : null;
   if (coat2 && chair2) { chair2.add(coat2); coat2.position.set(0, 0.5, 0.02); coat2.rotation.set(0, 0, 0); }
   if (g2) {
-    g2.teleport('gideon_hall_mid', W);
+    g2.teleport({ x: 22, z: 13.5 }, W);
     g2.autoLook = false;
     g2.hum(false);
     if (chair2) g2.attachProp(chair2, { offset: { x: 0, z: -0.92 }, sound: 'wheel_empty' });
@@ -754,42 +977,66 @@ export async function run(ctx) {
     g2.detachProp();
     if (chair2) ctx.place(chair2, 6.45, 0, 14.35, W + 0.35);
     const hidden = everyone(ctx, (pl) => pl.hidden);
-    let mint = null;
-    const putMint = () => {
-      mint = ctx.prop('mint', { at: { x: MUG_AT.x - 0.14, z: MUG_AT.z + 0.04 }, y: 0.745, rot: 0.3 });
-      ctx.sound('wrapper', { pos: V(MUG_AT.x, 0.8, MUG_AT.z), volume: 0.5 });
+    // S10: the second mint. It is left where you will find it, or it is given to you.
+    const mintTap = (x, y, z) => {
+      const mint = ctx.prop('mint', { at: { x, z }, y, rot: 0.3 });
       ctx.flag('mints', Math.max(2, ctx.flag('mints') || 1));
       if (mint) {
         ctx.tap({
-          id: 'take_mint_n4', at: V(MUG_AT.x - 0.14, 0.8, MUG_AT.z + 0.04), prompt: PROMPTS.take, priority: 2, radius: 1.8, angle: 0.35,
+          id: 'take_mint_n4', at: V(x, y + 0.06, z), prompt: PROMPTS.take, priority: 2, radius: 2.0, angle: 0.45,
           onUse: () => { ctx.removeProp(mint); ctx.item('mint', true, 2); ctx.sound('wrapper'); },
         });
       }
     };
     if (hidden) {
-      await ctx.walk(g2, { x: MUG_AT.x + 0.35, z: MUG_AT.z + 0.55 }, { speed: 0.8, arriveYaw: N + 0.5, timeout: 8 });
-      g2.setAnim('reach', { fade: 0.4 });
+      // which locker: the one nearest the door that has somebody in it (every machine sees the same row)
+      const inThere = people(ctx).filter((pl) => pl && pl.pos).sort((a, b) => b.pos.x - a.pos.x)[0];
+      const lx = Math.min(7.2, Math.max(5.6, inThere ? inThere.pos.x : 7.2));
+      const mineLocker = p.hidden && Math.abs(p.pos.x - lx) < 0.25;
+      g2.hum(false);
+      try { ctx.audio.duck(1, 1.2); } catch (e) { /* no audio */ }                     // the room stops with him
+      await ctx.sleep(1.4);
       g2.lookAt(V(MUG_AT.x, 0.75, MUG_AT.z));
-      await ctx.sleep(1.0);
-      putMint();
-      await ctx.sleep(0.6);
-      g2.setAnim('idle', { fade: 0.4 });
+      await ctx.sleep(1.1);
       g2.lookAt(null);
+      await ctx.walk(g2, { x: lx - 0.06, z: 15.62 }, { speed: 0.7, arriveYaw: S, timeout: 7 });
+      // his face, level with one slat. He is not looking at you. He is reading the note on your door.
+      const faceLight = mineLocker ? key(ctx, 'n4_slats', { actor: g2, offset: { x: -0.55, y: 1.45, z: 0.35 }, color: 0xdfe8dc, intensity: 0.4, distance: 1.8, fade: 0.8 }) : null;
+      face(g2, 'warm', 0.5);
+      g2.lookAt(V(lx + 0.05, 1.5, 16.1));
+      ctx.dread(0.95);
+      await ctx.sleep(1.5);
+      const hand = handTo(g2, 'R', V(lx + 0.05, 1.5, 16.05), { seconds: 0.5 });
+      ctx.sound('paper', { pos: V(lx, 1.5, 16.05), volume: 0.8 });                      // he puts it straight
+      await ctx.sleep(1.5);
+      if (mineLocker) g2.lookAt('player');
+      await ctx.sleep(0.9);
+      hand.to(V(lx, 1.42, 16.08));
+      sound(ctx, ['mint_drop', 'wrapper'], { pos: V(lx, 0.6, 16.4), volume: 0.8 });     // through the slats, on to your shoe
+      if (mineLocker) { p.cameraKick(-0.02, 0.5); }
+      mintTap(lx, 0.02, 15.95);
+      await ctx.sleep(1.1);
+      hand.off(0.5);
+      g2.lookAt(null);
+      if (faceLight) faceLight.off(0.8);
       await ctx.walk(g2, { x: 7.6, z: 13.5 }, { speed: 0.8, arriveYaw: E, timeout: 8 });
-      await ctx.sleep(1.2);
+      await ctx.sleep(0.9);
       await ctx.say('N4-38');                                       // at the door, without turning
+      try { ctx.audio.duck(0, 2.5); } catch (e) { /* no audio */ }
     } else {
       g2.lookAt('player');
       await approach(ctx, g2, 1.5, 8);
       if (!ctx.skipping) ctx.wait(g2.face('player', 0.5), 1.5);
       await ctx.say('N4-37');
-      g2.setAnim('reach', { fade: 0.4 });
+      const hand = handTo(g2, 'R', V(MUG_AT.x - 0.14, 0.85, MUG_AT.z + 0.04), { seconds: 0.5 });
       g2.lookAt(V(MUG_AT.x, 0.75, MUG_AT.z));
       await ctx.sleep(0.9);
-      putMint();
-      g2.setAnim('idle', { fade: 0.4 });
+      ctx.sound('wrapper', { pos: V(MUG_AT.x, 0.8, MUG_AT.z), volume: 0.5 });
+      mintTap(MUG_AT.x - 0.14, 0.745, MUG_AT.z + 0.04);
+      hand.off(0.4);
       g2.lookAt(null);
     }
+    ctx.onCleanup(() => { try { ctx.audio.duck(0, 0.2); } catch (e) { /* no audio */ } });
     // he leaves by the west link
     (async () => {
       await ctx.walk(g2, 'wl_s', { speed: 1.0, timeout: 30 });
@@ -850,5 +1097,25 @@ export async function run(ctx) {
   });
   ctx.flag('night4', true);
   ctx.flag('mints', Math.max(2, ctx.flag('mints') || 1));
-  await R.goHome();
+  await R.goHome({
+    // the last picture: somebody steps in behind her, and puts a hand on her shoulder; now both of them look at you
+    onShut: async (c, { dani: d }) => {
+      if (!d) return;
+      d.setAnim('still', { fade: 0.5 });
+      d.lookAt('player');
+      face(d, 'neutral', 1, 0.3);
+      await c.sleep(0.7);
+      const g = c.spawn('gideon', null, { x: 10.6, z: 20.6 });
+      if (!g) return;
+      g.autoLook = false; g.solid = false; g.hum(false);
+      g.teleport({ x: 10.6, z: 20.6 }, W);
+      g.lookAt('player');
+      await c.walk(g, { x: 9.18, z: 20.32 }, { speed: 0.95, arriveYaw: W, keepLook: true, timeout: 3 });
+      act(g, 'hand_on_shoulder', 'still', { fade: 0.3 });
+      handTo(g, 'R', V(8.86, 1.4, 19.93), { seconds: 0.5 });
+      sound(c, ['sleeve', 'cloth'], { pos: V(8.8, 1.4, 20), volume: 0.4 });
+      face(d, 'sad', 0.8, 0.8); face(g, 'smile', 0.6, 0.8);
+    },
+    hold: 2.4,
+  });
 }

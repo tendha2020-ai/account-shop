@@ -476,6 +476,32 @@ function gWater(c, seed) {
   });
 }
 
+/** Box blur (twice) of a W × H field. */
+function blurred(src, Wp, Hp, r) {
+  let a = src;
+  for (let pass = 0; pass < 2; pass++) for (const [sx, sy] of [[1, 0], [0, 1]]) {
+    const out = new Float32Array(a.length), n = 2 * r + 1, U = sx ? Hp : Wp, V = sx ? Wp : Hp, st = sx ? 1 : Wp, ln = sx ? Wp : 1;
+    for (let u = 0; u < U; u++) {
+      const at = (v) => a[u * ln + clamp(v, 0, V - 1) * st];
+      let s = 0;
+      for (let k = -r; k <= r; k++) s += at(k);
+      for (let v = 0; v < V; v++) { out[u * ln + v * st] = s / n; s += at(v + r + 1) - at(v - r); }
+    }
+    a = out;
+  }
+  return a;
+}
+/** Distance to the nearest border between random cells (0 on the border): the pattern of drying cracks. */
+function cellEdge(x, y, seed) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  let d1 = 9, d2 = 9;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const d = Math.hypot(ix + i + hash2(ix + i, iy + j, seed) - x, iy + j + hash2(ix + i, iy + j, seed + 5) - y);
+    if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+  }
+  return d2 - d1;
+}
+
 const GENS = {
   pool: gPool, splash: gSplash, smear: gSmear, wiped: gWiped, hand: gHand, handSmear: gHandSmear, drips: gDrips,
   drag: gDrag, spatter: gSpatter, soak: gSoak, drops: gDrops, foot: gFoot, ceil: gCeil, water: gWater,
@@ -491,7 +517,7 @@ async function buildAtlas(size, onCell) {
   // colour under the transparent texels too (no dark fringes from filtering)
   for (let i = 0; i < size * size; i++) { col[i * 4] = 70; col[i * 4 + 1] = 6; col[i * 4 + 2] = 6; }
   let seed = 7;
-  const THIN = [158, 14, 11], THICK = [72, 4, 6], PINK = [182, 58, 52];   // deep red where it is thick (not black: spatter read as ink)
+  const THIN = [138, 9, 9], THICK = [50, 2, 4], PINK = [182, 58, 52];   // deep red where it is thick (not black: spatter read as ink)
   const mk = (data, srgb) => {
     const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -537,6 +563,9 @@ async function buildAtlas(size, onCell) {
       }
       Hb[y * Wp + x] = s / n;
     }
+    // what drying does: the pigment gathers at the edge (a dark ring), and thick blood shrinks and cracks like mud
+    const ringR = Math.max(2, Math.round(cs / 90)), Ab = blurred(c.A, Wp, Hp, ringR);
+    const crackS = 22 * gw, crackT = 22 * gh;
     const kN = 1.2 * (cs / 256);
     const x0 = gx * cs, y0 = gy * cs;
     for (let y = 0; y < Hp; y++) for (let x = 0; x < Wp; x++) {
@@ -546,13 +575,15 @@ async function buildAtlas(size, onCell) {
       let r = lerp(THIN[0], THICK[0], tt) * jit, g = lerp(THIN[1], THICK[1], tt), b = lerp(THIN[2], THICK[2], tt);
       r = lerp(r, PINK[0], d); g = lerp(g, PINK[1], d); b = lerp(b, PINK[2], d);
       col[o] = clamp(Math.round(r), 0, 255); col[o + 1] = clamp(Math.round(g), 0, 255); col[o + 2] = clamp(Math.round(b), 0, 255);
-      col[o + 3] = Math.round(a * (1 - d * 0.45) * 255);
+      col[o + 3] = Math.round(a * (1 - d * 0.45) * lerp(0.74, 1, smoothstep(0.05, 0.5, t)) * 255);       // a thin film: the floor shows through it
       const hx = (Hb[y * Wp + Math.min(Wp - 1, x + 1)] - Hb[y * Wp + Math.max(0, x - 1)]) * 0.5;
       const hy = (Hb[Math.min(Hp - 1, y + 1) * Wp + x] - Hb[Math.max(0, y - 1) * Wp + x]) * 0.5;
       let nx = -hx * kN * cs, ny = -hy * kN * cs, nz = 1;
       const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
       nor[o] = Math.round((nx * 0.5 + 0.5) * 255); nor[o + 1] = Math.round((ny * 0.5 + 0.5) * 255); nor[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
       grw[o] = Math.round(clamp01(a > 0.01 ? c.R[i] : 1) * 255); grw[o + 1] = Math.round(t * 255); grw[o + 2] = Math.round(d * 255);
+      const ring = clamp01((a - Ab[y * Wp + x]) * 2.6) * (1 - d), crack = t > 0.42 ? (1 - smoothstep(0.02, 0.09, cellEdge((x + 0.5) / Wp * crackS, (y + 0.5) / Hp * crackT, seed))) * smoothstep(0.42, 0.7, t) : 0;
+      grw[o + 3] = Math.round((1 - Math.max(ring * 0.75, crack)) * 255);
     }
     if (onCell) onCell(name);
   }
@@ -569,13 +600,13 @@ function bloodMaterial(side = THREE.FrontSide) {
   if (MATS.has(key)) return MATS.get(key);
   const low = safe(() => getQuality(), 'medium') === 'low';
   const base = {
-    map: ATLAS.color, normalMap: ATLAS.normal, normalScale: new THREE.Vector2(0.6, 0.6),
+    map: ATLAS.color, normalMap: ATLAS.normal, normalScale: new THREE.Vector2(0.42, 0.42),
     transparent: true, depthWrite: false, alphaTest: 0.035, side,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
   };
   const m = low
     ? new THREE.MeshPhongMaterial({ ...base, specular: 0x9a8a88, shininess: 56 })
-    : new THREE.MeshStandardMaterial({ ...base, roughness: 0.2, metalness: 0 });
+    : new THREE.MeshStandardMaterial({ ...base, roughness: 0.13, metalness: 0 });
   m.name = 'blood:' + key;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uBloodGrow = { value: ATLAS.grow };
@@ -597,10 +628,13 @@ function bloodMaterial(side = THREE.FrontSide) {
         // age: thin parts dry first; dried blood goes brown-black and matte
         'bloodDry = clamp(vBloodAge.y * 2.2 - bloodG.g * 0.75 - 0.02, 0.0, 1.0);',
         'float bloodLum = max(diffuseColor.r, 0.0008);',
-        'vec3 bloodBrown = vec3(0.12, 0.026, 0.012) * clamp(bloodLum * 3.2, 0.5, 1.25);',
+        'vec3 bloodBrown = vec3(0.12, 0.026, 0.012) * clamp(bloodLum * 3.2, 0.5, 1.25) * mix(1.0, 0.3, smoothstep(0.35, 0.8, bloodG.g));',        // deep and clotted: nearly black
         'diffuseColor.rgb = mix(diffuseColor.rgb, bloodBrown, bloodDry * (1.0 - bloodG.b));',
+        // the dark ring at the edge of a drying stain, and cracks across what was deep; fresh blood is deeper red where it is deep
+        'diffuseColor.rgb *= 1.0 - (1.0 - bloodG.a) * smoothstep(0.35, 0.95, bloodDry) * 0.6;',
+        'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.98, 0.58, 0.58), (1.0 - bloodDry) * (1.0 - bloodG.b));',
       ].join('\n'))
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.9, bloodDry);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, mix(0.92, 0.34, smoothstep(0.35, 0.8, bloodG.g) * (1.0 - smoothstep(0.75, 1.0, bloodDry))), bloodDry);')
       .replace('#include <specularmap_fragment>', '#include <specularmap_fragment>\nspecularStrength *= 1.0 - bloodDry * 0.92;')
       // wet sheen: a Fresnel glaze scaled by how lit the spot is (never glows in the dark), strongest on the normal-
       // mapped meniscus and at grazing angles — what makes a fresh pool read as liquid under the torch
@@ -610,12 +644,12 @@ function bloodMaterial(side = THREE.FrontSide) {
         '  float bNV = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);',
         '  float bFr = pow(1.0 - bNV, 5.0);',
         '  float bLit = (reflectedLight.directDiffuse.r + reflectedLight.indirectDiffuse.r) / max(diffuseColor.r, 0.02);',
-        '  outgoingLight += vec3(1.0, 0.9, 0.86) * bWet * min(bLit, 3.0) * bFr * 0.32;',
+        '  outgoingLight += vec3(1.0, 0.9, 0.86) * bWet * min(bLit, 3.0) * bFr * 0.22;',
         '}',
         '#include <opaque_fragment>',
       ].join('\n'));
   };
-  m.customProgramCacheKey = () => 'blood-v2-' + key + (low ? '-l' : '-s');
+  m.customProgramCacheKey = () => 'blood-v5-' + key + (low ? '-l' : '-s');
   MATS.set(key, m);
   return m;
 }
@@ -831,6 +865,9 @@ export function initBlood() {
   let pendingNight = 0;
   const atlasDone = buildAtlas(low ? 512 : 1024).then(() => { if (pendingNight && G.story && G.story.running) apply(pendingNight); pendingNight = 0; })
     .catch((err) => console.warn('[blood] atlas', err));
+
+  // the first stain of the week must not cost a hitch: its shader is compiled with everything else, before the menu
+  if (G.warmupSet) for (const side of [THREE.FrontSide, THREE.DoubleSide]) { const w = new Layer('warm', 1, G.warmupSet, { side }); w.mesh.count = 1; w.mesh.visible = true; }
 
   const L = () => G.level;
   const roomLayers = new Map();       // room id → Layer
@@ -1149,7 +1186,7 @@ export function initBlood() {
   /** From the patient's hand on the south rail: drops, the fresh pool spreading under them. */
   function startBedDrip({ instant = false } = {}) {
     if (dripPool) return;
-    const x = 57.25, z = 13.86;
+    const x = 57.8, z = 13.86;
     dripPool = splash(x + 0.1, z + 0.12, { cell: 'pool', size: 0.95, rot: 1.3, grow: instant ? 0.9 : 0.04, age: 0, keep: true });
     if (!instant) animate(dripPool, 'grow', 0.92, 34);
     let n = 0;
@@ -1240,6 +1277,22 @@ export function initBlood() {
 
   blood = {
     apply, clear, splash, trail, remove, beat, update, animate, ready: atlasDone,
+    /** Is (x, z) on blood that is still wet enough to hear and to walk through? → 'blood' | null */
+    surfaceAt(x, z) {
+      if (!ATLAS.ready || (!night && !dyn)) return null;
+      const n = ATLAS.size, px = ATLAS.color.image.data;
+      const hit = (e) => {
+        if (!e || e.age > 0.6 || e.grow < 0.5) return false;
+        const m = e.matrix.elements;
+        if (m[9] < 0.9 || m[13] > 0.1 || m[13] < -0.1) return false;                     // floors only
+        const dx = x - m[12], dz = z - m[14], u = (dx * m[0] + dz * m[2]) / (m[0] * m[0] + m[2] * m[2]) + 0.5, v = (dx * m[4] + dz * m[6]) / (m[4] * m[4] + m[6] * m[6]) + 0.5;
+        if (!(u > 0 && u < 1 && v > 0 && v < 1)) return false;
+        const uv = ATLAS.uv[e.cell]; if (!uv) return false;
+        return px[(Math.floor((uv[1] + v * uv[3]) * n) * n + Math.floor((uv[0] + u * uv[2]) * n)) * 4 + 3] > 110;
+      };
+      for (const ly of roomLayers.values()) if (ly.mesh.visible && ly.slots.some(hit)) return 'blood';
+      return dyn && dyn.mesh.visible && dyn.slots.some(hit) ? 'blood' : null;
+    },
     get list() { return placed.slice(); },
     get night() { return night; },
     get isReady() { return ATLAS.ready; },

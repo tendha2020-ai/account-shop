@@ -24,6 +24,7 @@
 //   still, slump, lie_dead, lie_side, cower, stand_face_wall ignore lookAt(); stand_stare follows it hardest.
 
 import { THREE, clamp, clamp01, lerp, damp } from './core.js';
+import { pumpDressing, undress, buildViewHands, dressPerson } from './people.js';
 
 const PI = Math.PI, TAU = PI * 2;
 const sin = Math.sin, cos = Math.cos;
@@ -206,7 +207,7 @@ function head(x, y = 0, z = 0) { qYXZ(W, HD, x + C.hHead * PW, y, z); }
  */
 function arm(side, flex, abd, rot, elbow, pron = 0, wFlex = 0, wDev = 0) {
   const s = side < 0 ? SHL : SHR;
-  qXYZ(W, s, flex + C.hArm * PW, side * rot, side * abd);
+  qXYZ(W, s, flex + C.hArm * PW, side * rot, side * (abd + (C.abd || 0)));
   qXYZ(W, s + 4, elbow, side * pron, 0);
   qXYZ(W, s + 8, wDev, 0, -side * wFlex);
 }
@@ -313,6 +314,7 @@ const GAITS = {
            drop: 0.085, bob: 0.012, bobPhase: 0, sway: 0.02, yaw: 0.06, roll: 0.03, lean: 0.50, hipZ: 0.07, headUp: 0.10,
            arms: 'drag', back: true, headBob: 0.01 },
 };
+GAITS.walk_beside = { ...GAITS.walk, v: 0.95, CL: 0.62, arms: 'beside', arm: 0.18, lean: 0.03 };   // one hand on the arm of the chair
 
 let fF = 0, fY = 0, fP = 0;   // footPath results: forward offset, ankle height, pitch
 
@@ -374,6 +376,10 @@ function gaitPose(g, phase) {
     const fr = g.armOff + g.arm * (a > 0 ? a : a * g.armBack), fl = g.armOff + g.arm * (a < 0 ? -a : -a * g.armBack);
     arm(1, fr, g.abd, 0.18, g.elbow + g.elbowSw * Math.max(0, a), 0.1, 0.08);
     arm(-1, fl, g.abd, 0.18, g.elbow + g.elbowSw * Math.max(0, -a), 0.1, 0.08);
+  } else if (g.arms === 'beside') {
+    const a = cos(TAU * (ph - 0.04));
+    arm(-1, g.arm * (a < 0 ? -a : -a * 0.8), g.abd, 0.18, 0.2, 0.1, 0.08);
+    armIKRoot(1, 0.17 * k, 0.53 * k, -0.17 * k, 0.7, -0.8, 0.6, 1.0, -0.3);
   } else if (g.arms === 'creep') {
     const a = cos(TAU * (ph - 0.06));
     arm(1, 0.34 + 0.07 * a, g.abd, 0.35, 0.55 + 0.06 * a, 0.3, 0.25);
@@ -397,14 +403,18 @@ function gaitPose(g, phase) {
 function aIdle(t, ch) {
   stand();
   const k = C.k, o = ch.seed;
-  const br = sin(t * 1.3 + o), sw = sin(t * 0.43 + o * 1.7) * 0.7 + sin(t * 0.19 + o) * 0.3, tw = sin(t * 0.27 + o * 0.6);
-  hips(0.011 * k * sw, -0.004 * k - 0.002 * k * sw * sw, 0.003 * k * tw, 0, 0.012 * tw, 0.02 * sw);
-  spine(-0.02 + 0.004 * br, -0.006 * tw, -0.012 * sw);
-  chest(-0.015 + 0.012 * br, -0.004 * tw, -0.006 * sw);
-  neck(-0.06 - 0.006 * br, 0.03 * vn(t * 0.23 + o), 0);
-  head(0.07 + 0.02 * vn(t * 0.17 + o * 3), 0.04 * vn(t * 0.21 + o * 5), 0.01 * sw);
-  arm(1, 0.012 * br + 0.012 * tw, 0.085 + 0.006 * br, 0.18, 0.14 + 0.02 * sin(t * 0.5 + o));
-  arm(-1, 0.012 * br - 0.012 * tw, 0.085 + 0.006 * br, 0.18, 0.14 + 0.02 * sin(t * 0.46 + o * 2));
+  // nobody stands on both feet for long: the weight settles on one hip, stays there a while, and goes over
+  const n = vn(t * 0.105 + o) * 2.6, side = n / Math.sqrt(1 + n * n), free = Math.abs(side), fs = side > 0 ? -1 : 1;
+  const br = sin(t * 1.3 + o), sw = side * 0.85 + 0.15 * sin(t * 0.43 + o * 1.7), tw = sin(t * 0.27 + o * 0.6);
+  hips(0.024 * k * sw, -0.004 * k - 0.004 * k * free, 0.003 * k * tw, 0, 0.030 * sw + 0.012 * tw, 0.042 * sw);
+  spine(-0.02 + 0.004 * br, -0.012 * sw - 0.006 * tw, -0.026 * sw);
+  chest(-0.015 + 0.012 * br, -0.010 * sw, -0.020 * sw);
+  neck(-0.06 - 0.006 * br, 0.05 * vn(t * 0.23 + o), 0.006 * sw);
+  head(0.07 + 0.03 * vn(t * 0.17 + o * 3), 0.07 * vn(t * 0.21 + o * 5), 0.014 * sw + 0.015 * vn(t * 0.13 + o * 7));
+  arm(1, 0.02 + 0.012 * br + 0.014 * tw, 0.085 + 0.006 * br + 0.015 * Math.max(0, -sw), 0.20, 0.17 + 0.03 * sin(t * 0.5 + o));
+  arm(-1, 0.03 + 0.012 * br - 0.014 * tw, 0.085 + 0.006 * br + 0.015 * Math.max(0, sw), 0.20, 0.16 + 0.03 * sin(t * 0.46 + o * 2));
+  // the resting leg: knee loose, foot a little ahead and turned out
+  foot(fs, C.footX * (1 + 0.12 * free), C.ankleY, -0.004 * k - 0.030 * k * free, 0, 0.11 + 0.14 * free);
   W[BREATH] = br;
 }
 
@@ -699,8 +709,8 @@ function aLeanWall(t, ch) {
   foot(-1, 0.07 * k, C.ankleY, -0.16, 0, 0.06); foot(1, 0.085 * k, C.ankleY, -0.03, 0, 0.3);
   pole(-1, -0.06, 0, -1); pole(1, 0.35, 0, -1);
   const y = W[HP + 1] - 0.035 * k;
-  armIKRoot(1, 0.03 * k, y, hz - 0.082 * k * C.dz, 0.9, -0.3, 0.5, 0.2, 0.3);
-  armIKRoot(-1, -0.012 * k, y - 0.012 * k, hz - 0.098 * k * C.dz, -0.9, -0.3, 0.5, 0.2, 0.3);
+  armIKRoot(1, 0.03 * k, y, hz - 0.112 * k * C.dz, 0.9, -0.3, 0.5, 0.2, 0.3);
+  armIKRoot(-1, -0.012 * k, y - 0.012 * k, hz - 0.130 * k * C.dz, -0.9, -0.3, 0.5, 0.2, 0.3);
   W[BREATH] = br;
 }
 
@@ -725,6 +735,108 @@ function aMop(t, ch) {
   W[LOOK] = 0.4; W[BREATH] = sin(t * 1.6);
 }
 
+/* ---- at a bedside, and other small things two people do ---- */
+
+function aComb(t, ch) {
+  aIdle(t, ch);
+  const k = C.k, u = frac(t / 2.6), c = u < 0.62 ? ease(u / 0.62) : 1 - ease((u - 0.62) / 0.38), out = u < 0.62 ? 0 : sin((u - 0.62) / 0.38 * PI);
+  spine(-0.10); chest(-0.08, 0.06); neck(-0.14); head(-0.06, 0, 0.05);
+  armIK(1, (0.03 + 0.03 * out) * k, (0.10 - 0.20 * c) * k, (-0.27 + 0.05 * out) * k, 0.6, -0.9, 0.3, 0.6, 0.1 - 0.4 * c);
+  armIK(-1, -0.045 * k, (0.06 - 0.10 * c) * k, -0.275 * k, 0.6, -0.9, 0.3, 0.3, 0.1);
+  W[LOOK] = 0.5;
+}
+function aOfferPalm(t, ch) {
+  aIdle(t, ch);
+  const k = C.k, br = W[BREATH];
+  hips(0, -0.006 * k, -0.012 * k, -0.05); spine(-0.05); chest(-0.05, 0.10);
+  armIK(1, 0.055 * k, (-0.075 + 0.003 * br) * k, -0.245 * k, 0.5, -1, 0.5, -1.35, -0.12);
+}
+function aHoldHand(t, ch) {
+  stand(0.5);
+  const k = C.k, br = sin(t * 1.2 + ch.seed);
+  hips(0, -0.02 * k, 0.03 * k, -0.24); spine(-0.16); chest(-0.12 + 0.01 * br); neck(-0.04); head(0.04, 0, 0.05);
+  armIKRoot(1, 0.055 * k, 0.505 * k, -0.27 * k, 0.8, -0.6, 0.5, -0.9, 0.1);
+  armIKRoot(-1, -0.02 * k, 0.525 * k, -0.275 * k, 0.8, -0.6, 0.5, 1.1, 0.15 + 0.03 * sin(t * 1.7));
+  W[BREATH] = br;
+}
+function aUnpick(t, ch) {
+  aHoldHand(t, ch);
+  const k = C.k, u = frac(t / 1.5), p = sin(u * PI), n = Math.floor(t / 1.5) % 4;
+  armIKRoot(1, (0.045 - 0.012 * n + 0.012 * p) * k, (0.52 + 0.022 * p) * k, -0.265 * k, 0.8, -0.6, 0.5, 0.7, 0.35 - 0.5 * p);
+  head(-0.10, 0, 0.03); W[LOOK] = 0.35;
+}
+function aPulse(t, ch) {
+  stand(0.6);
+  const k = C.k, br = sin(t * 1.1 + ch.seed), up = sstep(0.0, 0.5, vn(t * 0.28 + ch.seed));
+  hips(0, -0.012 * k, 0.02 * k, -0.14); spine(-0.10); chest(-0.08 + 0.01 * br, 0.05); neck(-0.10); head(-0.10 + 0.14 * up);
+  armIKRoot(-1, -0.03 * k, 0.53 * k, -0.27 * k, 0.8, -0.7, 0.5, 0.9, 0.1);
+  armIK(1, 0.005 * k, (-0.005 + 0.01 * br) * k, -0.165 * k, 0.8, -0.7, 0.3, -0.6, 0.5);          // the fob watch, turned up to read
+  W[LOOK] = 0.2; W[BREATH] = br;
+}
+function aNurseLean(t, ch) {
+  stand(0.4);
+  const k = C.k, br = sin(t * 1.2 + ch.seed);
+  hips(0, -0.035 * k, 0.06 * k, -0.38); spine(-0.22); chest(-0.14 + 0.012 * br, 0.05); neck(0.05); head(0.16, 0, 0.07);
+  foot(-1, 0.07 * k, C.ankleY, -0.04 * k, 0, 0.12); foot(1, 0.075 * k, C.ankleY, 0.08 * k, 0, 0.2);
+  armIKRoot(1, 0.13 * k, 0.545 * k, -0.25 * k, 0.9, -0.2, 0.6, 1.2, -0.7);
+  armIKRoot(-1, -0.13 * k, 0.545 * k, -0.25 * k, 0.9, -0.2, 0.6, 1.2, -0.7);
+  W[BREATH] = br;
+}
+function aTuckHair(t, ch) {
+  aIdle(t, ch);
+  const k = C.k, u = t < 0.55 ? ease(t / 0.55) : t < 1.15 ? 1 : 1 - ease(clamp01((t - 1.15) / 0.75)), b = sstep(0.55, 1.05, t);
+  if (u <= 0.001) return;
+  const x = lerp(0.14, lerp(0.050, 0.066, b), u), y = lerp(-0.17, lerp(0.180, 0.160, b), u), z = lerp(-0.06, lerp(-0.055, 0.0, b), u);
+  armIK(1, x * k, y * k, z * k - 0.05 * k * sin(u * PI), 0.75, -0.8, -0.1, 0.5 * u, 0.25 * u);
+  neck(-0.06, 0, -0.04 * u); head(0.02, 0.06 * u, -0.09 * u);
+}
+function aHoldBadge(t, ch) {
+  aIdle(t, ch);
+  const k = C.k, r = 0.006 * sin(t * 2.1) * sstep(0, 0.4, vn(t * 0.5));
+  armIK(1, (0.000 + r) * k, 0.012 * k, -0.110 * k, 0.8, -0.8, 0.2, 0.35, 0.55);
+  chest(-0.03);
+}
+function aHandOnShoulder(t, ch) {
+  aIdle(t, ch);
+  const k = C.k, L = C.upper + C.fore, tap = 0.012 * Math.max(0, sin(t * 3)) * sstep(0.1, 0.4, vn(t * 0.6));
+  hips(0, -0.006 * k, -0.02 * k, -0.06); spine(-0.05, 0.06); chest(-0.05, 0.14);
+  aimDir(ch, -0.06);
+  armIK(1, C.shX + _x * L * 0.86 - 0.03 * k, C.shY + _y * L * 0.86 + (0.012 + tap) * k, _z * L * 0.86, 0.5, -1, 0.2, 1.25, -0.35);
+}
+function aBulb(t, ch) {
+  stand(0.4);
+  const k = C.k, tw = sin(t * 2.6), br = sin(t * 1.4);
+  hips(0, 0.004 * k, 0, 0.04); spine(0.05); chest(0.10 + 0.01 * br); neck(0.22); head(0.42);
+  armIK(1, (0.024 + 0.008 * tw) * k, 0.40 * k, -0.075 * k, 0.8, -0.5, -0.3, -0.4 + 0.5 * tw, 0);
+  armIK(-1, -0.028 * k, 0.385 * k, -0.075 * k, 0.8, -0.5, -0.3, 0.4, 0);
+  W[LOOK] = 0; W[BREATH] = br;
+}
+function aTuckBlanket(t, ch) {
+  stand(0.4);
+  const k = C.k, u = frac(t / 3.4), p = sstep(0.05, 0.4, u) * (1 - sstep(0.75, 1, u)), x = sin(u * TAU);
+  hips(0.012 * k * x, -0.04 * k, 0.07 * k, -0.42); spine(-0.24, 0.05 * x); chest(-0.16); neck(-0.02); head(0.04, 0.05 * x);
+  foot(-1, 0.075 * k, C.ankleY, -0.02 * k, 0, 0.12); foot(1, 0.085 * k, C.ankleY, 0.07 * k, 0, 0.2);
+  armIKRoot(1, (0.12 + 0.02 * x) * k, (0.485 - 0.03 * p) * k, (-0.25 - 0.045 * p) * k, 0.9, 0, 0.6, 1.2, -0.2 - 0.3 * p);
+  armIKRoot(-1, (-0.12 + 0.02 * x) * k, (0.485 - 0.03 * p) * k, (-0.25 - 0.045 * p) * k, 0.9, 0, 0.6, 1.2, -0.2 - 0.3 * p);
+  W[LOOK] = 0.6; W[BREATH] = sin(t * 1.4);
+}
+/** At the head of the bed, bent over whoever lies in it: their face comes in from the top, the wrong way up. */
+function aUpsideLean(t, ch) {
+  stand(0.3);
+  const k = C.k, a = ease(clamp01(t / 2.2)), br = sin(t * 0.9 + ch.seed);
+  hips(0, -0.02 * k - 0.02 * k * a, 0.09 * k * a, -0.55 * a); spine(-0.30 * a); chest(-0.26 * a + 0.01 * br); neck(-0.30 * a); head(-0.18 * a);
+  arm(-1, 0.35 * a, 0.12, 0.2, 0.18); arm(1, 0.35 * a, 0.12, 0.2, 0.18);
+  W[LOOK] = 0.25; W[BREATH] = br;
+}
+/** Looking down at what is on one's own feet. */
+function aSlippers(t, ch) {
+  aIdle(t, ch);
+  const k = C.k, a = ease(clamp01(t / 0.9)), w = 0.10 * Math.max(0, sin(t * 2.2)) * sstep(0.1, 0.4, vn(t * 0.35));
+  spine(-0.07 * a); chest(-0.12 * a); neck(-0.34 * a); head(-0.42 * a);
+  foot(1, C.footX * 1.2, C.ankleY + 0.03 * k * w * a, -0.075 * k * a, w * 1.6 * a, 0.10);
+  W[LOOK] = 0.1;
+}
+
 const ANIMS = {
   idle: { fn: aIdle }, still: { fn: aStill }, stand_stare: { fn: aStare }, head_tilt: { fn: aHeadTilt }, twitch: { fn: aTwitch },
   stand_face_wall: { fn: aFaceWall },
@@ -735,6 +847,9 @@ const ANIMS = {
   stab: { fn: aStab }, work_bent: { fn: aWorkBent },
   wave: { fn: aWave }, point: { fn: aPoint }, beckon: { fn: aBeckon }, reach: { fn: aReach }, phone: { fn: aPhone },
   cower: { fn: aCower }, lean_wall: { fn: aLeanWall }, mop: { fn: aMop },
+  comb_hair: { fn: aComb }, offer_palm: { fn: aOfferPalm }, hold_hand: { fn: aHoldHand }, unpick_fingers: { fn: aUnpick }, take_pulse: { fn: aPulse },
+  nurse_lean: { fn: aNurseLean }, tuck_hair: { fn: aTuckHair }, hold_badge: { fn: aHoldBadge }, hand_on_shoulder: { fn: aHandOnShoulder },
+  change_bulb: { fn: aBulb }, tuck_blanket: { fn: aTuckBlanket }, walk_beside: { gait: GAITS.walk_beside }, upside_lean: { fn: aUpsideLean }, slipper_look: { fn: aSlippers },
 };
 /** Every animation name setAnim() accepts. */
 export const ANIM_NAMES = Object.keys(ANIMS);
@@ -1252,6 +1367,7 @@ function buildMetrics(s) {
   };
 }
 
+const _gz = new THREE.Vector3();
 const _v = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 const LQ = new Float32Array(4);
 
@@ -1287,6 +1403,8 @@ class Character {
     this.lookYaw = 0; this.lookPitch = 0;       // smoothed, radians, relative to the chest
     this.aimYaw = 0; this.aimPitch = 0;
     this.lookSpeed = 5;
+    this.body = null;                            // the real body (people.js), once its file is in
+    this._gaze = null; this._gazeT = 0; this._faceState = null;
 
     // ground speed (m/s) each gait matches at anim speed 1: strideSpeed.walk, strideSpeed('run'), or as a number
     // (valueOf) for the current gait — so `v / character.strideSpeed` and `v / character.strideSpeed[anim]` both work.
@@ -1468,10 +1586,41 @@ class Character {
     }
     const hm = v >= 0.4 ? named('blood') : this._handMat;
     for (const h of this._hands) h.material = hm;
+    if (this.body) this.body.setBlood(level);
     return this;
   }
 
   setVisible(b) { this.group.visible = !!b; return this; }
+
+  /* ---- the face (people.js draws it; the plain figure has none, but remembers) ---- */
+
+  /** neutral smile warm sad cry fear stern sorry asleep slack(left|right); k 0..1; fade in seconds. */
+  setFace(name, k = 1, fade = 0.4) {
+    this._faceState = { name: name || 'neutral', k };
+    if (this.body) this.body.setFace(name, k, fade);
+    return this;
+  }
+  /** The eyes only (Vector3 or Object3D, both followed live; null = wherever the head looks). The head comes after. */
+  setGaze(target) {
+    if ((target || null) !== this._gaze) this._gazeT = 0;
+    this._gaze = target || null;
+    return this;
+  }
+  /** How far the mouth is open right now, 0..1 (the loudness of this person's voice). */
+  setMouth(v) { if (this.body) this.body.mouthTo = v > 0 ? Math.min(1, v) : 0; return this; }
+  _gazePoint() {
+    const g = this._gaze;
+    if (g) return g.isObject3D ? g.getWorldPosition(_gz) : g;
+    return this._look && this._cur[LOOK] > 0.15 ? this._look : null;
+  }
+  /** Co-op avatars (remote.js): the look of a ward slot, 0..3. Loads that person's file the first time. */
+  wearSlot(slot) {
+    if (slot === this._slot) return;
+    this._slot = slot;
+    dressPerson(this, slot > 0 ? 'casey_' + slot : 'casey', {}, null, true);
+  }
+  /** Fingers of one hand: null = by what the hand is doing, or a name of people.js's CURL table. */
+  setHand(side, name) { if (this.body) this.body.handSet[side] = name || null; return this; }
 
   /** Two pale pinpoints in the eye sockets (unlit, so they show in total darkness). */
   setGlowEyes(on) {
@@ -1479,7 +1628,7 @@ class Character {
       const [hw, hh] = this._headScale;
       const mesh = this._glow = new THREE.Mesh(GEO.eyes(0.36), basic(0xf2ead0));
       mesh.scale.set(hw, hh, hh * 1.25); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
-      this.bones.head.add(mesh); this.meshes.push(mesh);
+      this.bones.head.add(mesh); if (!this.body) this.meshes.push(mesh);
     }
     if (this._glow) this._glow.visible = !!on;
     return this;
@@ -1529,6 +1678,7 @@ class Character {
   /** Advance the animation by dt seconds of game time. */
   update(dt) {
     if (!(dt > 0)) return;
+    pumpDressing();
     const def = this._def;
     this.t += dt * this.speed;
     if (def.gait) this.phase += dt * this.speed * def.gait.v / (def.gait.CL * this.m.k);
@@ -1541,6 +1691,8 @@ class Character {
       else blendPose(this._cur, this._snap, this._tgt, ease(u), this._sgn);
     } else this._cur.set(this._tgt);
     this._apply(dt);
+    this._seen = true;
+    if (this.body) this.body.tick(dt);
   }
 
   _apply(dt) {
@@ -1560,6 +1712,7 @@ class Character {
 
     // legs: two-bone IK from the blended foot targets
     let fwd = 0, back = 0;
+    const sw = this._swing || (this._swing = [0, 0, 0, 0]);
     for (let side = -1; side <= 1; side += 2) {
       const o = side < 0 ? FLP : FRP, ko = side < 0 ? FLK : FRK;
       const th = side < 0 ? b.thighL : b.thighR, kn = side < 0 ? b.kneeL : b.kneeR, ft = side < 0 ? b.footL : b.footR;
@@ -1567,13 +1720,15 @@ class Character {
       const ax = P[HP] + _x, ay = P[HP + 1] + _y, az = P[HP + 2] + _z;
       limbIK(ax, ay, az, P[o], P[o + 1], P[o + 2], P[ko], P[ko + 1], P[ko + 2], m.thigh, m.shin, false);
       qConjMul(LQ, 0, P, HQ, IQ1, 0); th.quaternion.set(LQ[0], LQ[1], LQ[2], LQ[3]);
-      if (this._front || this._back) {
+      {
         // how far forward / back this leg reaches, seen from the pelvis (drives the hanging cloth)
         qRot(LQ, 0, 0, -1, 0);
         const a1 = Math.atan2(-_z, -_y);
         qRotInv(P, HQ, P[o] - ax, P[o + 1] - ay, P[o + 2] - az);
         const a2 = Math.atan2(-_z, -_y);
-        fwd = Math.max(fwd, a1, a2 * 0.9); back = Math.min(back, a1, a2 * 0.9);
+        const i = side < 0 ? 0 : 1;
+        sw[i] = Math.max(a1, a2 * 0.9); sw[2 + i] = Math.min(a1, a2 * 0.9);
+        fwd = Math.max(fwd, sw[i]); back = Math.min(back, sw[2 + i]);
       }
       qConjMul(LQ, 0, IQ1, 0, IQ2, 0); kn.quaternion.set(LQ[0], LQ[1], LQ[2], LQ[3]);
       qConjMul(LQ, 0, IQ2, 0, P, o + 3); ft.quaternion.set(LQ[0], LQ[1], LQ[2], LQ[3]);
@@ -1588,20 +1743,26 @@ class Character {
     // head tracking, layered on the pose
     const w = P[LOOK];
     let ty = 0, tp = 0;
-    if (this._look && w > 0.01) {
-      if (this._lookObj) this._lookObj.getWorldPosition(this._lookPt);
+    if (this._lookObj && this._look) this._lookObj.getWorldPosition(this._lookPt);
+    // the eyes are there first; the head turns after them, and not all the way
+    let look = this._look, part = 1;
+    if (!look && this._gaze && this.body) { this._gazeT += dt; if (this._gazeT > 0.25) { look = this._gazePoint(); part = 0.55; } }
+    if (look && w > 0.01) {
       b.chest.updateWorldMatrix(true, false);
-      _v.copy(this._look).applyMatrix4(_m.copy(b.chest.matrixWorld).invert());
+      _v.copy(look).applyMatrix4(_m.copy(b.chest.matrixWorld).invert());
+      // (cast.js props a patient up after this: what they look at is judged from where the chest will be, or the chin ends up on it)
+      const prop = this._prop || 0;
+      if (prop) { const c = Math.cos(0.86 * prop), s = Math.sin(0.86 * prop), y = _v.y; _v.y = y * c - _v.z * s; _v.z = y * s + _v.z * c; }
       _v.y -= m.neckOff + m.headOff + 0.25 * m.headH;
       let yaw = Math.atan2(-_v.x, -_v.z);
-      const pitch = Math.atan2(_v.y, Math.hypot(_v.x, _v.z));
+      const pitch = Math.atan2(_v.y, Math.hypot(_v.x, _v.z)) + 0.36 * prop;
       // directly behind: keep turning the way we were already turned instead of flipping sides
       if (Math.abs(yaw) > 2.3 && yaw * this.lookYaw < 0) yaw = -yaw;
       this.aimYaw = damp(this.aimYaw, clamp(yaw, -1.2, 1.2), 6, dt || 1);
       this.aimPitch = damp(this.aimPitch, clamp(pitch, -1, 1), 6, dt || 1);
       const lim = 1.15 * Math.min(1.25, w);
-      ty = clamp(yaw, -lim, lim) * Math.min(1, w); tp = clamp(pitch, -0.6, 0.6) * Math.min(1, w);
-    } else if (!this._look) {
+      ty = clamp(yaw, -lim, lim) * Math.min(1, w) * part; tp = clamp(pitch, -0.6, 0.6) * Math.min(1, w) * part;
+    } else if (!look) {
       this.aimYaw = damp(this.aimYaw, 0, 4, dt); this.aimPitch = damp(this.aimPitch, 0, 4, dt);
     }
     if (dt > 0) { this.lookYaw = damp(this.lookYaw, ty, this.lookSpeed, dt); this.lookPitch = damp(this.lookPitch, tp, this.lookSpeed, dt); }
@@ -1616,7 +1777,7 @@ class Character {
   }
 
   /** Detach from the scene (geometries and materials are shared and stay alive). */
-  dispose() { if (this.group.parent) this.group.parent.remove(this.group); }
+  dispose() { undress(this); if (this.group.parent) this.group.parent.remove(this.group); }
 }
 
 /**
@@ -1628,6 +1789,9 @@ class Character {
  *         sleeves: 'short'|'long', seatHeight.
  */
 export function makeCharacter(spec) { return new Character(spec); }
+
+/** First-person arms (contract 6, 3.4): { skin, sleeve } → rig. Empty (rig.empty) until the arms have been loaded. */
+export function makeViewHands(opts = {}) { return buildViewHands({ torch: () => makeHeldItem('flashlight'), ...opts }); }
 
 /* ========================================================================================= held items */
 
@@ -1681,8 +1845,8 @@ export function makeHeldItem(type) {
       add('syr_n', () => cyl(0.0012, 0.0012, 0.05, 4, 0, 0, -0.097, PI / 2), named('chrome'), false);
       break;
     case 'flashlight':
-      add('fl_b', () => merge([cyl(0.017, 0.017, 0.15, 8, 0, 0, 0.0, PI / 2), cyl(0.027, 0.018, 0.05, 8, 0, 0, -0.098, PI / 2)]), dark);
-      add('fl_l', () => cyl(0.023, 0.023, 0.004, 8, 0, 0, -0.124, PI / 2), basic(0xfff0c8), false);
+      add('fl_b', () => merge([cyl(0.017, 0.017, 0.15, 16, 0, 0, 0.0, PI / 2), cyl(0.018, 0.026, 0.040, 16, 0, 0, -0.093, PI / 2), cyl(0.0275, 0.0275, 0.012, 16, 0, 0, -0.119, PI / 2), cyl(0.0185, 0.0185, 0.008, 16, 0, 0, 0.071, PI / 2)]), dark);
+      add('fl_l', () => cyl(0.023, 0.023, 0.002, 16, 0, 0, -0.1252, PI / 2), basic(0xfff0c8), false);
       break;
     case 'keys':
       add('keys_r', () => moved(new THREE.TorusGeometry(0.018, 0.002, 4, 10), 0, -0.03, 0, 0, PI / 2, 0), steel, false);

@@ -67,6 +67,8 @@ import { createNav } from './nav.js';
 import { mat, tex, TEXTURE_NAMES, mergeStatic, decal, makeTextTexture } from './textures.js';
 import { makeProp, PROP_TYPES, PROP_INFO } from './props.js';
 import { lights as fixtureApi, getQuality } from './render.js';
+import { buildProbes } from './probes.js';
+import { createContact } from './contact.js';
 import { addInteractable } from './interact.js';
 import { play, SOUND_NAMES } from './audio.js';
 
@@ -85,6 +87,7 @@ const ARCH_H = 2.2;               // dropped header of a bay archway
 const OPEN_ANGLE = 1.6;           // a fully open leaf (≈ 92°)
 const CULL_DIST = 32;
 const PANEL_L = 1.2, PANEL_W = 0.6;
+const SEAM_X = 47.0;               // the hall's lino changes here: new to the west, the old floor to the east
 const TRIM_COLOR = 0x1f2925;      // door frames, skirting, dado rail: old dark green gloss
 
 const LIVE_LAYER = 31;                                       // live prop parts that are baked wait here, undrawn
@@ -401,7 +404,9 @@ export function buildLevel() {
   const surfaceMat = (name, fallback) => mat(TEXTURE_NAMES.includes(name) ? name : fallback);
   const WALL_FALLBACK = { wall_room9: 'wall_ward', wall_steel: 'metal_brushed' };
   const wallMatOf = (r) => surfaceMat(r.wall, WALL_FALLBACK[r.wall] || 'wall_plain');
-  const floorMatOf = (r) => surfaceMat(r.floor, 'lino');
+  // every floor mirrors the ceiling panels of its room (render.js, DG_FLOOR)
+  const asFloor = (m) => { if (m.defines && m.defines.DG_FLOOR === undefined) { m.defines.DG_FLOOR = ''; m.needsUpdate = true; } return m; };
+  const floorMatOf = (r) => asFloor(surfaceMat(r.floor, 'lino'));
   const ceilMatOf = (r) => (TEXTURE_NAMES.includes(r.ceiling) ? mat(r.ceiling) : r.ceiling === 'ceiling_bare' ? mat('concrete') : mat('ceiling'));
   const wallStyleOf = (r) => ({
     skirt: r.wall === 'wall_ward' || r.wall === 'wall_plain',
@@ -553,7 +558,10 @@ export function buildLevel() {
     }
   }
   for (const room of roomList) {
-    geoFor(room, floorMatOf(room.data)).flat(room.x, room.x1, room.z, room.z1, 0, true);
+    // the last metre before Room 9 was never re-laid: the old lino starts at a seam (SEAM_X)
+    const old = room.id === 'corr_main' && TEXTURE_NAMES.includes('lino_old');
+    geoFor(room, floorMatOf(room.data)).flat(room.x, old ? SEAM_X : room.x1, room.z, room.z1, 0, true);
+    if (old) geoFor(room, asFloor(mat('lino_old'))).flat(SEAM_X, room.x1, room.z, room.z1, 0, true);
     geoFor(room, ceilMatOf(room.data)).flat(room.x, room.x1, room.z, room.z1, CEIL, false);
   }
 
@@ -1181,8 +1189,10 @@ export function buildLevel() {
   if (plates.length && typeof document !== 'undefined') {
     const cols = 2, cw = 512, ch = plates.length > 24 ? 64 : 80, rowsN = Math.floor(1024 / ch);
     const canvas = document.createElement('canvas');
-    canvas.width = 1024; canvas.height = 1024;
+    const px = getQuality() === 'low' ? 640 : 1024;               // (phones: the plates are 30 cm wide, this is still sharper than they show)
+    canvas.width = px; canvas.height = px;
     const ctx = canvas.getContext('2d');
+    ctx.scale(px / 1024, px / 1024);
     ctx.fillStyle = '#d9d6c4';
     ctx.fillRect(0, 0, 1024, 1024);
     const cells = new Map();
@@ -1442,7 +1452,7 @@ export function buildLevel() {
       pos: { x, y, z }, color, intensity: l.intensity !== undefined ? l.intensity : 1,
       distance: l.distance !== undefined ? l.distance : 9, room: room.id, on: l.on !== false, broken: !!l.broken, kind,
     });
-    f.id = l.id; f.kind = kind; f.base = f.intensity; f.data = l;
+    f.id = l.id; f.kind = kind; f.base = f.intensity; f.baseColor = f.color.clone(); f.data = l;
     if (l.id) lights.set(l.id, f);
     room.lights.push(f);
     const rec = { f, room, last: -1, base: f.intensity || 1, parts: [], apply: null, sprite: null, extra: null };
@@ -1453,15 +1463,16 @@ export function buildLevel() {
       const own = nearProp(l, (p) => p.type === 'ceiling_light', 0.7);
       if (own) { linked.push({ entry: own, rec }); continue; }
       const hl = alongX ? PANEL_L / 2 : PANEL_W / 2, hw = alongX ? PANEL_W / 2 : PANEL_L / 2;
+      f.panel = { hx: hl - 0.035, hz: hw - 0.035, box: [room.x, room.z, room.x1, room.z1] };      // what the floor mirrors
       geoFor(room, M.cream).box(x - hl, x + hl, CEIL - 0.022, CEIL + 0.01, z - hw, z + hw, 'y+');
       // lit diffuser, a halo on the ceiling tiles around it, a pool on the lino below
       const il = hl - 0.035, iw = hw - 0.035, yd = CEIL - 0.0245;
       const tubeUv = alongX ? null : 'rot';
-      addGlow(room, rec, { pts: [x - il, yd, z - iw, x + il, yd, z - iw, x + il, yd, z + iw, x - il, yd, z + iw], n: [0, -1, 0], rot: tubeUv }, R_TUBE, 2.5 * lin);
+      addGlow(room, rec, { pts: [x - il, yd, z - iw, x + il, yd, z - iw, x + il, yd, z + iw, x - il, yd, z + iw], n: [0, -1, 0], rot: tubeUv }, R_TUBE, 6 * lin);
       const al = hl + 0.75, aw = hw + 0.75, yh = CEIL - 0.006;
       addGlow(room, rec, { pts: [x - al, yh, z - aw, x + al, yh, z - aw, x + al, yh, z + aw, x - al, yh, z + aw], n: [0, -1, 0] }, R_HALO, 0.3 * lin);
       const pl = alongX ? 2.3 : 1.9, pw = alongX ? 1.9 : 2.3;
-      addGlow(room, rec, { pts: [x - pl, 0.013, z - pw, x + pl, 0.013, z - pw, x + pl, 0.013, z + pw, x - pl, 0.013, z + pw], n: [0, 1, 0] }, R_POOL, 0.085 * lin);
+      addGlow(room, rec, { pts: [x - pl, 0.013, z - pw, x + pl, 0.013, z - pw, x + pl, 0.013, z + pw, x - pl, 0.013, z + pw], n: [0, 1, 0] }, R_POOL, 0.012 * lin);
       continue;
     }
 
@@ -1585,7 +1596,7 @@ export function buildLevel() {
       sp.position.set(x, CEIL - 0.4, z);
       room.group.add(sp);
       rec.sprite = sp; rec.spriteGain = 0.6;
-      addGlow(room, rec, { pts: [x - 1.7, 0.013, z - 1.5, x + 1.7, 0.013, z - 1.5, x + 1.7, 0.013, z + 1.5, x - 1.7, 0.013, z + 1.5], n: [0, 1, 0] }, R_POOL, 0.07 * lin);
+      addGlow(room, rec, { pts: [x - 1.7, 0.013, z - 1.5, x + 1.7, 0.013, z - 1.5, x + 1.7, 0.013, z + 1.5, x - 1.7, 0.013, z + 1.5], n: [0, 1, 0] }, R_POOL, 0.02 * lin);
       continue;
     }
     warnOnce('lightkind:' + kind, 'unknown light kind "' + kind + '" (' + l.id + ')');
@@ -1919,6 +1930,7 @@ export function buildLevel() {
     makeLoose(part);
   }
 
+  let levelReady = false;                              // props placed from here on arrive one by one
   function registerProp(g, entry, room, { bake }) {
     const id = entry.id || null;
     const col = g.userData.collider || null;
@@ -1938,6 +1950,7 @@ export function buildLevel() {
       makeLoose(part);
     }
     part.entry = entry;
+    if (levelReady) contact.add(part);
     if (col && col.w > 0 && col.d > 0) {
       part.col = col;
       part.box = world.addBox({ ...colliderExtents(g, col), tag: 'prop', sight: col.sight !== false, owner: g });
@@ -2046,6 +2059,30 @@ export function buildLevel() {
     }
   }
 
+  /* ----------------------------------------- the dark where things meet (contact.js) */
+
+  const contact = createContact(root);
+  for (const b of faceBoxes) for (const s of [-1, 1]) {
+    const k = b.c + s * HT, over = b.y0 > 0, mid = (b.s0 + b.s1) / 2;
+    // a face may pass several rooms (and the outside): one strip per stretch that has a floor in front of it
+    let a0 = null;
+    for (let a = b.s0; a <= b.s1 + 1e-6; a += 0.1) {
+      const on = !!(b.axis === 'x' ? roomObjAt(a + 1e-3, k + s * 0.05) : roomObjAt(k + s * 0.05, a + 1e-3)) && a < b.s1 - 1e-3;
+      if (on && a0 === null) a0 = a;
+      if (!on && a0 !== null) { if (a - a0 > 0.05) contact.wall(b.axis, k, a0, Math.min(a, b.s1), s, CEIL, !over); a0 = null; }
+    }
+  }
+  for (const r of roomList) for (const sx of [1, -1]) for (const sz of [1, -1]) {
+    const x = (sx > 0 ? r.x : r.x1) + sx * HT, z = (sz > 0 ? r.z : r.z1) + sz * HT;
+    if (isSolid(x + sx * 0.45, z - sz * 0.05) && isSolid(x - sx * 0.05, z + sz * 0.45)) contact.corner(x, z, sx, sz, CEIL);
+  }
+  contact.finish();
+  {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    for (const part of parts) if (part.holder || part.baked) contact.add(part);
+    if (G.debug) console.log('[level] contact shadows: ' + contact.floors.map((f) => f.top).join(' + ') + ' quads, ' + Math.round(performance.now() - t0) + ' ms');
+  }
+
   /* ------------------------------------------------------ room batching */
 
   for (const room of roomList) {
@@ -2079,7 +2116,7 @@ export function buildLevel() {
       f.color.set(0xffffff);
       f.vertexColors = true;
       if ('roughness' in f) f.roughness = gloss ? 0.45 : 0.88;
-      flatMats.set(key, f);
+      flatMats.set(key, G.paintDetail ? G.paintDetail(f) : f);   // worn-paint relief and gloss (surfaces.js)
     }
     return f;
   }
@@ -2146,11 +2183,11 @@ export function buildLevel() {
       for (const m of room.shellMeshes) consider(m);
       for (const part of room.parts) for (const m of part.meshes) consider(m);
     }
-    const PAGE = 2048, PAD = 4;
+    const PAGE = 2048, PAD = 4, SHRINK = getQuality() === 'low' ? 0.55 : 1;      // phones: under half the memory, still sharper than their screen
     let pages = 0, packed = 0, area = 0;
     for (const [key, texMap] of groups) {
       if (texMap.size < 2) continue;                // nothing to gain
-      const items = [...texMap.entries()].map(([t, m]) => ({ t, m, w: t.image.width, h: t.image.height })).sort((a, b) => b.h - a.h || b.w - a.w);
+      const items = [...texMap.entries()].map(([t, m]) => ({ t, m, w: Math.max(8, Math.round(t.image.width * SHRINK)), h: Math.max(8, Math.round(t.image.height * SHRINK)) })).sort((a, b) => b.h - a.h || b.w - a.w);
       let page = null;
       const newPage = () => {
         const c = document.createElement('canvas');
@@ -2161,9 +2198,8 @@ export function buildLevel() {
       };
       const finish = (pg) => {
         if (!pg || !pg.used) return;
-        // trim the page to the rows actually used (power of two for clean mipmaps)
-        let hgt = 64;
-        while (hgt < pg.y + pg.rowH + PAD) hgt *= 2;
+        // trim the page to the rows actually used (WebGL 2 makes clean mipmaps of any height; a half-empty page is 10 MB)
+        const hgt = Math.min(PAGE, Math.ceil((pg.y + pg.rowH + PAD) / 64) * 64);
         let c = pg.c;
         if (hgt < PAGE) {
           const t = document.createElement('canvas');
@@ -2188,16 +2224,18 @@ export function buildLevel() {
         if (page.y + it.h + PAD > PAGE) { finish(page); page = null; newPage(); }
         const { g } = page, x = page.x, y = page.y, img = it.t.image, w = it.w, h = it.h;
         try {
-          g.drawImage(img, x, y);
+          const iw = img.width, ih = img.height;
+          g.imageSmoothingQuality = 'high';
+          g.drawImage(img, x, y, w, h);
           // extrude the edges into the padding so filtering and mipmaps never pull in a neighbour
-          g.drawImage(img, 0, 0, w, 1, x, y - PAD, w, PAD);
-          g.drawImage(img, 0, h - 1, w, 1, x, y + h, w, PAD);
-          g.drawImage(img, 0, 0, 1, h, x - PAD, y, PAD, h);
-          g.drawImage(img, w - 1, 0, 1, h, x + w, y, PAD, h);
+          g.drawImage(img, 0, 0, iw, 1, x, y - PAD, w, PAD);
+          g.drawImage(img, 0, ih - 1, iw, 1, x, y + h, w, PAD);
+          g.drawImage(img, 0, 0, 1, ih, x - PAD, y, PAD, h);
+          g.drawImage(img, iw - 1, 0, 1, ih, x + w, y, PAD, h);
           g.drawImage(img, 0, 0, 1, 1, x - PAD, y - PAD, PAD, PAD);
-          g.drawImage(img, w - 1, 0, 1, 1, x + w, y - PAD, PAD, PAD);
-          g.drawImage(img, 0, h - 1, 1, 1, x - PAD, y + h, PAD, PAD);
-          g.drawImage(img, w - 1, h - 1, 1, 1, x + w, y + h, PAD, PAD);
+          g.drawImage(img, iw - 1, 0, 1, 1, x + w, y - PAD, PAD, PAD);
+          g.drawImage(img, 0, ih - 1, 1, 1, x - PAD, y + h, PAD, PAD);
+          g.drawImage(img, iw - 1, ih - 1, 1, 1, x + w, y + h, PAD, PAD);
         } catch (err) { continue; }
         (page.items || (page.items = [])).push({ t: it.t, h, py: y, u0: x / PAGE, su: w / PAGE, v0: (PAGE - y - h) / PAGE, sv: h / PAGE });
         page.x += w + 2 * PAD;
@@ -2787,7 +2825,8 @@ export function buildLevel() {
         }
       }
     }
-    for (let i = 0; i < loose.length; i++) syncLoose(loose[i]);
+    for (let i = 0; i < loose.length; i++) { syncLoose(loose[i]); contact.follow(loose[i]); }
+    contact.update();
     let rebuilt = false;
     for (let i = 0; i < roomList.length; i++) if (roomList[i].dirty) { rebuildRoom(roomList[i]); rebuilt = true; }
     for (let i = 0; i < roomList.length; i++) if (roomList[i].xdirty) { rebuildExtra(roomList[i]); rebuilt = true; }
@@ -2868,6 +2907,9 @@ export function buildLevel() {
   /* ---------------------------------------------------------------- level */
 
   let clock = 0;
+  const recolour = (f) => { for (const r of fixtureRecs) if (r.f === f) r.last = -1; };      // its glow quads and sprite follow on the next frame
+  events.on('night:stop', () => { for (const r of fixtureRecs) if (r.f.baseColor && !r.f.color.equals(r.f.baseColor)) { r.f.color.copy(r.f.baseColor); r.last = -1; } });
+  const wetAreas = [];
   const level = {
     root, world, nav, rooms, doors, props, lights, anchors, zones, beds: BEDS, cull, plan,
     anchor(name) {
@@ -2890,15 +2932,37 @@ export function buildLevel() {
     setRoomLights(roomId, on, opts) { fixtureApi.setRoom(roomId, on, opts); },
     flickerRoom(roomId, seconds, strength) { fixtureApi.flickerRoom(roomId, seconds, strength); },
     blackout(on, opts) { fixtureApi.blackout(on, opts); },
-    setLight(id, on, { instant, flicker, broken } = {}) {
+    setLight(id, on, { instant, flicker, broken, color, intensity } = {}) {
       const f = lights.get(id);
       if (!f) { warnOnce('light?' + id, 'unknown light "' + id + '"'); return null; }
       if (broken !== undefined) f.broken = !!broken;
+      if (color !== undefined) { if (color === null) f.color.copy(f.baseColor); else f.color.set(color); recolour(f); }   // null: its own colour again
+      if (intensity !== undefined) f.intensity = intensity === null ? f.base : +intensity;
       if (flicker !== undefined) f.flicker = flicker === true ? 0.6 : +flicker || 0;
       if (on !== undefined && on !== null) f.setOn(!!on, { instant: !!instant });
       return f;
     },
     lightAt,
+    /** What is underfoot at (x, z): 'lino' 'lino_old' 'tile' 'carpet' 'concrete' 'metal' 'water'. */
+    surfaceAt(x, z) {
+      for (let i = 0; i < wetAreas.length; i++) { const w = wetAreas[i]; if (w.on() && x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1) return 'water'; }
+      const r = roomObjAt(x, z);
+      if (!r) return 'lino';
+      if (r.kind === 'lift') return 'metal';
+      if (r.id === 'corr_main' && x >= SEAM_X) return 'lino_old';
+      if (r.id === 'b_corridor') return 'concrete';
+      return r.data.floor === 'tile_floor' ? 'tile' : 'lino';
+    },
+    /** Name a patch of floor that is wet while on() says so (a bath running over). → remove() */
+    addWet(x0, z0, x1, z1, on = () => true) {
+      const w = { x0: Math.min(x0, x1), x1: Math.max(x0, x1), z0: Math.min(z0, z1), z1: Math.max(z0, z1), on };
+      wetAreas.push(w);
+      return () => { const i = wetAreas.indexOf(w); if (i >= 0) wetAreas.splice(i, 1); };
+    },
+    /** Hall panels east of x, nearest first: the lamps "behind" anyone walking home from Room 9. */
+    panelsBehind(x) {
+      return [...lights.values()].filter((f) => f.kind === 'panel' && f.room === 'corr_main' && f.pos.x > x).sort((a, b) => a.pos.x - b.pos.x).map((f) => f.id);
+    },
     lampFor(id) { const g = props.get('lamp_' + id); return (g && g.userData && g.userData.api) || null; },
     spawnProp(type, o = {}) {
       const entry = { id: o.id || null, type, room: o.room, x: o.x || 0, z: o.z || 0, rot: o.rot || 0, y: o.y || 0, opts: o.opts, wall: o.wall, snap: o.snap, door: o.door, side: o.side, dx: o.dx };
@@ -2910,6 +2974,9 @@ export function buildLevel() {
       if (!g) return false;
       const part = partOf.get(g);
       for (const [k, v] of props) if (v === g) props.delete(k);
+      // give its buffers back to the GPU: a night brings dozens of props and used to leave them all behind (a geometry
+      // something else still shows is simply uploaded again)
+      g.traverse((o) => { if (o.isMesh && !o.isBatchedMesh && o.geometry) o.geometry.dispose(); });
       if (!part) { g.removeFromParent(); return true; }
       if (part.baked) {
         freeLive(part);
@@ -2919,6 +2986,7 @@ export function buildLevel() {
         if (part.meshes.length) part.room.dirty = true;
       }
       part.removed = true;
+      contact.drop(part);
       if (part.box) { world.removeBox(part.box); part.box = null; }
       part.col = null;
       g.removeFromParent();
@@ -3072,7 +3140,19 @@ export function buildLevel() {
     });
   }
 
+  /* ------------------------------------------- bounced light (probes.js) */
+  buildProbes({
+    rooms: ROOMS,
+    openings: plan.ops.filter((o) => o.ra && o.rb).map((o) => {
+      const door = doors.get(o.id) || null, leak = door && door.glass ? 0.07 : 0.004;
+      return { a: o.ra.id, b: o.rb.id, axis: o.axis, a0: o.a0, a1: o.a1, c: o.c, nb: o.nb, top: o.top, amount: door ? () => leak + (1 - leak) * clamp01(door.amount) : () => 1 };
+    }),
+    windows: PROPS.filter((p) => p.type === 'window_night' && p.room).map((p) => ({ room: p.room, x: p.x, z: p.z,
+      size: ((p.opts && p.opts.w) || 1.4) * (1 - 0.75 * ((p.opts && p.opts.blinds) || 0)) })),
+  });
+
   updateFixtures(true);
+  levelReady = true;
   if (G.scene) G.scene.add(root);
   G.level = level;
   updateCulling();

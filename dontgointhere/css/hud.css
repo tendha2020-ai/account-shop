@@ -624,6 +624,9 @@
 }
 .dg-card.is-text .dg-card__big { animation: dg-cardbig 7s ease-out both; }
 @keyframes dg-cardbig { from { letter-spacing: .3em; margin-right: -.3em; } to { letter-spacing: .4em; margin-right: -.4em; } }
+.dg-card__line { position: absolute; left: 50%; bottom: 18%; width: min(180px, 34vw); height: 1px; margin-left: calc(min(180px, 34vw) / -2); background: rgba(196, 214, 198, .14); opacity: 0; transition: opacity .6s; }
+.dg-card__line.is-on { opacity: 1; }
+.dg-card__line::after { content: ''; position: absolute; inset: 0; background: rgba(214, 228, 214, .75); transform: scaleX(var(--k, 0)); transform-origin: 0 50%; transition: transform .25s linear; }
 .dg-card__rule { display: block; width: 44px; height: 1px; margin: 22px auto 16px; background: rgba(196, 214, 198, .4); }
 .dg-card__small {
   font-size: clamp(12px, 1vw + 6px, 16px);
@@ -1572,6 +1575,7 @@
 }
 .dg-credits__small { font-size: .78em; letter-spacing: .34em; text-transform: uppercase; color: var(--faint); margin-top: 1.4em !important; }
 .dg-credits__gap { height: 1.9em; }
+.dg-credits__link { color: inherit; text-decoration: underline; text-underline-offset: .2em; padding: .6em .4em; }
 .dg-credits__skip {
   position: absolute;
   right: calc(var(--sr) + 16px);

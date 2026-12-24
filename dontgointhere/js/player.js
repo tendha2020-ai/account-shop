@@ -34,6 +34,11 @@
 //   torchLit (the lamp is really emitting)   speed (m/s)   running   exhausted   seated   fallen   walking
 //   eye (Vector3, camera position)   dir (Vector3, view direction)   seat (the spot being sat / hidden in)
 //   getUp(seconds = 1.4) → Promise   stopWalk()   reset()   turnedRecently(seconds)   torch (the SpotLight)
+//   focus (degrees the view narrows by, eased; 0 = off): "you cannot look away"
+//   stumble(k = 1)   a foot catches: a small dip, a step, a hand to the wall (follows settings.headBob)
+//   hands { pose(side 'L' | 'R', name | null, seconds = 0 (until cleared)), sleeve(hex | null), blood(k), tremble(k), real }
+//        the first-person arms (characters.makeViewHands). The torch, a carried prop, a press and a hold pose them by
+//        themselves; a script's pose() wins until it is cleared. Nothing is drawn while the rig is empty.
 //
 // Conventions: yaw 0 looks toward −Z, positive yaw turns left; pitch positive looks up. The camera always
 // sits on the body's axis (± a few centimetres of bob), so with radius 0.30 and near 0.05 it cannot clip a wall.
@@ -44,8 +49,10 @@ import { THREE, G, events, clamp, clamp01, lerp, damp, smoothstep, angleDelta, d
 import { input, consumeLook, pressed, held, setInteractLabel, vibrate } from './input.js';
 import { findBest, trigger, holdTick, promptOf } from './interact.js';
 import { fx, lights, screenShake, getQuality } from './render.js';
-import { play, loop, setMuffle } from './audio.js';
+import { play, loop, step as footstep, setMuffle, SOUND_NAMES } from './audio.js';
+import { makeViewHands } from './characters.js';
 import { ROOMS, ANCHORS } from './leveldata.js';
+import { mat as texMat } from './textures.js';
 
 /** Co-op: the prompt on a hide spot another player is in (CONTRACT5 §4). */
 const TAKEN_TEXT = 'Someone is already in there.';
@@ -159,6 +166,16 @@ export function initPlayer() {
   let handRaise = 0;             // 0 down … 1 up
   let handSwayX = 0, handSwayY = 0, handNear = 0;
 
+  // the arms in the picture
+  let vh = null;
+  const poseNow = { L: '', R: '' };
+  const poseSet = { L: null, R: null };            // a script's pose: { name, until }
+  let pressT = 0;                                  // the left hand after a tap
+  let sleeveHex = null, trembleSet = 0, sleeveOn = -1, bloodSet = 0;
+  let focusNow = 0;
+  let bumpCool = 0;
+  let holdingBreath = false;
+
   let doorT = 0;
   const doorCool = new Map();
   let warnedAnchor = false;
@@ -231,6 +248,7 @@ export function initPlayer() {
 
   /** World position to aim the view at for a Vector3 / Object3D target. */
   function aimPoint(target, out) {
+    if (typeof target === 'function') target = target();             // somebody's face, wherever it is by now
     if (!target) return null;
     if (target.isObject3D) {
       target.getWorldPosition(out);
@@ -261,6 +279,10 @@ export function initPlayer() {
   function sfx(name, opts) {
     try { return play(name, opts); } catch (err) { return null; }
   }
+
+  /** A named sound that may not have been recorded yet, else the nearest thing the game has. */
+  const has = (name) => SOUND_NAMES.includes(name);
+  function sfxOr(name, other, opts, otherOpts) { return has(name) ? sfx(name, opts) : other ? sfx(other, otherOpts || opts) : null; }
 
   function buzz(ms) {
     if (settings().vibration === false) return;
@@ -587,6 +609,117 @@ export function initPlayer() {
       -0.56 + handNear * 0.14,
     );
     hand.rotation.set(0.16 + (1 - e) * 0.5 + handNear * 0.5 - by * 2, 0.2 - handSwayX * 2.5, -0.04 + bx * 3 + rollLean * 0.5);
+    // real fingers: it sits in them
+    if (vh && !vh.empty && vh.sockets && vh.group.visible) {
+      const so = vh.sockets.R, flat = poseNow.R === 'tray', mug = /mug/.test((item.group.userData && item.group.userData.type) || '');
+      hand.position.set(so.position.x + vh.group.position.x + (flat ? -0.115 : mug ? -0.05 : -0.008), so.position.y + vh.group.position.y + (flat ? 0.02 : -0.045) - (1 - e) * 0.2 - handNear * 0.1, so.position.z + (flat ? -0.05 : -0.012) + handNear * 0.08);
+      hand.rotation.set(0.12 + (1 - e) * 0.4 - by * 2, 0.15 - handSwayX * 2, bx * 2);
+    }
+  }
+
+  /* ---------------------------------------------------------- the two hands */
+
+  let vhTorch = null;
+  function buildViewHands() {
+    try { vh = makeViewHands({}); } catch (err) { vh = null; return; }
+    if (!vh || !vh.group) { vh = null; return; }
+    vh.group.visible = false;
+    cam.add(vh.group);
+    if (!vh.sockets) return;
+    // the torch itself: black rubber, a steel collar, a lens
+    vhTorch = new THREE.Group();
+    const tube = (r0, r1, len, z, m) => { const g = new THREE.CylinderGeometry(r0, r1, len, 14, 1); g.rotateX(-Math.PI / 2); g.translate(0, 0, z); const q = new THREE.Mesh(g, m); q.castShadow = false; vhTorch.add(q); };
+    tube(0.0145, 0.0135, 0.125, 0.012, texMat('black'));
+    tube(0.021, 0.0155, 0.032, -0.064, texMat('black'));
+    tube(0.0218, 0.0218, 0.007, -0.082, texMat('steel'));
+    vhTorch.visible = false;
+    vh.group.add(vhTorch);
+  }
+  /** Carried things by prop type → the pose of the hand that holds them. */
+  const CARRY = { blue_tray: 'tray', cup_lidded: 'cup', mug: 'cup', tea_mug: 'cup' };
+  function poseFor(side) {
+    const o = poseSet[side];
+    if (o) { if (o.until > 0 && clock > o.until) poseSet[side] = null; else return o.name; }
+    if (fallen) return 'none';
+    // whatever is carried is in the right hand; the torch is in the right too, unless that one is taken
+    const lit = player.flashlight && player.hasFlashlight && !(spot && spot.slats);
+    if (side === 'R') return item ? CARRY[item.group.userData && item.group.userData.type] || 'cup' : lit ? 'torch' : 'none';
+    if (lit && item) return 'torch';
+    if (lastHold != null && lastHold > 0) return 'reach';
+    if (pressT > 0) return 'press';
+    return 'none';
+  }
+  function updateViewHands(dt) {
+    if (pressT > 0) pressT -= dt;
+    if (!vh) return;
+    const real = !vh.empty;
+    player.hands.real = real;
+    const show = real && G.state !== 'menu' && G.state !== 'ending';
+    if (vh.group.visible !== show) vh.group.visible = show;
+    if (!real) { try { vh.update(dt); } catch (err) { /* the arms put themselves on when their file is in */ } return; }
+    for (const side of ['L', 'R']) {
+      const want = poseFor(side);
+      if (want !== poseNow[side]) { poseNow[side] = want; try { vh.setPose(side, want, want === 'press' ? 0.08 : 0.2); } catch (err) { /* rig's problem */ } }
+    }
+    if (vhTorch) {
+      const T = poseNow.R === 'torch' ? 'R' : poseNow.L === 'torch' ? 'L' : null;
+      vhTorch.visible = !!T;
+      if (T) { const so = vh.sockets[T]; vhTorch.position.set(so.position.x, so.position.y + 0.004, so.position.z - 0.02); vhTorch.rotation.set(0.10, (T === 'R' ? 0.10 : -0.10), 0); }
+    }
+    if (sleeveOn !== sleeveHex && sleeveHex != null) { sleeveOn = sleeveHex; try { vh.setSleeve(sleeveHex); } catch (err) { /* same */ } }
+    try {
+      vh.setTremble(clamp01(Math.max(trembleSet, holdingBreath ? 0.6 : 0, exertion * 0.5, ((fx.fear || 0) - 0.5) * 0.8)));
+      vh.setBlood(bloodSet);
+      vh.update(dt);
+    } catch (err) { /* same */ }
+    // the stride and the breath move them a little; a turn leaves them half a beat behind
+    const runK = smoothstep(2.8, 4.4, speed);
+    const on = settings().headBob !== false ? 1 : 0.25;
+    vh.group.position.set(
+      Math.sin(stride * Math.PI) * 0.010 * bobAmt * (1 + runK) * on + clamp(lookAX * 0.6, -0.03, 0.03),
+      (-Math.cos(stride * TAU) * 0.008 * bobAmt * (1 + 1.5 * runK) + Math.sin(breath * TAU) * 0.0025 * (1 + 2 * exertion)) * on,
+      0);
+  }
+
+  /**
+   * He is right outside and you are in a locker: you stop breathing. It comes back when he has gone past.
+   */
+  function updateHeldBreath() {
+    const ch = player.hidden && G.actors && G.actors.chaser ? G.actors.chaser() : null;
+    const d = ch ? Math.hypot(ch.pos.x - player.pos.x, ch.pos.z - player.pos.z) : 99;
+    if (!holdingBreath && ch && d < 3.4) {
+      holdingBreath = true;
+      if (breathLoop) { try { breathLoop.stop(0.15); } catch (err) { /* gone */ } breathLoop = null; breathVol = 0; }
+      sfxOr('breath_hold', 'gasp', { volume: 0.4 }, { volume: 0.18, rate: 1.2 });
+    } else if (holdingBreath && (!ch || d > 4.8)) {
+      holdingBreath = false;
+      sfxOr('breath_out', 'gasp', { volume: 0.5 }, { volume: 0.25, rate: 0.8 });
+      exertion = Math.max(exertion, 0.45);
+    }
+  }
+
+  /** A foot catches. Nothing is taken from the player but a step's worth of speed. */
+  function stumble(k = 1) {
+    if (player.frozen || spot || fallen) return;
+    const soft = settings().headBob === false ? 0.3 : 1;
+    player.vel.multiplyScalar(1 - 0.4 * clamp01(k));
+    cameraKick(-0.04 * k * soft, 0.5);
+    sfx('step_run', { volume: 0.9 });
+    sfx('cloth', { volume: 0.5 });
+    poseSet.L = { name: 'wall_palm', until: clock + 0.55 };
+    buzz(25);
+  }
+
+  /** Shoulder first into a wall or a door that will not give. */
+  function bump(v) {
+    if (bumpCool > 0 || v < 3.2) return;
+    bumpCool = 1.4;
+    const soft = settings().headBob === false ? 0.3 : 1;
+    cameraKick(0.028 * soft, 0.35);
+    sfx('thud', { volume: 0.32, rate: 1.25 });
+    sfx('cloth', { volume: 0.45 });
+    poseSet.L = { name: 'wall_palm', until: clock + 0.7 };
+    buzz(20);
   }
 
   /* ------------------------------------------------------------- stamina */
@@ -598,6 +731,7 @@ export function initPlayer() {
       if (player.stamina <= 0 && !exhausted) {
         exhausted = true;
         sfx('gasp', { volume: 0.35 });
+        stumble(0.7);
       }
     } else {
       sinceRun += dt;
@@ -610,7 +744,7 @@ export function initPlayer() {
     const want = clamp01((1 - player.stamina) * 1.2);
     exertion = damp(exertion, want, want > exertion ? 1.6 : 0.9, dt);
 
-    const vol = smoothstep(0.22, 0.9, exertion) * 0.6;
+    const vol = holdingBreath ? 0 : smoothstep(0.22, 0.9, exertion) * 0.6;
     if (vol > 0.02 && !breathLoop) {
       try { breathLoop = loop('breath', { volume: vol, rate: 2.4 }); } catch (err) { breathLoop = null; }
       breathVol = vol; breathSetAt = clock;
@@ -637,8 +771,7 @@ export function initPlayer() {
     stepEvt.run = run;
     events.emit('step', stepEvt);
     const slow = clamp01(speed / PLAYER.walk);
-    if (run) sfx('step_run', { volume: 0.8 + Math.random() * 0.12 });
-    else sfx('step_tile', { volume: (soft ? 0.3 : 0.4 + 0.22 * slow) * (0.9 + Math.random() * 0.2), rate: 0.96 + Math.random() * 0.08 });
+    footstep('player', { pos: player.pos, foot: Math.floor(stride) & 1 ? 'R' : 'L', gait: run ? 'run' : 'walk', volume: run ? 0.86 : soft ? 0.3 : 0.4 + 0.22 * slow });
   }
 
   function approachVel(tx, tz, rate, dt) {
@@ -662,6 +795,7 @@ export function initPlayer() {
           const nx = moveOut.nx || 0, nz = moveOut.nz || 0;
           if (nx !== 0 || nz !== 0) {
             const vn = player.vel.x * nx + player.vel.z * nz;
+            if (vn < -3.2) bump(-vn);
             if (vn < 0) { player.vel.x -= nx * vn; player.vel.z -= nz * vn; }
           } else {
             player.vel.x = (player.pos.x - ox) / dt; player.vel.z = (player.pos.z - oz) / dt;
@@ -1122,6 +1256,7 @@ export function initPlayer() {
     if (breath > 1) breath -= 1;
   }
 
+  const LIE_X = new THREE.Vector3(1, 0, 0), LIE_Y = new THREE.Vector3(0, 1, 0), LIE_Z = new THREE.Vector3(0, 0, 1), _lq = new THREE.Quaternion();
   function composeCamera(dt) {
     const on = settings().headBob !== false;
     const runK = smoothstep(2.8, 4.4, speed);
@@ -1139,6 +1274,7 @@ export function initPlayer() {
     const wantRoll = on ? clamp(-side / PLAYER.walk, -1.4, 1.4) * 0.016 + clamp(yawRate * 0.004, -0.012, 0.012) : 0;
     rollLean = damp(rollLean, wantRoll, 7, dt);
 
+    if (spot && spot.lie) player.pos.set(spot.pos.x, spot.pos.y || 0, spot.pos.z);          // carried along (the ride)
     const eyeH = spot ? (typeof spot.eyeY === 'number' ? spot.eyeY : 1.2) : PLAYER.eye;
     const fa = fallAmt;
     const h = lerp(eyeH, 0.2, fa) + (bobY + brY) * (1 - fa);
@@ -1161,10 +1297,24 @@ export function initPlayer() {
 
     const cp = Math.cos(player.pitch);
     dir.set(-sy * cp, Math.sin(player.pitch), -cy * cp);
+    if (spot && spot.lie) {
+      // on your back: feet toward spot.yaw, the eyes spot.lie.pitch above the way the feet point; the head turns on the pillow
+      const base = typeof spot.yaw === 'number' ? spot.yaw : player.yaw;
+      cam.quaternion.setFromAxisAngle(LIE_Y, base)
+        .multiply(_lq.setFromAxisAngle(LIE_X, (spot.lie.pitch || 0) + brP * 2 + kickPitch))
+        .multiply(_lq.setFromAxisAngle(LIE_Y, angleDelta(base, player.yaw)))
+        .multiply(_lq.setFromAxisAngle(LIE_X, player.pitch))
+        .multiply(_lq.setFromAxisAngle(LIE_Z, (spot.lie.roll || 0) + kickRoll));
+      dir.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    }
 
     // sprinting opens the view a touch (zoom, so nobody else's fov is disturbed)
     runFov = damp(runFov, on && player.running ? 1 : 0, player.running ? 2.5 : 4, dt);
-    const zoom = 1 - 0.04 * runFov;
+    // a script can narrow the view for a moment (never while running: the way out must stay wide)
+    focusNow = damp(focusNow, player.running ? 0 : clamp(+player.focus || 0, 0, 36), 2.4, dt);
+    if (focusNow < 0.02) focusNow = 0;
+    const half = ((cam.fov || 68) * Math.PI) / 360;
+    const zoom = (1 - 0.04 * runFov) * (focusNow > 0 ? Math.tan(half) / Math.tan(half - (focusNow * Math.PI) / 360) : 1);
     if (Math.abs(cam.zoom - zoom) > 0.0004) { cam.zoom = zoom; cam.updateProjectionMatrix(); }
   }
 
@@ -1243,7 +1393,7 @@ export function initPlayer() {
       } else showHold(best.progress > 0 ? best.progress : null, true);
     } else {
       showHold(null);
-      if (press && !holdLatch) { holdLatch = true; trigger(best); }
+      if (press && !holdLatch) { holdLatch = true; pressT = 0.35; trigger(best); }
     }
   }
 
@@ -1333,6 +1483,8 @@ export function initPlayer() {
     player.frozen = false; player.canRun = true; player.canInteract = true; player.speedMul = 1;
     player.autoOpenDoors = false;
     flickerT = deadT = deadIn = reviveT = 0; flickerMul = 1;
+    player.focus = 0; focusNow = 0; holdingBreath = false;
+    poseSet.L = poseSet.R = null; trembleSet = 0; bloodSet = 0; sleeveHex = null;
     holdItem(null);
     if (breathLoop) { try { breathLoop.stop(0.2); } catch (err) { /* gone */ } breathLoop = null; }
     player.vel.set(0, 0, 0);
@@ -1345,6 +1497,7 @@ export function initPlayer() {
     if (!(dt > 0)) return;
     if (dt > 0.1) dt = 0.1;
     clock += dt;
+    if (bumpCool > 0) bumpCool -= dt;
 
     updateLook(dt);
     updateKick(dt);
@@ -1363,7 +1516,9 @@ export function initPlayer() {
     composeCamera(dt);
     updateTorch(dt);
     updateHand(dt, lookAX, lookAY);
+    updateHeldBreath();
     updateInteract(dt);
+    updateViewHands(dt);
 
     // F: the torch
     if (!player.frozen && !fallen && pressed('flashlight') && player.hasFlashlight) setFlashlight(!player.flashlight);
@@ -1396,6 +1551,21 @@ export function initPlayer() {
     eye,
     dir,
     radius: PLAYER.radius,
+    focus: 0,
+    stumble,
+    hands: {
+      real: false,
+      pose(side, name, seconds = 0) { poseSet[side === 'R' ? 'R' : 'L'] = name ? { name, until: seconds > 0 ? clock + seconds : 0 } : null; },
+      sleeve(hex) { sleeveHex = hex == null ? null : hex; },
+      blood(k) { bloodSet = clamp01(+k || 0); },
+      tremble(k) { trembleSet = clamp01(+k || 0); },
+      get rig() { return vh; },
+      /** Where a thing in this hand sits (an Object3D that moves with it), or null while there are no real hands. */
+      socket(side) { return vh && !vh.empty && vh.sockets ? vh.sockets[side === 'R' ? 'R' : 'L'] : null; },
+      get poses() { return { ...poseNow }; },
+      /** Where the palm of that hand is in the world, while there are hands to see (else null). */
+      at(side, out = new THREE.Vector3()) { const so = vh && !vh.empty && vh.sockets && vh.sockets[side]; return so ? so.getWorldPosition(out) : null; },
+    },
     get torch() { return torch; },
 
     teleport,
@@ -1438,6 +1608,7 @@ export function initPlayer() {
 
   buildTorch();
   buildHand();
+  buildViewHands();
 
   events.on('heartbeat', (e) => {
     const v = e && typeof e.volume === 'number' ? e.volume : 1;

@@ -6,6 +6,7 @@
 import { THREE, G } from '../core.js';
 import * as TEXT from '../text.js';
 import { ritual, SPOTS, daniTo, okoroWrites, lockerTop } from './common.js';
+import { act, face, key, cue, narrow, handTo } from './stage.js';
 
 const { OBJ, PROMPTS, seq } = TEXT;
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
@@ -75,7 +76,7 @@ export async function run(ctx) {
   ctx.say('N1-11', { wait: false });                   // said as he takes hold of the trolley: he is already leaving
 
   /* ------------------------------------------------------------------ E1-04: the trolley, the palm on the door */
-  let ruleStarted = false;
+  let palmNow = false;
   const gideonLeaves = (async () => {
     if (!gideon) return;
     gideon.lookAt(null);
@@ -83,7 +84,7 @@ export async function run(ctx) {
     if (trolley) gideon.attachProp(trolley, { offset: { x: 0, z: -0.95 }, sound: 'wheel_empty' });   // the empty squeak, first time heard
     gideon.hum(true);
     await ctx.walk(gideon, { x: 44.6, z: 14.2 }, { anim: 'push', speed: 1.1 });
-    await ctx.until(() => ruleStarted, 16);            // "See the door right at the end…" finds him there if you look
+    await ctx.until(() => palmNow, 45);                // seen from Bay B, down the hall; gone before you get there
     await ctx.walk(gideon, { x: 46.0, z: 14.2 }, { anim: 'push', speed: 1.0 });
     gideon.detachProp();
     gideon.hum(false);
@@ -103,77 +104,127 @@ export async function run(ctx) {
     ctx.removeProp(trolley);
   })();
 
-  /* ------------------------------------------------------------------ E1-05: handover, the rule, the torch */
+  /* ------------------------------------------------------------------ E1-05: handover, on your feet; the rule at the line */
   const printerAt = ['wristband_printer'];
+  /** She walks and you walk with her: she waits for somebody to be within earshot, but not for ever. */
+  const stopAt = async (c, to, yaw, speed = 1.75) => {
+    if (dani) await c.walk(dani, to, { arriveYaw: yaw, speed, timeout: 16 });
+    if (dani) dani.lookAt('player');
+    await c.until(() => c.players.some((q) => q && q.pos && Math.hypot(q.pos.x - to.x, q.pos.z - to.z) < 6), 8);
+  };
+  const LINE_X = 47.0;                                  // where the new lino stops
+  ctx.scares?.(false);
   await R.handover({
     lines: [
-      ...seq('N1-12', 'N1-17'),
-      async (c) => {                                    // "One rule." — she steps out to the mouth of the station and points down the hall
-        ruleStarted = true;
+      (c) => { key(c, 'n1_board', { pos: V(12, 2.05, 7.3), color: 0xfff1d6, intensity: 0.7, distance: 3.4 }); face(dani, 'smile'); },
+      'N1-12',
+      async (c) => {                                    // S8: the wristband printer whirs; she pockets the band; the torch
+        const pr = c.api('wristband_printer');
+        if (pr && pr.print) pr.print();
+        c.sound('printer', { at: printerAt, y: 1.15 });
+        const line = c.say('N1-21');
+        if (dani) await c.walk(dani, { x: 9.45, z: 10.6 }, { arriveYaw: 2.6, timeout: 7 });
+        if (pr && pr.take) pr.take();
+        c.sound('paper', { at: printerAt, y: 1.15, volume: 0.6 });
+        if (dani) handToPocket(c, dani);
+        await c.sleep(c.skipping ? 0 : 1.7);
+        p.hasFlashlight = true;                         // "Here. Torch."
+        c.flag('torch', true);
+        c.item('torch', true);
+        c.sound('pickup');
+        c.tutorial('torch', 5);
+        await line;
+      },
+      async (c) => {                                    // Bay A, on the move
+        c.objective(OBJ.meetDani, dani);
+        const a = c.stand('h_a') || { x: 22, z: 13.5 };
+        await stopAt(c, { x: a.x - 0.6, z: 13.05 }, N);
+        if (pym) { pym.setBedPose('wave'); c.after(4, () => { if (pym.bedPose === 'wave') pym.setBedPose('sit_up'); }); }
+        c.tutorial('lamps', 6);
+      },
+      'N1-13',
+      async (c) => {                                    // Bay B; and down at the far end, a man with his palm flat on a door
+        palmNow = true;
+        const b = c.stand('h_b') || { x: 32, z: 13.5 };
+        await stopAt(c, { x: b.x - 0.4, z: 13.05 }, N);
+      },
+      'N1-14',
+      async (c) => {                                    // the window of Side Room 8
+        await stopAt(c, { x: 45.6, z: 13.0 }, N);
+        if (dani) { dani.lookAt(V(49.75, 1.0, 9)); face(dani, 'neutral'); }
+      },
+      'N1-15',
+      (c) => { c.say('N1-29', { wait: false }); },
+      'N1-16', 'N1-17',
+      async (c) => {                                    // the line. She stops short of it, and does not put a foot over
+        if (dani) { dani.autoLook = false; await stopAt(c, { x: LINE_X - 0.75, z: 13.15 }, E, 1.4); }
         const line = c.say('N1-18');
+        cue(c, 'line');
         if (dani) {
-          dani.autoLook = false;
-          await c.walk(dani, { x: 14.6, z: 12.85 }, { arriveYaw: E, timeout: 6 });
-          dani.setAnim('point', { fade: 0.3 });
+          act(dani, 'point', 'point', { fade: 0.3 });
           dani.lookAt(V(47.9, 1.5, 13.5));
         }
         await line;
       },
+      (c) => { if (dani) { dani.setAnim('idle', { fade: 0.4 }); dani.autoLook = true; dani.lookAt('player'); c.wait(dani.face('player', 0.7), 2); } },
       'N1-19',
-      (c) => { if (dani) { dani.setAnim('idle', { fade: 0.4 }); dani.autoLook = true; dani.lookAt('player'); } },
+      () => { face(dani, 'stern'); narrow(ctx, 6); },
       'N1-20',
-      async (c) => {                                    // S8: the wristband printer whirs; she pockets the band
-        const pr = c.api('wristband_printer');
-        if (pr && pr.print) pr.print();
-        c.sound('printer', { at: printerAt, y: 1.15 });
-        c.say('N1-21', { wait: false });
-        c.after(3.4, () => {                            // "Here. Torch." — the round can start while she is still talking
-          p.hasFlashlight = true;
-          c.flag('torch', true);
-          c.item('torch', true);
-          c.sound('pickup');
-          c.tutorial('torch', 5);
-          c.tutorial('lamps', 6);
-        });
-        (async () => {
-          if (!dani) return;
-          await c.walk(dani, { x: 9.45, z: 10.6 }, { arriveYaw: 2.6, timeout: 7 });
-          if (pr && pr.take) pr.take();
-          c.sound('paper', { at: printerAt, y: 1.15, volume: 0.6 });
-          await c.sleep(1.6);
-          daniTo(c, SPOTS.daniCounter);
-        })();
-        await c.sleep(3.5);
-      },
+      () => { narrow(ctx, 0); face(dani, 'smile', 0.7); if (dani) dani.lookAt(V(LINE_X, 0, 13.4)); },
+      'N1-51',
+      (c) => { c.objective(null); if (dani) dani.lookAt('player'); },
     ],
   });
+  ctx.scares?.(true);
+  // over it, the first time tonight: your name, once, in one breath. (She does not shout. She does not have to.)
+  ctx.when(() => p.pos && p.room === 'corr_main' && p.pos.x > LINE_X + 0.15).then((over) => {
+    if (over === false || ctx.skipping) return;
+    ctx.say('N1-52', { wait: false });
+    if (dani) dani.lookAt('player');
+  });
 
-  /* ------------------------------------------------------------------ E1-06 / E1-07: obs round (5) */
-  let signed = 0;
-  await R.obsRound([1, 2, 4, 6, 8], (bed, phase, c) => {
-    if (phase === 'signed') { if (++signed === 3 && dani) daniTo(c, SPOTS.daniHallTreat); return; }
+  /* ------------------------------------------------------------------ E1-06 / E1-07: obs round: three for you, two for her */
+  const obsDone = { v: false };
+  if (dani) (async () => {
+    for (const bed of [8, 2]) {
+      const at = ctx.stand('bed' + bed + '_side');
+      if (!at) continue;
+      await ctx.walk(dani, at, { speed: 1.5, timeout: 30, arriveYaw: at.yaw });
+      if (obsDone.v) return;
+      dani.setAnim('work_bent', { fade: 0.4 });
+      await ctx.sleep(4.5);
+      dani.setAnim('idle', { fade: 0.4 });
+      ctx.sound('beep', { at: ['monitor_bed' + bed, 'bed' + bed + '_monitor'], volume: 0.4 });
+      const ch = ctx.api('chart_bed' + bed); if (ch && ch.setSigned) ch.setSigned(true);
+    }
+    if (!obsDone.v) daniTo(ctx, SPOTS.daniHallTreat);
+  })();
+  if (edie) ctx.near(edie, 3.0, {}).then((ok) => {
+    if (!ok || ctx.skipping || obsDone.v || !edie.bedPose) return;     // (once she is up and walking this is somebody else's scene)
+    edie.setBedPose('sit_up');
+    ctx.say('N1-24', { wait: false });
+  });
+  await R.obsRound([1, 4, 6], (bed, phase, c) => {
+    if (phase === 'signed') return;
     switch (bed) {
       case 1:
         if (pym) { pym.setBedPose('wave'); c.after(3.2, () => { if (pym.bedPose === 'wave') pym.setBedPose('sit_up'); }); }
         c.say(['N1-22', 'N1-23'], { wait: false });
         break;
-      case 2:
-        if (edie) edie.setBedPose('sit_up');
-        c.say('N1-24', { wait: false });
-        break;
       case 4: okoroWrites(c, 'N1-25', { wait: false }); break;
       case 6: c.say(['N1-26', 'N1-27', 'N1-28'], { wait: false }); break;
-      case 8: c.say('N1-29', { wait: false }); break;
       default: break;
     }
   }, { from: '21:00', to: '22:40' });
+  obsDone.v = true;
 
   /* ------------------------------------------------------------------ E1-08: the drug fridge, on Casey's badge */
   if (dani) daniTo(ctx, SPOTS.daniHallTreat);
-  (async () => {
-    if (dani) await ctx.until(() => dani.distToPlayer() < 8, 9);
-    await ctx.say(['N1-30', 'N1-31']);
-  })();
+  // she asks you before there is anything to tap: the ward's chatter gives way, and the reader waits for "Use yours."
+  if (dani) await ctx.until(() => dani.distToPlayer() < 9, 2.5);
+  await ctx.say('N1-30', { drop: true });
+  ctx.say('N1-31', { wait: false });
+  await ctx.sleep(1.4);
   const { tray } = await R.drugFridge(12);
 
   /* ------------------------------------------------------------------ E1-09: the blue tray, the black lid */
@@ -329,5 +380,26 @@ export async function run(ctx) {
     lines: [(c) => { c.say(['N1-48', 'N1-49', 'N1-50'], { wait: false }); }],     // "Go on, go home." — you may
   });
   ctx.flag('night1', true);
-  await R.goHome();
+  await R.goHome({
+    // the last picture: the wave stops half way, the smile goes with it, and she turns to look down the hall
+    onShut: async (c, { dani: d }) => {
+      if (!d) return;
+      face(d, 'smile', 1, 0);
+      await c.sleep(0.5);
+      d.setAnim('still', { fade: 0.9 });
+      face(d, 'neutral', 1, 0.8);
+      await c.sleep(0.9);
+      d.lookAt(V(9.2, 1.5, 13.5));
+      if (d.face) c.wait(d.face(0.1, 1.4), 2);
+      await c.sleep(0.8);
+    },
+    hold: 2.2,
+  });
 }
+
+/** The band goes into her pocket. */
+function handToPocket(ctx, dani) {
+  const h = handTo(dani, 'R', () => V(dani.pos.x + 0.16, 0.92, dani.pos.z + 0.1), { seconds: 0.5 });
+  ctx.after(1.1, () => h.off(0.5));
+}
+

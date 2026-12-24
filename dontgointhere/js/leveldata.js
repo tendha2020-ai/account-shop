@@ -123,28 +123,32 @@ export const DOORS = [
 
 const L = (id, room, x, z, extra = {}) => ({ id, room, x, z, kind: 'panel', on: true, broken: false, ...extra });
 const WARM = 0xffc98a;
+const OLD = 0xe6fbe4, DAY = 0xf2f7ff, AMBER = 0xffe2b0, COOL = 0xeaf4ff;      // tube colours; the only green light in the building
 
 export const LIGHTS = [
-  ...[10, 14, 18, 22, 26, 30, 34, 38, 42, 46].map((x, i) => L('P' + (i + 1), 'corr_main', x, 13.5)),
-  L('S1', 'corr_south', 15, 22.5), L('S2', 'corr_south', 24, 22.5), L('S3', 'corr_south', 33, 22.5), L('S4', 'corr_south', 42, 22.5),
-  L('W1', 'corr_west', 9.5, 19.5),
-  L('LL1', 'lift_lobby', 2.6, 20.5), L('LL2', 'lift_lobby', 5.8, 20.5, { broken: true }),
-  L('SR1', 'staff_room', 4.2, 13.5),
+  // The hall's tubes are thirty years of replacements: tired green-white ones, a new cool one, and one in three
+  // yellowed and dimmer, so the walk to Room 9 goes in and out of the light.
+  ...[[10, OLD, 1.05], [14, DAY, 1], [18, AMBER, 0.62], [22, OLD, 1], [26, DAY, 0.95], [30, AMBER, 0.55], [34, OLD, 0.9], [38, OLD, 0.95], [42, AMBER, 0.5], [46, OLD, 0.85]]
+    .map(([x, color, intensity], i) => L('P' + (i + 1), 'corr_main', x, 13.5, { color, intensity })),
+  L('S1', 'corr_south', 15, 22.5, { color: DAY, intensity: 0.8 }), L('S2', 'corr_south', 24, 22.5, { color: AMBER, intensity: 0.5 }), L('S3', 'corr_south', 33, 22.5, { color: OLD, intensity: 0.8 }), L('S4', 'corr_south', 42, 22.5, { color: DAY, intensity: 0.7 }),
+  L('W1', 'corr_west', 9.5, 19.5, { color: DAY }),
+  L('LL1', 'lift_lobby', 2.6, 20.5, { color: AMBER, intensity: 0.8, broken: true }), L('LL2', 'lift_lobby', 5.8, 20.5, { color: DAY, intensity: 1.6 }),
+  L('SR1', 'staff_room', 4.2, 13.5, { color: AMBER, intensity: 1.05 }),
   L('SR_lamp', 'staff_room', 1.2, 11.0, { kind: 'lamp', color: WARM, intensity: 0.7, distance: 5 }),
-  L('NS1', 'nurses_station', 10.5, 9), L('NS2', 'nurses_station', 13.8, 9),
+  L('NS1', 'nurses_station', 10.5, 9, { color: 0xfff0d6 }), L('NS2', 'nurses_station', 13.8, 9, { color: 0xfff0d6, intensity: 0.85 }),
   L('NS_lamp', 'nurses_station', 9.2, 11.3, { kind: 'lamp', color: WARM, intensity: 0.6, distance: 4 }),
-  L('TR1', 'treatment_room', 18, 9),
-  L('BA1', 'bay_a', 22, 8.6, { intensity: 0.55 }), L('BA2', 'bay_a', 26, 8.6, { intensity: 0.55 }),
-  L('BB1', 'bay_b', 30, 8.6, { intensity: 0.55 }), L('BB2', 'bay_b', 34, 8.6, { intensity: 0.55 }),
-  L('BC1', 'bay_c', 38, 8.6, { intensity: 0.55 }), L('BC2', 'bay_c', 42, 8.6, { intensity: 0.55 }),
-  L('R8', 'side_room_8', 47.5, 9, { intensity: 0.7 }),
+  L('TR1', 'treatment_room', 18, 9, { color: COOL, intensity: 1.15 }),
+  L('BA1', 'bay_a', 22, 8.6, { color: DAY, intensity: 0.7 }), L('BA2', 'bay_a', 26, 8.6, { color: DAY, intensity: 0.7 }),
+  L('BB1', 'bay_b', 30, 8.6, { color: DAY, intensity: 0.7 }), L('BB2', 'bay_b', 34, 8.6, { color: DAY, intensity: 0.7 }),
+  L('BC1', 'bay_c', 38, 8.6, { color: DAY, intensity: 0.7 }), L('BC2', 'bay_c', 42, 8.6, { color: DAY, intensity: 0.7 }),
+  L('R8', 'side_room_8', 47.5, 9, { color: DAY, intensity: 0.7 }),
   L('R9_lamp', 'side_room_9', 58.4, 12.0, { kind: 'lamp', color: 0xffb870, intensity: 1.8, distance: 11 }),   // the one warm room: the lamp has to carry 8 x 9 m
   L('R9_in_use', 'corr_main', 47.75, 13.5, { kind: 'red', color: 0xff2a1a, intensity: 0.5, distance: 5, on: false }),
   L('R9_exit', 'side_room_9', 51.3, 16.5, { kind: 'exit', color: 0x3dff8a, intensity: 0.35, distance: 4 }),
-  L('K1', 'kitchen', 13, 18),
-  L('DR1', 'day_room', 18, 18), L('DR2', 'day_room', 22.5, 18, { broken: true }),
-  L('SL1', 'sluice', 27, 18),
-  L('BT1', 'bathroom', 31.5, 18),
+  L('K1', 'kitchen', 13, 18, { color: COOL }),
+  L('DR1', 'day_room', 18, 18, { color: 0xfff0d6 }), L('DR2', 'day_room', 22.5, 18, { color: AMBER, broken: true }),
+  L('SL1', 'sluice', 27, 18, { color: OLD }),
+  L('BT1', 'bathroom', 31.5, 18, { color: COOL, intensity: 1.25 }),
   L('RR_lamp', 'relatives_room', 38.52, 20.6, { kind: 'lamp', color: WARM, intensity: 0.85, distance: 6.5 }),   // beside the sofa (E3-18)
   L('ST1', 'store', 42, 18, { on: false }),
   L('SV1', 'service_lobby', 48, 19.5, { broken: true }),
@@ -336,4 +340,9 @@ export const ZONES = [
 // addressable (level.props.get(id)); the rest are merged per room.
 // Each area's dressing lives in its own file; night-specific props are spawned by the night scripts.
 
-export const PROPS = [...DRESS_WEST, ...DRESS_STATION, ...DRESS_BAYS, ...DRESS_CORE, ...DRESS_EAST];
+// The first thing you see coming out of the lift: a wheelchair somebody has left at the ward doors, facing in, the
+// blanket still over the seat as if they had only just got up.
+const FIRST_SIGHT = [
+  { id: 'lobby_wheelchair', type: 'wheelchair', room: 'lift_lobby', x: 6.75, z: 22.15, rot: -1.95, opts: { blanket: true } },
+];
+export const PROPS = [...DRESS_WEST, ...DRESS_STATION, ...DRESS_BAYS, ...DRESS_CORE, ...DRESS_EAST, ...FIRST_SIGHT];

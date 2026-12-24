@@ -2,7 +2,8 @@
 // Bed 1 is empty and Pym's teeth are still in his cup. The door log has grown by one identical line. The mortuary
 // card says 03:07, not half past seven. Lamp 9 lights on the call panel and Dani calls it a fault. And at 03:07,
 // from the biscuit drawer 35 m away, Gideon pulls a tall, heavy linen cage out of Room 8 and into Room 9, on a
-// wedge of warm light, and the red lamp comes on. For ninety seconds the door is not locked.
+// wedge of warm light, and the red lamp comes on. For ninety seconds the door is not locked. Before that he combs
+// the hair of the man in Bed 8 and gives him a name (n2_comb); after it Dani takes your pulse (n2_pulse).
 //
 // Beats (ctx.mark labels, all reachable with __dgit.skipTo):
 //   arrive · clockin · handover · strip · pym_things · obs · fridge · tray · blacklid · key · mortuary · bell9 ·
@@ -10,9 +11,12 @@
 
 import { THREE, G } from '../core.js';
 import * as TEXT from '../text.js';
-import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, refuse, approach } from './common.js';
+import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, refuse, approach, placeMint, trayWaits } from './common.js';
 import { getInteractable, trigger } from '../interact.js';
 
+import { act, clasp, cue, face, sound, headOf, holdBeat, key, narrow, holdView, over, handTo, palm, prop, inHand, before, fromHerPocket, reduceFlashes, reduceMotion } from './stage.js';
+
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const { OBJ, PROMPTS, SPECIAL, LOOKS, SIGNS } = TEXT;
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -88,32 +92,33 @@ export async function run(ctx) {
 
   /* ------------------------------------------------------------------ E2-04: obs round (4) */
   let signed = 0;
-  await R.obsRound([2, 4, 6, 8], (bed, phase, c) => {
+  // Dani has done Bed 2 already. Edie has something to tell you all the same, if you come near
+  if (edie) ctx.near(edie, 3.0, {}).then((ok) => {
+    if (!ok || ctx.skipping) return;
+    edie.lookAt('player');
+    ctx.say('N2-09', { wait: false });
+  });
+  let peterUp = false;
+  const peterDone = peter(ctx).then(() => { peterUp = false; });
+  await R.obsRound([4, 6, 8], (bed, phase, c) => {
     if (phase === 'signed') { if (++signed === 2 && dani) daniTo(c, SPOTS.daniHallTreat); return; }
     switch (bed) {
-      case 2:
-        if (edie) edie.lookAt('player');
-        c.say('N2-09', { wait: false });
-        break;
       case 4:
         (async () => { await okoroWrites(c, 'N2-10'); await c.say('N2-11'); await okoroWrites(c, 'N2-12'); })();
         break;
       case 6: c.say(['N2-13', 'N2-14', 'N2-15'], { wait: false }); break;
-      case 8:
-        // S10: a mint on the bare locker of a man on a ventilator. Casey only remarks on it once it has been seen.
-        (async () => {
-          const ok = await c.until(() => p.isLookingAt && p.isLookingAt(mint8, 0.5, 4), 25);
-          if (ok && !c.skipping) c.say('N2-16', { wait: false });
-        })();
-        break;
+      case 8: return peterUp ? peterDone : null;                           // you do not do his chart round a man who is combing his hair
       default: break;
     }
+    return null;
   }, { from: '21:30', to: '22:40' });
 
   /* ------------------------------------------------------------------ task 5: the drug fridge (11), the tray, the black lid */
   if (dani) daniTo(ctx, SPOTS.daniHallTreat);
-  const { tray } = await R.drugFridge(11);
-  const { cup } = await R.trayToCounter({ tray, lines: ['N2-17'] });
+  // the tray has gone through already. The count is yours to make; the row in the log is written, and wants initials
+  trayWaits(ctx);
+  await R.drugFridge(11, { tray: false, onCount: (c) => { if (dani) dani.lookAt('player'); c.say('N2-36', { wait: false }); } });
+  const { cup } = await R.cupFromCounter({ lines: ['N2-17'], objective: OBJ.blackLid(8) });
   if (dani) ctx.after(3, () => daniTo(ctx, { x: 44.4, z: 13.15 }, { face: false }));   // she follows you down to Room 8
   await R.blackLid(8, 'leave', { cup });                                               // E2-06: left on his locker
   ctx.clock('23:50');
@@ -133,8 +138,28 @@ export async function run(ctx) {
   /* ------------------------------------------------------------------ task 6: the mortuary */
   let cardRead = false;
   await R.mortuaryRun({
-    onDescend: async (c, { motor }) => {                  // E2-08: the lift stalls in the dark
+    insideRide: true,
+    onDescend: async (c, { motor, inside }) => {          // E2-08: the lift stalls, and you are awake in it
       scares(false);
+      if (inside) {
+        await c.sleep(1.6);
+        c.sound('lift_jolt', { volume: 1 });
+        try { if (p.cameraKick) p.cameraKick(-0.05, 0.35); } catch (err) { /* */ }
+        if (motor) motor.setVolume(0, 0.05);
+        c.dread(0.5);
+        c.light('LC1', false, reduceFlashes() ? {} : { flicker: true });
+        await c.sleep(0.7);
+        // two floors up, somebody is happy in his work. Three bars; then he has heard the quiet too
+        const hum = c.loop('hum_waltz', { pos: V(52.3, 7.5, 21), volume: 0.4, muffled: true });
+        await c.sleep(2.4);
+        hum.stop(0.05);
+        await c.sleep(0.5);
+        c.light('LC1', true, { flicker: true, intensity: 0.6 });
+        c.sound('lift_jolt', { volume: 0.45 });
+        if (motor) motor.setVolume(0.7, 0.6);
+        await c.sleep(0.9);
+        return;
+      }
       await c.sleep(0.4);
       c.sound('lift_jolt', { volume: 1 });
       try { if (p.cameraKick) p.cameraKick(-0.05, 0.35); } catch (err) { /* */ }
@@ -255,7 +280,7 @@ export async function run(ctx) {
       biscuits = c.prop('biscuits', { at: { x: 12, z: 12.3 }, y: 1.12 });
       if (biscuits) c.hold(biscuits);
       c.after(1.4, () => { if (dr && dr.setOpen) dr.setOpen(0, 0); });
-      windowT0 = G.time;
+      windowT0 = G.time + 14;                              // (his stop under the light is not taken out of your time)
       c.until(() => p.seated).then(() => {                 // biscuits delivered: the window shuts
         delivered = true;
         closeWindow();
@@ -269,7 +294,7 @@ export async function run(ctx) {
     afterLines: async (c) => {
       /* E2-16: she sits with her back to the door; red glow at the edges of the glass */
       c.mark('tea_sit');
-      await c.until(() => seqDone, 20);
+      await c.until(() => seqDone, 22);
       glassGlow(c);
       await c.sleep(0.8);
       if (seen) await c.say(['N2-22', 'N2-23', 'N2-24']);
@@ -302,7 +327,8 @@ export async function run(ctx) {
     c.door('d_staff', { open: true, instant: true });
     if (dani) { dani.stop(); dani.teleport({ x: 6.2, z: 12.4 }, 1.9); dani.setAnim('idle'); dani.solid = true; dani.lookAt('player'); }
     await c.sleep(1.0);
-    c.fade(0, 2.0);
+    await c.fade(0, 2.0);
+    await thePulse(c);
   }, {
     after: (c) => {
       scares(true);
@@ -322,7 +348,7 @@ export async function run(ctx) {
     lines: [(c) => { scares(false); }, 'N2-30', 'N2-31', (c) => { c.say('N2-32', { wait: false }); }],   // S23: her first real out
   });
   ctx.flag('night2', true);
-  await R.goHome();
+  await R.goHome({ onShut: (c, { dani: d }) => fromHerPocket(c, d, ['badge_wren', 'badge'], { pose: { y: -0.1, z: -0.02 } }), hold: 0.8 });
 
   /* ================================================================== the night's pieces */
 
@@ -426,6 +452,12 @@ export async function run(ctx) {
     if (g) {
       c.dread(0.5);
       await c.walk(g, { x: 46.5, z: 13.6 }, { backwards: true, speed: 0.55, arriveYaw: N, timeout: 9 });   // he backs out, pulling it
+      const watch = c.every(0.1, () => {                    // while you look at him there is nothing else to look at
+        const a = c.cast.gideon;
+        narrow(c, !seqDone && a && p.isLookingAt && p.isLookingAt(V(a.pos.x, 1.35, a.pos.z), 0.3, 48) ? (reduceMotion() ? 4 : 8) : 0);
+      });
+      c.until(() => seqDone, 90).then(() => { watch(); narrow(c, 0); });
+      if (!delivered && !c.skipping) await underTheLight(c, g);
       await c.wait(g.face(E, 0.9), 2);
     } else await c.sleep(4);
     await c.sleep(0.4);
@@ -440,7 +472,7 @@ export async function run(ctx) {
     const wedge = floorSpill(c, { x: 47.95, z: 13.5, dir: 'w', len: 3.4, w0: 0.95, w1: 2.6, color: WARM, peak: 0.42 });
     airlock.to(1, 0.7);
     wedge.to(1, 0.9);
-    if (g) await c.walk(g, { x: 53.4, z: 13.5 }, { anim: 'push', speed: 0.85, timeout: 16 });
+    if (g) await c.walk(g, { x: 53.4, z: 13.5 }, { anim: 'push', speed: delivered ? 1.6 : 0.95, timeout: 22 });
     else await c.sleep(6);
     if (g) {
       g.detachProp();
@@ -470,6 +502,249 @@ export async function run(ctx) {
     seqDone = true;
     if (!delivered) { closeWindowArmed = true; closeWindow = room9Window2(c); }
     await tracking;
+  }
+
+  /**
+   * E2-13, nearer (contract 6): west, to the one lit panel. A blanket out of the store. He tucks it round whatever is in
+   * the cage; a hand slips out over the edge, and he folds it back in, as you would a child's. Then he takes them home.
+   */
+  async function underTheLight(c, g) {
+    const stopX = 39.4, X = 38.35;
+    c.light('P8', false);
+    await c.wait(g.face(W, 0.8), 2);
+    const cage = c.propGroup('gideon_cage');
+    await c.walk(g, { x: stopX, z: 13.55 }, { anim: 'push', speed: 1.05, arriveYaw: W, timeout: 12 });
+    if (delivered || !cage) { c.light('P8', true); return; }
+    g.detachProp();
+    c.place(cage, X, 0, 13.55, W);
+    key(c, 'n2_cage', { pos: V(X + 0.2, 2.15, 13.3), color: 0xdfeedd, intensity: 0.8, distance: 3.4 });
+    c.door('d_store_n', { open: true, by: 'gideon' });
+    await c.walk(g, { x: 41.9, z: 14.55 }, { arriveYaw: S, speed: 1.3, timeout: 6 });
+    await c.sleep(0.6);
+    const folded = prop(c, ['blanket_folded'], { at: { x: 42, z: 15 }, y: 0.9 });
+    const drop = inHand(c, g, 'R', folded, { y: -0.1, z: -0.12 });
+    c.sound('cloth', { pos: V(42, 1, 14.8), volume: 0.7 });
+    await c.walk(g, { x: X + 0.15, z: 12.62 }, { arriveYaw: S, speed: 1.2, timeout: 7 });
+    c.door('d_store_n', { open: false, by: 'gideon' });
+    drop();
+    // over the top of it, and in at the corners
+    const over1 = prop(c, ['blanket_folded'], { at: { x: X, z: 13.5 }, y: 1.56, rot: W, opts: {} });
+    if (over1) over1.scale.set(1.7, 0.8, 1.7);
+    c.sound('cloth', { pos: V(X, 1.4, 13.4), volume: 0.8 });
+    g.stoop = 0.25;
+    act(g, 'tuck_blanket', 'work_bent', { fade: 0.4 });
+    const r = handTo(g, 'R', V(X + 0.3, 1.42, 13.2), { seconds: 0.5 }), l = handTo(g, 'L', V(X - 0.28, 1.42, 13.2), { seconds: 0.5 });
+    await c.sleep(1.6);
+    // …and something slips out
+    const gone = delivered;
+    if (!gone) {
+      const hand = paleHand(c, X - 0.1, 1.44, 13.12);
+      cue(c, 'found_1');
+      c.sound('cloth', { pos: V(X, 1.2, 13.1), volume: 0.6 });
+      c.dread(0.62);
+      await c.sleep(1.5);
+      r.to(V(X - 0.08, 1.2, 13.02));
+      l.to(V(X - 0.18, 1.3, 13.05));
+      await c.sleep(0.8);
+      await over(c, 0.9, (k) => hand.lift(k));
+      hand.off();
+      r.to(V(X + 0.1, 1.5, 13.2)); l.to(V(X - 0.2, 1.5, 13.2));
+      await c.sleep(0.9);
+    }
+    r.off(0.4); l.off(0.4);
+    g.stoop = 0;
+    g.setAnim('idle', { fade: 0.4 });
+    await c.walk(g, { x: X - 1.0, z: 13.0 }, { speed: 1.2, timeout: 4 });
+    await c.walk(g, { x: X - 0.95, z: 13.55 }, { arriveYaw: E, speed: 1.2, timeout: 3 });
+    if (over1) c.removeProp(over1);
+    c.place(cage, X, 0, 13.55, E);
+    g.attachProp(cage, { offset: { x: 0, z: -0.95 }, sound: 'wheel_loaded' });
+    c.after(1.5, () => c.light('P8', true));
+    await c.walk(g, { x: 46.4, z: 13.5 }, { anim: 'push', speed: 1.15, arriveYaw: E, timeout: 12 });
+  }
+
+  /**
+   * The pulse. She has seen a scratch, she says. She turns your wrist over and looks at her watch, and says nothing at
+   * all, and lets go. (Friday, on the trolley: "Seventy-two. Same as Tuesday.") No hand given: she takes it.
+   */
+  async function thePulse(c) {
+    if (!dani || c.skipping) return;
+    c.onCleanup(() => { p.speedMul = 1; });
+    const nearest = () => c.players.filter((q) => q && q.pos).sort((a, b) => Math.hypot(a.pos.x - dani.pos.x, a.pos.z - dani.pos.z) - Math.hypot(b.pos.x - dani.pos.x, b.pos.z - dani.pos.z))[0] || p;
+    await approach(c, dani, 0.85, 5);
+    dani.lookAt('player');
+    face(dani, 'warm', 0.8);
+    const line = c.say('N2-37');
+    const out = V(0, 0, 0);
+    const reach = () => { const q = nearest(), dx = q.pos.x - dani.pos.x, dz = q.pos.z - dani.pos.z, d = Math.hypot(dx, dz) || 1, L = Math.min(0.5, d * 0.55); return out.set(dani.pos.x + dx / d * L, 1.05, dani.pos.z + dz / d * L); };
+    await c.sleep(1.2);
+    const arm = handTo(dani, 'R', reach, { seconds: 0.6 });
+    const took = await holdBeat(c, { id: 'n2_pulse', at: reach, prompt: PROMPTS.giveHand, hold: 0.8, timeout: 8, radius: 2.6, angle: 0.95 });
+    await line;
+    const near = Math.hypot(nearest().pos.x - dani.pos.x, nearest().pos.z - dani.pos.z) < 2.4;
+    if (!near) { arm.off(0.5); face(dani, 'neutral'); return; }
+    const mineToo = took.ok ? took.mine : nearest() === p || !c.duo;
+    let release = () => {};
+    if (mineToo) {
+      p.hands.pose('L', 'hold_hand');
+      // arm's length was too far for a wrist to be held at: the last half metre is yours (and she does not step aside for you)
+      dani.solid = false;
+      const dx = p.pos.x - dani.pos.x, dz = p.pos.z - dani.pos.z, d = Math.hypot(dx, dz) || 1;
+      if (d > 0.84 && !p.seated) await c.wait(p.walkTo({ x: dani.pos.x + dx / d * 0.76, z: dani.pos.z + dz / d * 0.76 }, { speed: 1.2 }), 1.2);
+      p.stopWalk && p.stopWalk();
+      p.speedMul = 0;
+      release = holdView(c, () => headOf(dani, -0.36), 0.85);
+      arm.to(clasp(dani, 'R', 'L'));
+      if (dani.character && dani.character.setHand) dani.character.setHand('R', 'grip');
+      narrow(c, 8);
+    }
+    c.sound('cloth', { pos: out, volume: 0.45 });
+    // the fob watch on her tunic: four seconds of it
+    const watch = handTo(dani, 'L', () => before(dani, -0.06, 1.13, 0.17), { seconds: 0.5 });
+    const watchAt = V(0, 0, 0);
+    dani.lookAt(before(dani, -0.05, 1.0, 0.34, watchAt));
+    face(dani, 'neutral', 1, 0.6);
+    c.dread(0.4);
+    for (let i = 0; i < 4; i++) { sound(c, ['fob_watch', 'clock_tick'], { pos: V(dani.pos.x, 1.3, dani.pos.z), volume: 0.5 }); await c.sleep(1.0); }
+    dani.lookAt('player');
+    face(dani, 'smile', 0.9, 0.5);
+    release(); narrow(c, 0);
+    if (mineToo) { p.hands.pose('L', null); p.speedMul = 1; c.after(2.5, () => { dani.solid = true; }); if (dani.character && dani.character.setHand) dani.character.setHand('R', null); }
+    arm.off(0.5); watch.off(0.5);
+    await c.sleep(0.7);
+    c.after(3, () => face(dani, 'neutral'));
+  }
+
+  /** A forearm and a hand over the lip of the cage, hanging. */
+  function paleHand(c, x, y, z) {
+    const pivot = new THREE.Group();
+    const mat = new THREE.MeshLambertMaterial({ color: 0x9a948a });
+    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.034, 0.24, 3, 8), mat); fore.position.y = -0.14;
+    const palmM = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), mat); palmM.scale.set(0.95, 1.15, 0.5); palmM.position.y = -0.33;
+    pivot.add(fore, palmM);
+    for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, 0.055, 2, 6), mat); f.position.set(-0.027 + i * 0.018, -0.405, 0.008); f.rotation.x = 0.25; pivot.add(f); }
+    pivot.position.set(x, y, z);
+    pivot.rotation.x = -0.12;
+    G.scene.add(pivot);
+    let t = 0;
+    const swing = c.every(0, () => { t += G.dt; pivot.rotation.z = Math.sin(t * 5.2) * 0.22 * Math.exp(-t * 1.4); });
+    let on = true;
+    const off = () => { if (!on) return; on = false; swing(); pivot.removeFromParent(); pivot.traverse((o) => o.geometry && o.geometry.dispose()); mat.dispose(); };
+    c.onCleanup(off);
+    return { lift: (k) => { pivot.position.y = y + 0.3 * k; pivot.position.z = z + 0.2 * k; pivot.rotation.x = -0.12 + 1.2 * k; }, off };
+  }
+
+  /**
+   * Bed 8 (contract 6): the porter, on a chair by a man nobody has come for, combing his hair. You should like him.
+   * Nobody comes for a minute after the last chart: he is just leaving, and says it at the door.
+   */
+  async function peter(c) {
+    if (c.ward && c.ward.mint) { c.removeProp(c.ward.mint); c.ward.mint = null; }      // not yet: he puts it there himself
+    const putMint = () => { if (c.ward && !c.ward.mint) c.ward.mint = placeMint(c, 8, 'mint'); };
+    if (c.skipping) { putMint(); return; }
+    await c.until(() => !c.cast.gideon && !c.players.some((q) => q && q.pos && (q.room === 'side_room_8' || p.canSee(V(46.5, 1.4, 11.8), 30))), 60);
+    if (c.skipping || c.cast.gideon) { putMint(); return; }
+    const g = c.spawn('gideon', null, { x: 49.95, z: 10.1 });
+    if (!g) { putMint(); return; }
+    peterUp = true;
+    const head = c.cast.unknown ? headOf(c.cast.unknown) : V(50.35, 0.92, 9);
+    const seatP = { x: head.x - 0.34, z: 9.88 };            // this side of the bed: his back is the first you see of him
+    const chair = c.prop('chair', { at: seatP, rot: N, id: 'n2_chair8' });
+    g.autoLook = false;
+    g.place(seatP, { yaw: N, y: 0 });
+    g.setAnim('sit', { fade: 0 });
+    g.stoop = 0.35;
+    g.solid = false;
+    g.lookAt(head);
+    face(g, 'warm', 1, 0);
+    const comb = prop(c, ['comb'], { at: seatP, y: 0.9 });
+    let combAway = inHand(c, g, 'R', comb, { y: -0.09, rx: 0.4 });
+    let stroke = 0;
+    const strokes = (k) => V(head.x + 0.06 - 0.13 * k, head.y + 0.12 - 0.03 * k, head.z - 0.04);
+    let lastK = 0;
+    const combing = c.every(0, () => { stroke += G.dt; const k = (stroke * 0.55) % 1; if (k < lastK) sound(c, ['comb'], { pos: V(head.x, 1, head.z), volume: 0.4 }); lastK = k; });
+    const arm = handTo(g, 'R', () => strokes((stroke * 0.55) % 1), { seconds: 0.3 });
+    const hum = c.loop('hum_waltz', { pos: V(seatP.x, 1.2, seatP.z), volume: 0.28 });
+    const inRoom = () => c.players.some((q) => q && q.room === 'side_room_8');
+    let waited = 0;
+    await c.until(() => { if (signed >= 2) waited += G.dt; return inRoom() || waited > 60; });
+    if (c.skipping) { putMint(); return; }
+    const light = key(c, 'n2_peter', { pos: V(head.x - 0.6, 1.9, 8.6), color: 0xfff0d8, intensity: 0.6, distance: 2.8 });
+    const leave = async () => {
+      putMint();
+      sound(c, ['mint_drop', 'click'], { at: ['locker_bed8', 'bed8_locker'], volume: 0.6 });
+      combing(); arm.off(0.5); hum.stop(0.6);
+      g.stoop = 0;
+      g.place({ x: seatP.x - 0.6, z: 10.15 }, { yaw: W, y: 0 });
+      g.solid = true;
+      g.setAnim('idle', { fade: 0.5 });
+      face(g, 'smile', 0.7);
+      await c.walk(g, { x: 47.0, z: 10.7 }, { speed: 1.15, timeout: 8 });
+      light.off(1.2);
+      await c.walk(g, { x: 46.5, z: 13.2 }, { speed: 1.15, timeout: 8 });
+      const h2 = c.loop('hum_waltz', { pos: V(46.6, 1.5, 15.5), volume: 0.3 });
+      await c.walk(g, { x: 46.7, z: 17.0 }, { speed: 1.15, timeout: 8 });
+      await c.until(() => !p.canSee(V(g.pos.x, 1.4, g.pos.z), 60), 14);
+      h2.stop(0.8);
+      if (c.cast.gideon === g) c.despawn('gideon');
+    };
+    if (!inRoom()) {                                         // you never came: he is going, and he says it to the hall
+      combAway();
+      const gone = leave();
+      await c.until(() => g.pos.z > 11.5, 10);
+      c.say('N2-34', { wait: false });
+      await gone;
+      return;
+    }
+    await c.sleep(1.2);
+    hum.stop(0.5);
+    g.lookAt('player');
+    face(g, 'smile', 0.9);
+    await c.sleep(0.7);
+    const line = c.say('N2-34');
+    g.lookAt(head);
+    await c.sleep(3.6);
+    // the comb, handle first
+    const give = V(0, 0, 0);
+    combing();
+    arm.to(() => { const q = c.players.filter((x) => x && x.pos).sort((a, b) => Math.hypot(a.pos.x - seatP.x, a.pos.z - seatP.z) - Math.hypot(b.pos.x - seatP.x, b.pos.z - seatP.z))[0];
+      const dx = q ? q.pos.x - seatP.x : -1, dz = q ? q.pos.z - seatP.z : 0.4, d = Math.hypot(dx, dz) || 1; return give.set(seatP.x + dx / d * 0.5, 1.02, seatP.z + dz / d * 0.5); });
+    g.lookAt('player');
+    const took = await holdBeat(c, { id: 'n2_comb', at: () => give, prompt: PROMPTS.takeIt, hold: 0.5, timeout: 7, radius: 2.8, angle: 0.9 });
+    await line;
+    let mineComb = null;
+    if (took.ok) {
+      combAway(); combAway = () => {};
+      c.sound('pickup');
+      if (took.mine) { mineComb = prop(c, ['comb'], { at: { x: p.pos.x, z: p.pos.z }, y: 1 }); if (mineComb) c.hold(mineComb); }
+    }
+    // both hands to the pillow, the collar, the parting
+    g.lookAt(head);
+    const left = handTo(g, 'L', V(head.x - 0.12, head.y + 0.02, head.z - 0.1), { seconds: 0.5 });
+    arm.to(V(head.x + 0.1, head.y + 0.08, head.z - 0.06));
+    c.sound('cloth', { pos: head, volume: 0.4 });
+    await c.sleep(1.9);
+    if (took.ok) {
+      g.lookAt('player');
+      arm.to(() => give);
+      await c.sleep(0.9);
+      if (mineComb) { c.hold(null); c.removeProp(mineComb); }
+      const c2 = prop(c, ['comb'], { at: seatP, y: 0.9 });
+      combAway = inHand(c, g, 'R', c2, { y: -0.09, rx: 0.4 });
+      g.lookAt(head);
+    }
+    arm.to(() => strokes(clamp01((stroke += G.dt * 0.5) % 1)));
+    stroke = 0;
+    await c.sleep(1.6);
+    c.say('N2-35', { wait: false });
+    left.off(0.6);
+    await c.sleep(1.2);
+    combAway();
+    const gone = leave();
+    await c.until(() => g.pos.z > 11.5, 9);
+    await c.sleep(0.8);
+    c.say('N2-16', { wait: false });
+    void gone;
   }
 
   /** E2-15: the door is unlocked until the biscuits are delivered or 90 s. Two-step prompt; the inner door is the early ending. */
