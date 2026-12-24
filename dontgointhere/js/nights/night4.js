@@ -19,7 +19,7 @@
 import { THREE, G, clamp } from '../core.js';
 import * as TEXT from '../text.js';
 import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, approach, eastOf, fridgeDone } from './common.js';
-import { act, face, holdBeat, key, cue, sound, narrow, holdView, handTo, palm, clasp, headOf, over, reduceMotion } from './stage.js';
+import { act, face, holdBeat, fingertip, pinchAt, key, cue, sound, narrow, holdView, handTo, palm, headOf, over, reduceMotion } from './stage.js';
 
 const { OBJ, PROMPTS, SPECIAL, LOOKS } = TEXT;
 const N = 0, W = Math.PI / 2, E = -Math.PI / 2, S = Math.PI;
@@ -572,6 +572,35 @@ export async function run(ctx) {
    * holds the eyes on her face; he unpicks her fingers one at a time. Not taken, it stays out until the chair turns.
    * Nothing anybody does here changes where she is going.
    */
+  // two hands and then three, as whoever is holding sees them. Metres from the held palm: right, up, toward the holder
+  const HANDS = {
+    wrist: [-0.065, 0.070, 0.01], fingers: [0.97, -0.20, 0.10], palm: [0.10, -1, 0.05],
+    his: { side: 'L', at: [0.26, 0.72], fingers: [-0.90, -0.45, 0.20], palm: [-0.20, -0.50, -0.80], elbow: -0.9 },
+    grip: [0.45, 0.95, 0.48, 0.95, 0.50, 0.95, 0.55, 0.95, -0.35, -0.45, 0.35], open: [-0.18, 0.10],
+  };
+  /**
+   * Co-op: a friend standing where he, the chair or whoever holds her hand is about to be takes a step back, on their own
+   * screen. (He used to walk into them, stop, and slide through; the chair came to rest wherever he had been stopped.)
+   */
+  const makeRoom = (spots) => {
+    if (!ctx.duo || ctx.skipping || p.frozen || p.hidden || p.seated) return;
+    const inWay = (x, z, more) => spots.some(([sx, sz, r]) => Math.hypot(x - sx, z - sz) < r + more);
+    if (!inWay(p.pos.x, p.pos.z, 0)) return;
+    const rest = people(ctx).filter((q) => q.local === false && q.pos);
+    let best = null, bd = 9;
+    for (let x = -2.4; x <= 2.41; x += 0.4) for (let z = 12.5; z <= 14.6; z += 0.4) {
+      const X = 38.2 + x, d = Math.hypot(X - p.pos.x, z - p.pos.z);
+      if (d < bd && !inWay(X, z, 0.15) && !rest.some((q) => Math.hypot(X - q.pos.x, z - q.pos.z) < 0.6)) { bd = d; best = { x: X, z }; }
+    }
+    if (best) p.walkTo(best, { speed: 1.9 });
+  };
+  /** He ends up exactly there, whatever his walk had to go round. */
+  const settle = async (at, yaw, seconds) => {
+    const x0 = gideon.pos.x, z0 = gideon.pos.z, dy = Math.atan2(Math.sin(gideon.yaw - yaw), Math.cos(gideon.yaw - yaw));
+    if (Math.hypot(x0 - at.x, z0 - at.z) < 0.03 && Math.abs(dy) < 0.03) return;
+    gideon.stop();
+    await over(ctx, seconds, (k) => { if (!procAbort) gideon.place({ x: x0 + (at.x - x0) * k, z: z0 + (at.z - z0) * k }, { yaw: yaw + dy * (1 - k), y: 0 }); });
+  };
   const theGoodbye = async () => {
     const c = chair ? worldPose(chair) : { x: 38.2, z: 13.5 };
     const near = (d) => anyone(ctx, (pl) => distTo(pl, c.x, c.z) < d);
@@ -596,25 +625,33 @@ export async function run(ctx) {
     else await ctx.sleep(2.5);
     if (procAbort) { if (arm) arm.off(0.1); return; }
     if (took.ok) {
-      const f = east ? 1 : -1, wrist = clasp(rider, 'R', 'L');       // f: the way she faces
+      const f = east ? 1 : -1;                                       // the way she faces
+      if (!took.mine) makeRoom([[c.x + f * HANDS.his.at[0], c.z - f * HANDS.his.at[1], 0.75], [c.x + f * 0.86, c.z, 0.6], [c.x, c.z, 0.7], [c.x - f * 0.95, 13.45, 0.6]]);
+      const held = () => (took.mine ? palm('L') : out.set(c.x + f * 0.44, 1.04, c.z));
+      // (the holder faces her: their right is one side of the hall or the other)
+      const dir = (a, o) => o.set(f * a[2], a[1], -f * a[0]);
+      const wv = V(0, 0, 0), fv = V(0, 0, 0), pv = V(0, 0, 0), tv = V(0, 0, 0);
+      const wrist = () => wv.copy(held()).add(dir(HANDS.wrist, tv));
+      const herTurn = () => ({ fingers: dir(HANDS.fingers, fv), palm: dir(HANDS.palm, pv) });
+      const curls = HANDS.grip.slice();                              // hers, a finger at a time
       music = cue(ctx, 'promise');
       ctx.dread(0.85);
       let release = () => {}, finish1 = () => {};
       if (took.mine) {
         // she grips: you are not going anywhere, and she is all there is to look at
         p.canRun = false;
-        p.hands.pose('L', 'hold_hand');
+        p.hands.pose('L', 'held');
         const front = { x: c.x + f * 0.86, z: clamp(p.pos.z, c.z - 0.12, c.z + 0.12) };
         ctx.wait(p.walkTo(front, { speed: 2.0, yaw: f < 0 ? E : W }), 1.2).then(() => { if (!done1) p.speedMul = 0; });
         let done1 = false;
         finish1 = () => { done1 = true; };
         release = trackHead(rider, 0.95, -0.22);          // (her face, and under it the two hands, clear of the words)
         narrow(ctx, reduceMotion() ? 8 : 17);
-        if (arm) arm.to(wrist);
-        if (rider && rider.character && rider.character.setHand) rider.character.setHand('R', 'grip');
         p.hands.tremble(0.5);
         try { ctx.audio.duck(0.8, 0.4); } catch (e) { /* no audio */ }
       }
+      if (arm) arm.to(wrist, herTurn);                               // her palm down across yours, her fingers closed round the edge of it
+      if (rider && rider.character && rider.character.setHand) rider.character.setHand('R', curls);
       ctx.sound('grab', { pos: V(out.x, 1, out.z), volume: 0.5 });
       face(rider, 'cry');
       const pleading = ctx.say('N4-28');
@@ -623,15 +660,14 @@ export async function run(ctx) {
         await ctx.sleep(0.8);
         if (!procAbort) {
           if (chair) gideon.detachProp();
-          const beside = { x: c.x + f * 0.10, z: c.z + 0.80 };
-          await ctx.walk(gideon, beside, { speed: 1.2, arriveYaw: N, timeout: 4 });
+          // (always at the right of whoever has her hand, so that his own hand comes in from there and hides nothing)
+          const beside = { x: c.x + f * HANDS.his.at[0], z: c.z - f * HANDS.his.at[1] }, yaw = f < 0 ? N : S;
+          await ctx.walk(gideon, beside, { speed: 1.2, arriveYaw: yaw, timeout: 2.8 });
           // exactly there, square to the two hands: his walk stops short of the chair and of you by up to 15 cm, which put
           // his head out of the picture and his sleeve across it
           if (!procAbort) {
-            const x0 = gideon.pos.x, z0 = gideon.pos.z, y0 = Math.atan2(Math.sin(gideon.yaw), Math.cos(gideon.yaw));
-            gideon.stop();
             gideon.stoop = 0.3;
-            await over(ctx, 0.4, (k) => { if (!procAbort) gideon.place({ x: x0 + (beside.x - x0) * k, z: z0 + (beside.z - z0) * k }, { yaw: y0 * (1 - k), y: 0 }); });
+            await settle(beside, yaw, 0.4);
           }
         }
       }
@@ -642,13 +678,26 @@ export async function run(ctx) {
         gideon.stoop = 0.3;
         gideon.lookAt(took.mine ? palm('L').clone() : out.clone());
         act(gideon, 'unpick_fingers', 'work_bent', { fade: 0.4 });
-        const onto = clasp(gideon, 'R', 'L', 0.10, 0.05);
-        const g2h = handTo(gideon, 'R', () => (took.mine ? onto() : out), { seconds: 0.6 });
-        const fingers = (async () => { for (let i = 0; i < 4; i++) { await ctx.sleep(0.75); if (!procAbort) { sound(ctx, ['fingers_unpick', 'cloth'], { pos: V(out.x, 1, out.z), volume: 0.55 }); if (took.mine) p.cameraKick(-0.006, 0.3); } } })();
+        const fill = key(ctx, 'n4_gideon', { pos: V(c.x + f * 1.0, 1.5, c.z - f * 0.45), color: 0xc9d2c4, intensity: 0.2, distance: 2.6, fade: 0.5 });      // from beside your head: his coat is cloth, not a black hole
+        // his finger and thumb go to the end of each of hers in turn, and lift it: the little one first
+        let which = 'pi';
+        const sd = HANDS.his.side;
+        const gt = V(0, 0, 0), gf = V(0, 0, 0), gp = V(0, 0, 0), gw = V(0, 0, 0);
+        const hisTurn = () => ({ fingers: dir(HANDS.his.fingers, gf), palm: dir(HANDS.his.palm, gp) });
+        const pinch = () => pinchAt(gideon, sd, fingertip(rider, 'R', which, gt) || gt.copy(held()), hisTurn(), gw);
+        const g2h = handTo(gideon, sd, pinch, { seconds: 0.6, elbow: HANDS.his.elbow, turn: hisTurn });
+        const fingers = (async () => { for (let i = 0; i < 4; i++) {
+          which = ['pi', 'ri', 'mi', 'in'][i];
+          await ctx.sleep(0.45);
+          const n = (3 - i) * 2, a0 = curls[n], b0 = curls[n + 1];
+          over(ctx, 0.28, (k) => { curls[n] = a0 + (HANDS.open[0] - a0) * k; curls[n + 1] = b0 + (HANDS.open[1] - b0) * k; });
+          await ctx.sleep(0.3);
+          if (!procAbort) { sound(ctx, ['fingers_unpick', 'cloth'], { pos: V(out.x, 1, out.z), volume: 0.55 }); if (took.mine) p.cameraKick(-0.006, 0.3); } } })();
         await ctx.say('N4-48');
         await ctx.wait(fingers, 1.5);
         face(rider, 'cry');                                          // the last one goes, and so does she
         g2h.off(0.4);
+        fill.off(1.2);
         gideon.stoop = 0;
       }
       if (took.mine) {
@@ -701,8 +750,11 @@ export async function run(ctx) {
       const q = people(ctx).filter((pl) => pl && pl.pos).sort((a, b) => distTo(a, 38.2, 13.5) - distTo(b, 38.2, 13.5))[0];
       east = !!q && q.pos.x > 39.2;
     }
-    await ctx.walk(gideon, { x: 38.2 + (east ? -0.95 : 0.95), z: 13.45 }, { anim: 'push', speed: 0.6, arriveYaw: east ? E : W, timeout: 5 });
+    const push = { x: 38.2 + (east ? -0.95 : 0.95), z: 13.45 };
+    makeRoom([[38.2, 13.45, 0.95], [push.x, push.z, 0.75]]);
+    await ctx.walk(gideon, push, { anim: 'push', speed: 0.6, arriveYaw: east ? E : W, timeout: 5 });
     if (stopped()) return;
+    if (!ctx.skipping) { await settle(push, east ? E : W, 0.5); if (stopped()) return; }
     gideon.lookAt('player');
     if (!ctx.skipping) await theGoodbye();
     if (stopped()) return;

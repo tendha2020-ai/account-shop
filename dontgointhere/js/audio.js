@@ -2860,7 +2860,7 @@ const held = new Set();                         // groups this machine keeps in 
 const count = { synth: 0, synthNames: {}, missing: {} };
 for (const name of Object.keys(SAMPLES)) {
   const s = SAMPLES[name];
-  const it = { name, ...s, groups: s.group.split(' '), family: s.family || null, buf: null, raw: null, waking: null, used: 0, on: 0, need: 0, shift: 0, state: 'idle', p: null, asked: 0, bag: [], last: -1, solo: [[name]] };
+  const it = { name, ...s, groups: s.group.split(' '), family: s.family || null, buf: null, raw: null, waking: null, used: 0, woke: 0, on: 0, need: 0, shift: 0, state: 'idle', p: null, asked: 0, bag: [], last: -1, solo: [[name]] };
   bank.set(name, it);
   if (it.family && !it.loop) { if (!FAM.has(it.family)) FAM.set(it.family, []); FAM.get(it.family).push(it); }
   if (it.family && it.loop) { const f = 'loop:' + it.family; if (!FAM.has(f)) FAM.set(f, []); FAM.get(f).push(it); }
@@ -2880,7 +2880,8 @@ function clickShift(buf) {
 // and everything that must answer at once, is decoded as soon as it arrives.
 const AT_ONCE = new Set(['wheel_loaded', 'wheel_empty', 'rt_corridor', 'reveal', 'catch', 'stinger_hard', 'stinger_soft', 'line', 'heart_stop', 'riser', 'chime', 'hum_waltz', 'chase_a', 'chase_b']);
 // On a small device that goes for everything that is not critical or sudden.
-const isCold = (it) => !AT_ONCE.has(it.name) && (!!it.loop || it.family === 'music' || it.name.startsWith('hum_') || (isLow() && !it.crit && !HARD.has(it.name) && !/^(breath|st)_/.test(it.name)));
+const BIG = new Set(['chase_a', 'chase_b', 'thunder_near']);         // sudden, but every caller can wait the moment they take
+const isCold = (it) => (isLow() && BIG.has(it.name)) || !AT_ONCE.has(it.name) && (!!it.loop || it.family === 'music' || it.name.startsWith('hum_') || (isLow() && !it.crit && !HARD.has(it.name) && !/^(breath|st)_/.test(it.name)));
 const LOW_STEM = /^n\d_low$/;                                       // (bowed low strings: nothing up there to keep)
 const rateFor = (it) => (LOW_STEM.test(it.name) ? (isLow() ? 12000 : 16000) : isLow() ? 22050 : 32000);        // (no file holds more than 32 kHz)
 
@@ -2893,7 +2894,8 @@ function wake(it) {
   it.waking = decode(it.raw.slice(0), { rate: rateFor(it) }).then((buf) => {
     it.waking = null;
     if (!buf || !it.raw) { if (it.raw) { it.state = 'failed'; it.raw = null; } return false; }
-    it.shift = clickShift(buf); it.buf = buf; it.state = 'ready'; it.used = realNow();
+    it.shift = clickShift(buf); it.buf = buf; it.state = 'ready'; it.used = it.woke = realNow();
+    trimBank();
     return true;
   });
   return it.waking;
@@ -2912,10 +2914,26 @@ function loadSample(it, load, priority = 1) {
   });
   return it.p;
 }
-/** Put down what has not been played for a while (what is playing keeps its own hold on the data). */
+/** Put down what has not been played for a while. What is playing stays (`on`, and `used` lies ahead of now until a take is over). */
 function sweepBank() {
   const now = realNow();
-  for (const it of bank.values()) if (it.buf && it.raw && isCold(it) && !it.on && now - it.used > (isLow() ? 15 : 30)) { it.buf = null; it.state = 'here'; }
+  for (const it of bank.values()) if (it.buf && it.raw && isCold(it) && !it.on && now - it.used > (isLow() ? 15 : 30)) putDown(it);
+  trimBank();
+}
+const putDown = (it) => { it.buf = null; it.state = 'here'; };
+const sizeOf = (it) => (it.buf ? it.buf.length * it.buf.numberOfChannels * 4 : 0);
+const bankBytes = () => { let n = 0; for (const it of bank.values()) n += sizeOf(it); return n; };
+/** Never more than the machine can spare (the spoken lines come on top: 5 MB on a phone, 10 elsewhere): what was heard longest ago goes first. */
+function trimBank() {
+  const max = (isLow() ? 31 : 85) * 1048576, now = realNow();
+  let n = bankBytes();
+  if (n <= max) return;
+  // (what was unpacked a moment ago is about to be played)
+  const idle = [...bank.values()].filter((it) => it.buf && it.raw && !it.on && (isCold(it) || BIG.has(it.name)) && now - it.used > 0.3 && now - it.woke > 3);
+  for (const it of idle.sort((a, b) => a.used - b.used)) {
+    n -= sizeOf(it); putDown(it);
+    if (n <= max) return;
+  }
 }
 async function plainLoad(path) {
   try { const r = await fetch(new URL('../assets/' + path, import.meta.url)); return r.ok ? await r.arrayBuffer() : null; } catch (err) { return null; }
@@ -2978,6 +2996,7 @@ function take(p, it, { at = 0, v = 1, rate = 1, dest = null, i = -1, plain = fal
   s.start(p.t0 + at, Math.max(0, off + it.shift + from), Math.max(0.01, len - from));
   s.connect(g); g.connect(dest || p.out);
   p.srcs.push(s); p.rated.push(s.playbackRate, r / (p.rate || 1));
+  it.used = Math.max(it.used, realNow() + at + (len - from) / r);      // in use until it is over
   return at + (len - from) / r;
 }
 
@@ -3064,7 +3083,7 @@ const readyLoop = (name) => {
   for (const o of FAM.get('loop:' + it.family) || []) if (o.buf) return o;
   return null;
 };
-const ready = (name) => { const it = bank.get(name); if (!it) return null; if (it.buf) return it; fetchNow(it); return null; };
+const ready = (name) => { const it = bank.get(name); if (!it) return null; if (it.buf) { it.used = Math.max(it.used, realNow()); return it; } fetchNow(it); return null; };
 
 /** Repeats a single recording: beat(p) → seconds to the next one; go(c, n) plays it into the child patch, returns its length. */
 function pattern(p, first, beat, go) {
@@ -3111,9 +3130,22 @@ function wheelLoop(name, turn, squeak, pitch) {
 // The hum is a man, not a loop: he takes the two phrases again, a little differently, and breathes between them.
 function humChain(p, o) {
   if (!ready('hum_waltz')) return null;
-  let next = p.t0 + 0.03, last = null;
-  const starts = [];
+  let next = p.t0 + 0.03, last = null, seen = -1;
+  const starts = [], lead = leadOf(o);
   return { starts, tick(to, now) {
+    // ({ sync }: he comes in on the bar somebody else is already humming, and keeps to it)
+    const st = lead && lead() && lead().starts;
+    if (st && st.length) {
+      for (const [t, d] of st) {
+        if (t <= seen + 0.01 || t + d < now + 0.5) continue;
+        seen = t;
+        const from = Math.max(0, now + 0.02 - t), c = p.at(Math.max(t, now + 0.02));
+        take(c, bank.get('hum_waltz'), { plain: true, from });
+        c.finish(d - from + 0.03);
+        next = t + d;
+      }
+      return;
+    }
     if (next < now - 0.3) next = now;
     while (next < to) {
       const pool = [];
@@ -3131,15 +3163,20 @@ function humChain(p, o) {
     }
   } };
 }
+/** What { sync } points at: the other loop's controller (opts come as given, or on the loop's own record). */
+const leadOf = (o) => { const s = o && (o.sync || (o.o && o.o.sync)); return (s && s.ctl) || null; };
 /** Another voice on the same tune, starting each phrase when the first one does ({ sync: handle }). */
 function humSecond(p, o) {
   const it = ready('hum_duet');
   if (!it) return null;
-  const lead = o && o.sync && o.sync.ctl;
+  const lead = leadOf(o), starts = [];
   let seen = -1, next = p.t0 + 0.03;
-  return { tick(to, now) {
+  return { starts, tick(to, now) {
     const st = lead && lead() && lead().starts;
-    if (!st) { while (next < to) { const c = p.at(Math.max(next, now)); const d = take(c, it, { plain: true }); c.finish(d + 0.03); next = Math.max(next, now) + d; } return; }
+    if (!st) {
+      while (next < to) { const t = Math.max(next, now), c = p.at(t), d = take(c, it, { plain: true }); c.finish(d + 0.03); starts.push([t, d]); if (starts.length > 4) starts.shift(); next = t + d; }
+      return;
+    }
     for (const [t, d] of st) {
       if (t <= seen + 0.01 || t + d < now + 0.5) continue;
       seen = t;
@@ -3321,6 +3358,7 @@ function createBuilding(E) {
     b.mood = mood; b.fade = Math.max(0.05, seconds) / 3;
     b.nextEvent = m.gap ? now + rnd(m.gap[0] * 0.5, m.gap[1] * 0.6) : Infinity;
     b.resting = false; b.turnAt = now + rnd(60, 110);
+    if (m.chase) { ready('chase_a'); ready('chase_b'); }             // unpacked before he starts to hum
     if (mood === 'silence') b.drop(b.fade);
     b.tick(now + 0.3, now, true);
   };
@@ -3381,7 +3419,7 @@ function createBuilding(E) {
       const to = want_[k];
       if (!l) { if (to < 0.02) continue; const it = ready(name); if (!it) continue; l = b.stems[k] = makeLayer(E, it, E.music, k === 'low' ? 0 : -1); }
       l.set(to, k === 'low' ? 1.6 : 2.4);
-      if (to === 0 && now - l.quiet > 20) { l.end(0.1); delete b.stems[k]; }
+      if (to === 0 && now - l.quiet > (isLow() ? 12 : 20)) { l.end(0.1); delete b.stems[k]; }
     }
   }
 
@@ -4252,7 +4290,7 @@ export function thunder(opts = {}) {
   const delay = Math.max(0, o.delay ?? rnd(0.3, 1.8));
   const intensity = clamp01(o.intensity ?? rnd(0.6, 1));
   events.emit('thunder', { delay, intensity });
-  const close = intensity > 0.82 && delay < 1.2 && !!ready('thunder_near');
+  const near = bank.get('thunder_near'), close = intensity > 0.82 && delay < 1.2 && !!(near && near.raw);      // (unpacked on the way, if need be)
   // near thunder is a crack over your head for five seconds: kept under the scares
   const volume = (o.volume ?? 1) * (0.45 + 0.55 * intensity) * (close ? 0.65 : 1);
   const h = play(close ? 'thunder_near' : 'thunder', { delay, volume, ambient: true });
@@ -4288,15 +4326,15 @@ const dread = { v: 0, applied: -1, drone: null, breath: null, heart: false };
  *   the heartbeat  off below 0.25, then 60 bpm rising to 130 at 1.0, and louder ('heartbeat' events as usual)
  *   your breath    above 0.6, quickening and starting to shake toward 1.0
  * Cheap to call every frame. opts { drone, heartbeat, breath }: pass false to leave that part alone
- * (e.g. the ending drives setHeartbeat itself). The score closes inside
+ * (e.g. the ending drives setHeartbeat itself). { from = 0.25, breathFrom = 0.6 }: where the two begin. The score closes inside
  * the silence bubble; the heartbeat and the breath are yours and do not.
  */
 export function setDread(v, opts = null) {
   v = clamp01(+v || 0);
   dread.v = v;
-  if (Math.abs(v - dread.applied) < 0.008 && (v > 0) === (dread.applied > 0)) return;
-  dread.applied = v;
-  const o = opts || NO_OPTS;
+  const o = opts || NO_OPTS, from = o.from ?? 0.25, bFrom = o.breathFrom ?? 0.6;
+  if (Math.abs(v - dread.applied) < 0.008 && (v > 0) === (dread.applied > 0) && from === dread.from) return;
+  dread.applied = v; dread.from = from;
   if (o.drone !== false && (dread.drone || filesDead())) {
     const lv = 0.85 * Math.pow(v, 1.15);
     if (lv > 0.004) {
@@ -4305,16 +4343,16 @@ export function setDread(v, opts = null) {
     } else if (dread.drone) { dread.drone.stop(2.5); dread.drone = null; }
   }
   if (o.heartbeat !== false) {
-    const k = clamp01((v - 0.25) / 0.75);
-    if (v >= 0.25) dread.heart = true; else if (v < 0.22) dread.heart = false;   // (a little hysteresis: no stutter at the threshold)
+    const k = clamp01((v - from) / Math.max(0.05, 1 - from));
+    if (v >= from) dread.heart = true; else if (v < from - 0.03) dread.heart = false;   // (a little hysteresis: no stutter at the threshold)
     if (dread.heart) setHeartbeat(60 + 70 * k, 0.3 + 0.7 * k); else setHeartbeat(0, 0);
   }
   if (o.breath !== false) {
-    const k = clamp01((v - 0.6) / 0.4);
-    if (v > 0.6 && !dread.breath) dread.breath = loop('breath_dread', { volume: 0, rate: 1 + k });
+    const k = clamp01((v - bFrom) / Math.max(0.05, 1 - bFrom));
+    if (v > bFrom && !dread.breath) dread.breath = loop('breath_dread', { volume: 0, rate: 1 + k });
     if (dread.breath) {
-      if (v < 0.56) { dread.breath.stop(1.5); dread.breath = null; }
-      else { dread.breath.setVolume(0.3 + 0.7 * k, 0.8); dread.breath.setRate(1 + k); }
+      if (v < bFrom - 0.04) { dread.breath.stop(bFrom > 1 ? 0.5 : 1.5); dread.breath = null; }
+      else { dread.breath.setVolume(0.24 + 0.52 * k, 0.8); dread.breath.setRate(1 + k); }
     }
   }
 }
@@ -4374,8 +4412,8 @@ export const CUE_NAMES = [...bank.values()].filter((it) => it.files[0].startsWit
 export function audioDebug() {
   let real = 0;
   for (const h of loops) if (h.v) real++;
-  let bytes = 0, have = 0, bad = 0;
-  for (const it of bank.values()) { if (it.raw) have++; if (it.buf) { bytes += it.buf.length * it.buf.numberOfChannels * 4; } else if (it.state === 'failed') bad++; }
+  let have = 0, bad = 0;
+  for (const it of bank.values()) { if (it.raw) have++; if (!it.buf && it.state === 'failed') bad++; }
   const b = A && A.moods.real;
   if (A && !A.cap && A.ctx.renderCapacity) {                       // Chrome: share of the audio thread's budget in use
     A.cap = { load: 0, peak: 0, underruns: 0 };
@@ -4388,7 +4426,7 @@ export function audioDebug() {
     load: A && A.cap ? A.cap.load : 0, loadPeak: A && A.cap ? A.cap.peak : 0, underruns: A && A.cap ? A.cap.underruns : 0,
     available: !dead, unlocked: !!A, state: A ? A.ctx.state : 'none', suspended: softSuspended,
     voices: A ? A.voices.size : 0, loops: loops.size, loopsLive: real, patches: A ? A.patches.size : 0,
-    synthPlays: count.synth, synthNames: { ...count.synthNames }, missing: { ...count.missing }, samples: have, samplesFailed: bad, decodedMB: +(bytes / 1048576).toFixed(1),
+    synthPlays: count.synth, synthNames: { ...count.synthNames }, missing: { ...count.missing }, samples: have, samplesFailed: bad, decodedMB: +(bankBytes() / 1048576).toFixed(1),
     room: A ? A.room : null, tone: b && b.tone ? b.tone.it.name : null, stems: b ? Object.fromEntries(Object.values(b.stems).map((l) => [l.it.name, +l.to.toFixed(2)])) : {},
     chaseMusic: b && b.chase ? (b.chase.k ? 'near' : 'far') : null, cues: [...live].filter((c) => c.v).map((c) => c.name), talking: A ? A.talk || 0 : 0,
     mood: want.mood, bpm: want.bpm, weather: weather.kind, duck: duckAmt, dread: dread.v, muffle: want.muffle, sampleRate: A ? A.sr : 0,
@@ -4682,5 +4720,5 @@ function titleMusic(on) {
   if (!it) return;
   if (on) { if (!title && !(G.assets && G.assets.saver)) title = cue('title', { volume: 1, fade: 2.5 }); return; }
   if (title) { title.stop(1.6); title = null; }
-  if (it.buf) setTimeout(() => { if (!title) { it.buf = null; it.raw = null; it.state = 'idle'; } }, 4000);
+  if (it.buf) setTimeout(() => { if (!title) { it.buf = null; it.raw = null; it.state = 'idle'; } }, 2000);
 }

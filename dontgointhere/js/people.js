@@ -272,7 +272,7 @@ function parse(buf) {
 /** The triangles of the parts that are worn, as one index buffer (shared by everybody dressed the same). */
 function indexFor(part, lod, wear) {
   const l = part.lods[Math.min(lod, part.lods.length - 1)];
-  const names = Object.keys(l.groups).filter((g) => g === 'main' || wear.has(g) || (g === 'nobib' && !wear.has('apron')));      // (the coat under the apron is left out: it cannot come through)
+  const names = Object.keys(l.groups).filter((g) => g === 'main' || g === 'nobib' || wear.has(g));
   const cut = l.groups.legs && !wear.has('legs') && part.below;                 // in bed: nothing of what hangs from the legs either
   const key = lod + '|' + names.join(',') + (cut ? '|cut' : '');
   let a = part.cache.get(key);
@@ -295,26 +295,78 @@ function indexFor(part, lod, wear) {
   return a;
 }
 
+/** The coat under the apron ('nobib'): how far each of its vertices moves in, toward the middle of the body. None at its edge, so nothing tears. */
+function underApron(part) {
+  if (part.under) return part.under;
+  const inside = new Set(), rest = new Set(), rim = new Map(), P = part.pos, at = (i) => P[i * 3] + '|' + P[i * 3 + 1] + '|' + P[i * 3 + 2];
+  for (const l of part.lods) for (const g in l.groups) { const [s, c] = l.groups[g]; for (let i = s; i < s + c; i++) { if (g === 'nobib') inside.add(l.idx[i]); else rest.add(at(l.idx[i])); } }
+  for (const i of inside) { const k = at(i); if (rest.has(k)) rim.set(k, i); }
+  const out = [];
+  for (const i of inside) {
+    if (i < part.nf || rim.has(at(i))) continue;
+    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
+    let near = 1;
+    for (const j of rim.values()) near = Math.min(near, Math.hypot(P[j * 3] - x, P[j * 3 + 1] - y, P[j * 3 + 2] - z));
+    const k = Math.min(0.03, near * 0.4) / Math.max(0.03, Math.hypot(x, z));
+    out.push([i, x * k, z * k]);
+  }
+  return (part.under = out);
+}
+/** While the apron is worn that cloth lies a little further in: it cannot come through, and leaves no hole beside the apron when he bends. */
+function tuckCoat(g, part, on) {
+  const a = g.attributes.position, P = part.pos;
+  if (a.array === P) return;                                    // (shared by everybody in this file; nobody with an apron has that)
+  for (const [i, x, z] of underApron(part)) { a.array[i * 3] = P[i * 3] - (on ? x : 0); a.array[i * 3 + 2] = P[i * 3 + 2] - (on ? z : 0); }
+  a.needsUpdate = true;
+}
+
 /* ============================================================================================== materials */
 
+/** The darkest skins get more of the light that comes back off the room (fill): away from a lamp their faces were black shapes. A class, for the clones. */
+const DARK_SKIN = { okoro: 0.6, casey_1: 1.1 };
+const lifted = (Base) => class extends Base {
+  copy(m) { super.copy(m); this.fill = m.fill; return this; }
+  onBeforeCompile(sh) {
+    sh.uniforms.uSkinFill = { value: this.fill || 0 };
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSkinFill;')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= 1.0 + uSkinFill * ( 1.0 - smoothstep( 0.10, 0.28, dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) ) );');
+  }
+  customProgramCacheKey() { return 'person-body'; }
+};
+const BodyLow = lifted(THREE.MeshLambertMaterial), BodyHigh = lifted(THREE.MeshStandardMaterial);
 function bodyMaterial(map, normalMap, roughnessMap, low) {
   // emissiveMap from the start: the "far light" of actors.js sets one, and must not need another program
   const o = { map, emissiveMap: map, emissive: 0x000000 };
-  const m = low ? new THREE.MeshLambertMaterial(o)
-    : new THREE.MeshStandardMaterial({ ...o, normalMap, roughnessMap, roughness: 1, metalness: 0 });
+  const m = low ? new BodyLow(o)
+    : new BodyHigh({ ...o, normalMap, roughnessMap, roughness: 1, metalness: 0 });
   if (!low) { m.normalScale.set(0.9, 0.9); m.color.setRGB(0.92, 0.98, 1.0); }
   else m.color.setRGB(0.84, 0.95, 1.0);                      // without the skin and cloth maps of the better tiers the ward's lamps burn everybody orange
   m.name = 'person';
   return m;
 }
+/** Hair takes the light of its outer side on both sides: the inside of a lock is not a black hole. (A class, so that clones keep it.) */
+const thin = (Base) => class extends Base {
+  onBeforeCompile(sh) {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
+      // and it shines strand by strand, not like a cap: the gaps between the strands stay dull
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+	#ifdef STANDARD
+		float dgStrand = dot( diffuseColor.rgb, vec3( 1.0 ) ) / max( 0.02, dot( texture2D( map, vMapUv, 5.0 ).rgb, vec3( 1.0 ) ) );
+		reflectedLight.directSpecular *= clamp( dgStrand * dgStrand * 0.55, 0.0, 1.6 );
+	#endif`);
+  }
+  customProgramCacheKey() { return 'person-hair'; }
+};
+const HairLow = thin(THREE.MeshLambertMaterial), HairHigh = thin(THREE.MeshStandardMaterial);
 function hairMaterial(map, low) {
-  const o = { map, emissiveMap: map, emissive: 0x000000, alphaTest: 0.36, side: THREE.DoubleSide };
-  const m = low ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial({ ...o, roughness: 0.62, metalness: 0 });
+  const o = { map, emissiveMap: map, emissive: 0x000000, alphaTest: low ? 0.40 : 0.32, side: THREE.DoubleSide };
+  const m = low ? new HairLow(o) : new HairHigh({ ...o, roughness: 0.62, metalness: 0, alphaToCoverage: true });       // (soft ends where the picture has several samples a pixel)
   m.name = 'person_hair';
   return m;
 }
 function materialsFor(data) {
   data.matBody = bodyMaterial(data.map, data.normalMap, data.roughnessMap, data.low);
+  data.matBody.fill = DARK_SKIN[data.file];
   data.matHair = data.hairMap ? hairMaterial(data.hairMap, data.low) : null;
   if (data.matHair && !data.low && /^(tendha|lala)$/.test(data.file)) data.matHair.roughness = 0.88;      // their dark hair went grey under the ceiling lamps
 }
@@ -364,6 +416,7 @@ export const CURL = {
   cup: [0.75, 0.80, 0.80, 0.82, 0.86, 0.84, 0.92, 0.86, -0.20, -0.25, 0.40],
   fist: [1.35, 1.5, 1.4, 1.5, 1.42, 1.5, 1.45, 1.5, -0.60, -0.80, 0.40],
   plate: [-0.05, 0.08, -0.05, 0.08, -0.03, 0.10, 0.0, 0.12, -0.35, -0.25, 0.75],
+  held: [0.28, 0.40, 0.30, 0.42, 0.34, 0.46, 0.40, 0.50, 0.15, -0.05, -0.10],
   claw: [0.45, 0.75, 0.42, 0.78, 0.45, 0.80, 0.50, 0.80, -0.10, -0.40, 0.2],
 };
 const ANIM_HANDS = {        // [left, right]
@@ -529,7 +582,10 @@ class Body {
     this.lod = l; this.redress();
   }
   redress() {
-    this.mesh.geometry.setIndex(indexFor(this.data.body, this.lod, this.wear));
+    const body = this.data.body, apron = this.wear.has('apron');
+    this.mesh.geometry.setIndex(indexFor(body, this.lod, this.wear));
+    this.ch.m.abd = apron ? 0.19 : 0.05;                         // the skirt of the apron stands out: his hands hang beside it, not in it
+    if (apron !== !!this.tucked && body.lods[0].groups.nobib) { this.tucked = apron; tuckCoat(this.mesh.geometry, body, apron); }
     if (this.hair) this.hair.geometry.setIndex(indexFor(this.data.hair, this.lod, this.wear));
   }
   /** Put a part on or take it off: 'mask_up', 'mask_chin', 'apron', 'gloves', 'bare', 'legs'. */
@@ -638,7 +694,7 @@ class Body {
         for (const c of sock.children) if (c.visible) { held = c; break; }
         name = held ? (held.name === 'pad' || held.name === 'paper' || held.userData?.type === 'clipboard' ? 'pinch' : 'grip') : A ? A[S === 'L' ? 0 : 1] : 'relax';
       }
-      const to = CURL[name] || CURL.relax, c = this.curl[S], n = name === 'relax' ? 0.05 : 0.015;
+      const to = Array.isArray(name) ? name : CURL[name] || CURL.relax, c = this.curl[S], n = name === 'relax' ? 0.05 : 0.015;
       for (let i = 0; i < 11; i++) c[i] += (to[i] + n * Math.sin(this.t * 0.7 + i * 1.7 + ch.seed) - c[i]) * k;
       curlHand(this.x, this.rest, S, c);
     }
@@ -984,6 +1040,7 @@ const VIEW = {
   reach: { p: [0.10, -0.16, -0.50], r: [92 * D, 6 * D, 62 * D], c: 'open' },
   press: { p: [0.045, -0.105, -0.50], r: [94 * D, 8 * D, 60 * D], c: 'point' },
   hold_hand: { p: [0.11, -0.215, -0.46], r: [86 * D, 14 * D, -58 * D], c: 'cup' },
+  held: { p: [0.05, -0.17, -0.63], r: [0.28, -1.294, -1.675], c: 'held' },          // offered palm up, and somebody has it (higher: clear of the words)
   grip_rail: { p: [0.17, -0.225, -0.44], r: [82 * D, 4 * D, 82 * D], c: 'grip' },
   wall_palm: { p: [0.17, -0.10, -0.47], r: [138 * D, 0, 88 * D], c: 'flat' },
   wall_knock: { p: [0.10, -0.075, -0.46], r: [120 * D, 0, 70 * D], c: 'fist' },

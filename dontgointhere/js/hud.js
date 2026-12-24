@@ -2120,8 +2120,7 @@ function onState({ state, prev }) {
   if (U) U.dataset.state = state;
   if (prev === 'paused' && state !== 'paused' && isOpen(scr.pause)) hud.hidePause();
   if ((state === 'playing' || state === 'cutscene') && isOpen(scr.menu)) hud.hideMenu();
-  if (state !== 'playing') S.rotateT = 0;
-  D.rotate.classList.remove('is-quiet');
+  if (state === 'menu') { S.rotateT = 0; D.rotate.classList.remove('is-quiet'); }        // said once a sitting, not after every scene
 }
 function onResize() {
   for (const s of stack) if (s.scroller) s.scroller.refresh();
@@ -2159,7 +2158,7 @@ function tick() {
   updateLockHint(dt);
   if (stack.length) pollPad(dt);
   else if (S.bell) pollBell();
-  if (G.isTouch && G.state === 'playing' && S.rotateT < 8) {
+  if (G.isTouch && S.rotateT < 8 && (G.state === 'playing' || G.state === 'cutscene' || G.state === 'ending') && window.innerHeight > window.innerWidth) {
     S.rotateT += dt;
     if (S.rotateT >= 8) D.rotate.classList.add('is-quiet');
   }

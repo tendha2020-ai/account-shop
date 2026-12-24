@@ -720,6 +720,7 @@ async function throughTheWall(ctx, g) {
   let release = () => {}, banged = false;
   if (ear.ok && !ctx.skipping) {
     ctx.bubble(1);                                                  // the rain, the vents, the ward: gone
+    ctx.dreadSetup({ heart: 0 });                                   // …and your own heart: you are holding your breath
     hum.stop(0.2);
     hum = ctx.loop('hum_waltz', { pos: src(0.7, 0.35), volume: 1.0, bubble: true });         // it is in the plaster; it is in your head
     radio.setVolume(0.75, 0.3);
@@ -766,12 +767,16 @@ async function throughTheWall(ctx, g) {
   }
   if (banged) await ctx.wait(bang, 6);
   beep.stop(0);
-  const flat = ctx.loop('flatline', { pos: src(-0.2), volume: 0.75, muffled: true, bubble: true });
-  ctx.dread(0.8);
+  // one long tone, and nothing over it: he has stopped to listen to it too
+  ctx.dreadSetup({ heart: 0 });
+  hum.stop(0.25);
+  radio.setVolume(0.2, 0.3);
+  const flat = ctx.loop('flatline', { pos: src(-0.2), volume: 2.2, muffled: true, bubble: true });
   await ctx.sleep(4.0);
   flat.stop(0);                                                      // switched off mid-note
   ctx.sound('click', { pos: src(-0.2), volume: 1.0, muffled: true });
-  hum.stop(0.05);
+  ctx.dreadSetup({ heart: 1 });
+  ctx.dread(0.8);
   await ctx.sleep(0.25);
   radio.stop(0.12);
   // rain

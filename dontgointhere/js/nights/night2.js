@@ -146,14 +146,19 @@ export async function run(ctx) {
         c.sound('lift_jolt', { volume: 1 });
         try { if (p.cameraKick) p.cameraKick(-0.05, 0.35); } catch (err) { /* */ }
         if (motor) motor.setVolume(0, 0.05);
-        c.dread(0.5);
+        const mood = c.audio && c.audio.audioDebug ? c.audio.audioDebug().mood : 'uneasy';
+        c.dreadSetup({ heart: 0 });                          // nothing of yours over it, and no music: only what comes down the shaft
+        c.ambience('silence', 0.25);
         c.light('LC1', false, reduceFlashes() ? {} : { flicker: true });
         await c.sleep(0.7);
         // two floors up, somebody is happy in his work. Three bars; then he has heard the quiet too
-        const hum = c.loop('hum_waltz', { pos: V(52.3, 7.5, 21), volume: 0.4, muffled: true });
+        const hum = c.loop('hum_waltz', { pos: V(52.3, 7.5, 21), volume: 2.4, muffled: true });
         await c.sleep(2.4);
         hum.stop(0.05);
         await c.sleep(0.5);
+        c.dreadSetup({ heart: 1 });
+        c.dread(0.5);
+        c.ambience(mood || 'uneasy', 2);
         c.light('LC1', true, { flicker: true, intensity: 0.6 });
         c.sound('lift_jolt', { volume: 0.45 });
         if (motor) motor.setVolume(0.7, 0.6);
@@ -348,7 +353,7 @@ export async function run(ctx) {
     lines: [(c) => { scares(false); }, 'N2-30', 'N2-31', (c) => { c.say('N2-32', { wait: false }); }],   // S23: her first real out
   });
   ctx.flag('night2', true);
-  await R.goHome({ onShut: (c, { dani: d }) => fromHerPocket(c, d, ['badge_wren', 'badge'], { pose: { y: -0.1, z: -0.02 } }), hold: 0.8 });
+  await R.goHome({ onShut: (c, { dani: d }) => fromHerPocket(c, d, ['badge_wren', 'badge'], { pose: { y: -0.1, z: -0.02, rz: 0.75 } }), hold: 0.8 });
 
   /* ================================================================== the night's pieces */
 

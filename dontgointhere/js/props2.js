@@ -574,12 +574,17 @@ const cap = (x, z, cx, z0, z1, r, h0, h1) => {
   const a = (x - cx) / r, b = (z - zz) / r, q = 1 - a * a - b * b;
   return q > 0 ? lerp(h0, h1, t) * Math.sqrt(q) : 0;
 };
+/** A foot lying on its heel: blunt, as wide as the ball of it, with a short slope to the instep. A plain ellipsoid is one point of the cloth's grid: a spike. */
+const toes = (x, z, cx) => {
+  const a = (x - cx) / 0.10, b = (z + 0.845) / (z < -0.845 ? 0.10 : 0.17), q = 1 - a * a * a * a - b * b;
+  return q > 0 ? 0.235 * Math.pow(q, 0.35) : 0;
+};
 /** Height of a supine body under a cloth (head toward +Z, hips at z = 0). covered → the cloth goes over the face. */
 function bodyHeight(x, z, covered) {
   let h = Math.max(
     ell(x, z, 0, 0.30, 0.22, 0.36, 0.2), ell(x, z, 0, 0.0, 0.2, 0.24, 0.175),
     cap(x, z, -0.095, -0.8, -0.05, 0.09, 0.105, 0.15), cap(x, z, 0.095, -0.8, -0.05, 0.09, 0.105, 0.15),
-    ell(x, z, -0.11, -0.83, 0.075, 0.085, 0.235), ell(x, z, 0.11, -0.83, 0.075, 0.085, 0.235),
+    toes(x, z, -0.135), toes(x, z, 0.135), ell(x, z, 0, -0.80, 0.17, 0.16, 0.11),      // (the cloth hangs between the two feet)
     cap(x, z, -0.285, -0.1, 0.45, 0.065, 0.085, 0.1), cap(x, z, 0.285, -0.1, 0.45, 0.065, 0.085, 0.1));
   if (covered) h = Math.max(h, ell(x, z, 0, 0.76, 0.105, 0.125, 0.215), ell(x, z, 0, 0.6, 0.12, 0.12, 0.13));
   return h;

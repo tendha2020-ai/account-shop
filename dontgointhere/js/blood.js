@@ -630,17 +630,20 @@ function bloodMaterial(side = THREE.FrontSide) {
         'float bloodLum = max(diffuseColor.r, 0.0008);',
         'vec3 bloodBrown = vec3(0.12, 0.026, 0.012) * clamp(bloodLum * 3.2, 0.5, 1.25) * mix(1.0, 0.3, smoothstep(0.35, 0.8, bloodG.g));',        // deep and clotted: nearly black
         'diffuseColor.rgb = mix(diffuseColor.rgb, bloodBrown, bloodDry * (1.0 - bloodG.b));',
+        // on a wall it has run off and left a film: red, not a black blot with a pale rim
+        'float bloodWall = 1.0 - smoothstep(0.35, 0.75, abs(dot(normalize(vNormal), viewMatrix[1].xyz)));',
+        'diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.135, 0.007, 0.007) * bloodWall * (1.0 - bloodDry * 0.6));',
         // the dark ring at the edge of a drying stain, and cracks across what was deep; fresh blood is deeper red where it is deep
         'diffuseColor.rgb *= 1.0 - (1.0 - bloodG.a) * smoothstep(0.35, 0.95, bloodDry) * 0.6;',
         'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.98, 0.58, 0.58), (1.0 - bloodDry) * (1.0 - bloodG.b));',
       ].join('\n'))
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, mix(0.92, 0.34, smoothstep(0.35, 0.8, bloodG.g) * (1.0 - smoothstep(0.75, 1.0, bloodDry))), bloodDry);')
-      .replace('#include <specularmap_fragment>', '#include <specularmap_fragment>\nspecularStrength *= 1.0 - bloodDry * 0.92;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, 0.45, bloodWall), mix(0.92, 0.34, smoothstep(0.35, 0.8, bloodG.g) * (1.0 - smoothstep(0.75, 1.0, bloodDry))), bloodDry);')
+      .replace('#include <specularmap_fragment>', '#include <specularmap_fragment>\nspecularStrength *= (1.0 - bloodDry * 0.92) * (1.0 - bloodWall * 0.7);')
       // wet sheen: a Fresnel glaze scaled by how lit the spot is (never glows in the dark), strongest on the normal-
       // mapped meniscus and at grazing angles — what makes a fresh pool read as liquid under the torch
       .replace('#include <opaque_fragment>', [
         '{',
-        '  float bWet = (1.0 - bloodDry) * (1.0 - bloodG.b * 0.6) * diffuseColor.a * smoothstep(0.35, 0.75, bloodG.g);',   // a thin print is a matte film
+        '  float bWet = (1.0 - bloodDry) * (1.0 - bloodG.b * 0.6) * diffuseColor.a * smoothstep(0.35, 0.75, bloodG.g) * (1.0 - bloodWall * 0.85);',   // a thin print is a matte film
         '  float bNV = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);',
         '  float bFr = pow(1.0 - bNV, 5.0);',
         '  float bLit = (reflectedLight.directDiffuse.r + reflectedLight.indirectDiffuse.r) / max(diffuseColor.r, 0.02);',
@@ -649,7 +652,7 @@ function bloodMaterial(side = THREE.FrontSide) {
         '#include <opaque_fragment>',
       ].join('\n'));
   };
-  m.customProgramCacheKey = () => 'blood-v5-' + key + (low ? '-l' : '-s');
+  m.customProgramCacheKey = () => 'blood-v6-' + key + (low ? '-l' : '-s');
   MATS.set(key, m);
   return m;
 }

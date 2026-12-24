@@ -76,6 +76,8 @@ const CORRIDOR_PANELS = ['S1', 'S2', 'S3', 'S4', 'W1'];
 const BAY_PANELS = ['BA1', 'BA2', 'BB1', 'BB2', 'BC1', 'BC2', 'R8'];
 const WALL_CLOCKS = [['hall_clock', 'hall_clock'], ['staff_clock', 'staff_clock']];   // [prop id, anchor]
 const DREAD_FLOOR = { 1: 0, 2: 0.1, 3: 0.2, 4: 0.35, 5: 0.5 };
+// from here up you hear your own heart (and a little further up your breath): above the night's floor, or it never stops and says nothing
+const HEART_FROM = { 1: 0.25, 2: 0.25, 3: 0.25, 4: 0.6, 5: 0.7 };
 const REPOSE = {
   pym: ['sit_up', 'hand_out', 'sleep', 'face_wall'],
   edie: ['sleep', 'hand_out', 'face_wall', 'sit_up'],
@@ -565,6 +567,7 @@ export function initStory() {
       }
     }
   }
+  const HEART = { from: 0.25, breathFrom: 0.6 };
   function updateDread(dt) {
     if (S.dreadOwn) return;
     S.senseT -= dt;
@@ -575,7 +578,9 @@ export function initStory() {
     else S.dread = Math.max(target, S.dread - dt * 0.05);
     const v = S.dreadOut = clamp01(Math.min(S.dread, S.cap));
     story.dread = v;
-    safe(() => audio.setDread(v));
+    HEART.from = S.heartOff ? 2 : HEART_FROM[G.night] || 0.25;
+    HEART.breathFrom = S.heartOff ? 2 : Math.max(0.6, HEART.from + 0.05);
+    safe(() => audio.setDread(v, HEART));
     fx.fear = v * 0.85;
     fx.vignette = 1 + 0.35 * v;
     const cam = G.camera;
@@ -1107,6 +1112,7 @@ export function initStory() {
           setVolume(v, ramp) { if (h) safe(() => h.setVolume(v, ramp)); },
           setPos(v) { if (h && h.setPos) safe(() => h.setPos(v)); },
           setRate(r) { if (h && h.setRate) safe(() => h.setRate(r)); },
+          ctl: () => (h && h.ctl ? h.ctl() : null),            // (so that another loop can keep step with this one: { sync })
         };
         if (h) S.loops.add(w);
         return w;
@@ -1225,11 +1231,12 @@ export function initStory() {
       /** A scripted spike: dread jumps to at least v, then decays at 0.05/s (still under the night's cap). */
       dread(v) { S.dread = Math.max(S.dread, clamp01(v)); },
       /** own: true — the script has the heart and the fear from here (endings); nothing is worked out from the ward. */
-      dreadSetup({ floor, cap, gideon, own } = {}) {
+      dreadSetup({ floor, cap, gideon, own, heart } = {}) {
         if (own != null) { S.dreadOwn = !!own; if (own) resetDread(); }
         if (floor != null) S.floor = floor;
         if (cap != null) S.cap = cap;
         if (gideon != null) S.gideonBonus = gideon;
+        if (heart != null) S.heartOff = !heart;          // heart: 0 — your heart and breath keep out of it until heart: 1
       },
       /** Force the silence bubble (0..1) or hand it back to the door (null). */
       bubble(force) { S.bubbleForce = force == null ? null : force; },
@@ -1332,6 +1339,7 @@ export function initStory() {
     const ctx = S.ctx = story.ctx = makeCtx(night, scope);
     S.t = T_START; S.lastSnap = T_START; S.shown = -1;
     S.dreadOwn = false;
+    S.heartOff = false;
     S.floor = DREAD_FLOOR[night] || 0; S.cap = night === 1 ? 0.3 : 1; S.gideonBonus = night === 3 || night === 4 ? 0.2 : 0;
     S.skipTarget = opts.skipTo || null;
     S.skipping = !!S.skipTarget;
