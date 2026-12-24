@@ -225,6 +225,20 @@
 .tc-pause.is-down { background: none; box-shadow: none; }
 .tc-pause.is-down::before { box-shadow: inset 0 0 0 1px rgba(var(--ink), .8), 0 0 0 1px rgba(0, 0, 0, .25); background: rgba(190, 214, 198, .16); }
 
+/* see yourself / emotes: 48 px each, in a row left of the pause button (CONTRACT7 §7), in both layouts */
+.tc-view, .tc-emote {
+  --d: 48;
+  top: calc(var(--st) + 10 * var(--u));
+  bottom: auto;
+  color: rgba(var(--ink), .62);
+}
+.tc-view { right: calc(var(--sr) + 74 * var(--u)); }
+.tc-emote { right: calc(var(--sr) + 132 * var(--u)); }
+.tc-view.has-cap, .tc-emote.has-cap { padding-top: 0; gap: calc(2 * var(--u)); }
+.tc-view.has-cap svg, .tc-emote.has-cap svg { width: 44%; height: 44%; }
+.tc-view .tc-cap, .tc-emote .tc-cap { font-size: calc(7.5 * var(--u)); letter-spacing: .06em; margin-right: -.06em; }
+.tc-view.is-on, .tc-emote.is-on { color: rgba(var(--sick), 1); box-shadow: inset 0 0 0 1px rgba(var(--sick), .7), 0 0 0 1px rgba(0, 0, 0, .30); }
+
 /* a button that is switched off (no flashlight yet, crouch unused) */
 .tc .tc-btn.is-gone,
 .tc.has-prompt .tc-btn.is-gone {
@@ -386,7 +400,7 @@
 
 /* ------------------------------------------------------------ left-handed */
 
-.tc--left .tc-btn:not(.tc-pause) {
+.tc--left .tc-btn:not(.tc-pause):not(.tc-view):not(.tc-emote) {
   right: auto;
   left: calc(var(--sl) + var(--x) * var(--u));
 }

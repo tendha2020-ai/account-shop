@@ -1,0 +1,966 @@
+// emotemoves.js — how the ten emotes move. Poses only: no three.js, no sound, no props (emoteprops.js), no game (emotes.js).
+//
+// A move is a table of keys on the beat (beat 1 = time 0, as in design/CONTRACT7 4) plus two small functions: `pre` changes
+// the channels (bounce, wobble, circles), `post` puts hands onto things. A pose is a pure function of time.
+//
+// Lengths are in body units (1 = the body without its head, about the body's height); arms are in CHEST space, `out` is away
+// from the body on both sides; feet are in STAGE space (the character's group: x right, z back, front = -z), signed x and yaw.
+//   h hips [x, y, z] from standing   r hips turn [x, y, z]   b bend of the back   n neck and head (x + = up, y + = left)
+//   L R wrist [out, y, z]   Lq Rq [pronation, wrist flex, wrist to the thumb]   Lp Rp where the elbow points [out, y, z]
+//   Lf Rf foot [x, height, z]   Lt Rt foot [pitch, yaw, roll]   kn knees out [left, right]   ku knees up
+//   g the whole trunk on the stage [yaw, x, y, z]   s shoulders up [left, right]   lk looks at the one who watches   br breath
+// Key flags: 'x' = arrives at full speed, stops dead, shivers a little; otherwise curves are smooth and never overshoot.
+
+const PI = Math.PI, TAU = PI * 2, sin = Math.sin, cos = Math.cos, abs = Math.abs;
+const c01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const ss = (a, b, v) => { const t = c01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+/** 0 before a, 1 between b and c, 0 after d. */
+const win = (a, b, c, d, v) => ss(a, b, v) * (1 - ss(c, d, v));
+const mix = (a, b, t) => a + (b - a) * t;
+export { ss, win, mix, c01 };
+
+const CHAN = {
+  h: [0, 0, 0], r: [0, 0, 0], b: [0, 0, 0], n: [0, 0, 0],
+  L: [0.125, -0.232, -0.025], R: [0.125, -0.232, -0.025], Lq: [0.1, 0.1, 0], Rq: [0.1, 0.1, 0], Lp: [0.5, -0.3, 1], Rp: [0.5, -0.3, 1],
+  Lf: [-0.058, 0, 0], Rf: [0.058, 0, 0], Lt: [0, 0.11, 0], Rt: [0, -0.11, 0], Lw: [0, 0], Rw: [0, 0], kn: [0.1, 0.1], ku: [0, 0],
+  g: [0, 0, 0, 0], s: [0, 0], lk: [0], br: [0],
+};
+const O = {}; let NC = 0; const DEF = [], LAG = [];
+for (const n in CHAN) { O[n] = NC; for (const v of CHAN[n]) { DEF.push(v); LAG.push({ b: 0.025, n: 0.05, Lq: 0.035, Rq: 0.035 }[n] || 0); NC++; } }
+export const AT = O;
+
+/* ------------------------------------------------------------------------------------------------ the curves */
+
+/** keys [[beat, { channel: [values or null] }, flag]] → one curve per number, periodic in `beats` (unless a key stands at the very end). */
+function compile(keys, beats) {
+  const cur = Array.from({ length: NC }, () => []);
+  for (const [b, o, flag] of keys) for (const n in o) {
+    if (!(n in O)) throw new Error('no channel ' + n);
+    const v = Array.isArray(o[n]) ? o[n] : [o[n]];
+    v.forEach((x, i) => { if (x != null) cur[O[n] + i].push([b, x, flag === 'x' ? 1 : 0]); });
+  }
+  return cur.map((k, c) => {
+    k.sort((p, q) => p[0] - q[0]);
+    for (let i = k.length - 1; i > 0; i--) if (abs(k[i][0] - k[i - 1][0]) < 1e-6) k.splice(i - 1, 1);     // the later line of the table wins
+    if (!k.length) return null;
+    const end = k[k.length - 1][0] >= beats + 1 - 1e-6, m = k.length;
+    const prev = (i) => (i > 0 ? k[i - 1] : end ? null : [k[m - 1][0] - beats, k[m - 1][1], k[m - 1][2]]);
+    const next = (i) => (i < m - 1 ? k[i + 1] : end ? null : [k[0][0] + beats, k[0][1], k[0][2]]);
+    const T = [], V = [], IN = [], OUT = [], X = [];
+    const add = (i, off) => {
+      const p = prev(i), q = next(i), [t, v, x] = k[i];
+      const a = p && t - p[0] > 1e-6 ? (v - p[1]) / (t - p[0]) : 0, b = q && q[0] - t > 1e-6 ? (q[1] - v) / (q[0] - t) : 0;
+      let m0 = 0;
+      if (p && q && a * b > 0) { const h0 = t - p[0], h1 = q[0] - t, w1 = 2 * h1 + h0, w2 = h1 + 2 * h0; m0 = (w1 + w2) / (w1 / a + w2 / b); }
+      T.push(t + off); V.push(v); IN.push(x ? a * 2.4 : m0); OUT.push(x ? 0 : m0); X.push(x ? a : 0);
+    };
+    if (!end) { add(m - 1, -beats); }
+    for (let i = 0; i < m; i++) add(i, 0);
+    if (!end) { add(0, beats); if (m > 1) add(1, beats); }
+    return { c, T: Float64Array.from(T), V: Float64Array.from(V), IN: Float64Array.from(IN), OUT: Float64Array.from(OUT), X: X.some(Boolean) ? Float64Array.from(X) : null };
+  });
+}
+function at(q, b, spb) {
+  const T = q.T, n = T.length;
+  if (n === 1 || b <= T[0]) return q.V[0];
+  let lo = 0, hi = n - 1;
+  if (b >= T[hi]) return q.V[hi];
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= b) lo = m; else hi = m; }
+  const d = T[hi] - T[lo], u = (b - T[lo]) / d, u2 = u * u, u3 = u2 * u;
+  let v = (2 * u3 - 3 * u2 + 1) * q.V[lo] + (u3 - 2 * u2 + u) * d * q.OUT[lo] + (3 * u2 - 2 * u3) * q.V[hi] + (u3 - u2) * d * q.IN[hi];
+  if (q.X && q.X[lo]) {                    // the shiver after a hard stop, gone before the next key moves on
+    const s = (b - T[lo]) * spb, e = Math.exp(-9 * s) * (1 - u * u);
+    v += q.X[lo] / spb * 0.020 * sin(26 * s) * e;
+  }
+  return v;
+}
+
+/* --------------------------------------------------------------------------------------------- building tables */
+
+/**
+ * Footwork: where the feet stand at beat 1 and every step after it. A foot that is not stepping cannot move.
+ * start { L: [x, z, yaw], R: [...] }, steps [[side, from, to, x, z, yaw, lift = 0.05, height = 0, roll = 1]] (roll: how much heel and toe it uses).
+ * twist: whatever else turns a foot (`Lt`, `Rt` keys) turns it on its ball. Lw / Rw = [the yaw it was put down with, 1]
+ */
+function feet(start, steps, twist = false) {
+  const out = [], now = {};
+  if (twist) for (const S of ['L', 'R']) out.push([1, { [S + 'w']: [start[S][2], 1] }]);
+  for (const S of ['L', 'R']) { const [x, z, y] = start[S]; now[S] = [x, start[S][3] || 0, z, y]; out.push([1, { [S + 'f']: [x, now[S][1], z], [S + 't']: [0, y] }]); }
+  for (const [S, a, b, x, z, y, lift = 0.05, up = 0, roll = 1] of steps) {
+    const p = now[S], d = b - a, f = S + 'f', t = S + 't';
+    out.push([a, { [f]: [p[0], p[1], p[2]], [t]: [0, p[3]] }]);
+    out.push([a + d * 0.32, { [t]: [-0.5 * roll, null] }]);
+    out.push([a + d * 0.52, { [f]: [null, Math.max(p[1], up) + lift, null] }]);
+    out.push([a + d * 0.84, { [t]: [0.22 * roll, null] }]);
+    out.push([b, { [f]: [x, up, z], [t]: [0, y] }]);
+    if (twist) out.push([a, { [S + 'w']: [p[3], 1] }], [b, { [S + 'w']: [y, 1] }]);
+    now[S] = [x, up, z, y];
+  }
+  return out;
+}
+const TZ = 1 / 1.848, LZ = 1 / 1.656;      // metres → body units for TENDHA (1.84 m) and LALA (1.66 m)
+
+/* ------------------------------------------------------------------------------------------- what `post` can do */
+
+let P = null, W = null, C = null, A = null;
+const q0 = new Float32Array(4), q1 = new Float32Array(4), v0 = [0, 0, 0], keep = new Float32Array(12);
+/** Joints on the stage (metres), filled after every pose: what emoteprops.js hangs things on. */
+export const J = {
+  hL: { p: new Float32Array(3), q: new Float32Array(4), e: new Float32Array(3) }, hR: { p: new Float32Array(3), q: new Float32Array(4), e: new Float32Array(3) },      // palm, its turn, and the elbow
+  head: { p: new Float32Array(3), q: new Float32Array(4) }, chest: { p: new Float32Array(3), q: new Float32Array(4) }, hips: { p: new Float32Array(3), q: new Float32Array(4) },
+  V: null, k: 1.72, b: 1,
+};
+/** Where the palm is with the pose so far. */
+function handAt(side, o) {
+  const f = P.frame(), s = side < 0 ? A.SHL : A.SHR, q = o.q, p = o.p, arm = C.upper / (0.165 * C.k);
+  P.qRot(f.q, 0, side * C.shX, C.shY + V[O.s + (side < 0 ? 0 : 1)] * C.k, 0, v0); p[0] = f.p[0] + v0[0]; p[1] = f.p[1] + v0[1]; p[2] = f.p[2] + v0[2];
+  P.qMul(q, 0, f.q, 0, W, s); P.qRot(q, 0, 0, -C.upper, 0, v0); p[0] += v0[0]; p[1] += v0[1]; p[2] += v0[2]; if (o.e) o.e.set(p);
+  P.qMul(q, 0, q, 0, W, s + 4); P.qRot(q, 0, 0, -C.fore, 0, v0); p[0] += v0[0]; p[1] += v0[1]; p[2] += v0[2];
+  P.qMul(q, 0, q, 0, W, s + 8);
+  P.qRot(q, 0, -side * 0.012 * C.k, -0.052 * C.k * arm, -0.004 * C.k, v0); p[0] += v0[0]; p[1] += v0[1]; p[2] += v0[2];
+}
+const GH = { p: new Float32Array(3), q: new Float32Array(4) };
+/** Close the hand round a point of the stage (metres), thumb along (ax, ay, az); w = how much of it (0..1), the rest is the keyed arm. */
+function grip(side, x, y, z, ax, ay, az, w = 1, px = 0.6, py = -0.8, pz = 0.4) {
+  if (w <= 0.001) return;
+  const s = side < 0 ? A.SHL : A.SHR;
+  for (let i = 0; i < 12; i++) keep[i] = W[s + i];
+  let tx = x, ty = y, tz = z;
+  for (let i = 0; i < 4; i++) {
+    P.armIKRoot(side, tx, ty, tz, side * px, py, pz);
+    P.aimHand(side, ax, ay, az);
+    if (i === 3) break;
+    handAt(side, GH);
+    tx += x - GH.p[0]; ty += y - GH.p[1]; tz += z - GH.p[2];
+  }
+  blend(s, w);
+}
+/** Chest space (body units, out positive) → stage metres, into v0. */
+function fromChest(x, y, z) { const f = P.frame(), k = C.k; P.qRot(f.q, 0, x * k, y * k, z * k, v0); v0[0] += f.p[0]; v0[1] += f.p[1]; v0[2] += f.p[2]; return v0; }
+/** Turn the finished pose as one piece about a point of the stage: yaw about Y, then pitch about the X axis of the turned frame. */
+function rigid(yaw, pitch, cx, cy, cz, roll = 0) {
+  if (!yaw && !pitch && !roll) return;
+  P.qYXZ(q0, 0, pitch, yaw, roll);
+  const pt = (o) => { P.qRot(q0, 0, W[o] - cx, W[o + 1] - cy, W[o + 2] - cz, v0); W[o] = v0[0] + cx; W[o + 1] = v0[1] + cy; W[o + 2] = v0[2] + cz; };
+  const dir = (o) => { P.qRot(q0, 0, W[o], W[o + 1], W[o + 2], v0); W[o] = v0[0]; W[o + 1] = v0[1]; W[o + 2] = v0[2]; };
+  pt(A.HP); P.qMul(W, A.HQ, q0, 0, W, A.HQ);
+  for (const [f, q, k] of [[A.FLP, A.FLQ, A.FLK], [A.FRP, A.FRQ, A.FRK]]) { pt(f); P.qMul(W, q, q0, 0, W, q); dir(k); }
+  P.touch();
+}
+
+/* -------------------------------------------------------------------------------------------- writing the pose */
+
+const V = new Float64Array(NC);
+function foot(side, o, t, kn, yaw, up) {
+  const w0 = side < 0 ? O.Lw : O.Rw;
+  if (V[w0 + 1]) { V[o] += 0.112 * (sin(V[t + 1]) - sin(V[w0])); V[o + 2] += 0.112 * (cos(V[t + 1]) - cos(V[w0])); }
+  const k = C.k, s = side < 0 ? A.FLP : A.FRP, p = V[t], y = V[t + 1], ha = C.ankleY, hb = 0.034 * k, fb = 0.112 * k, c = cos(p), n = sin(p);
+  let f = 0, u = ha;                                 // rolls over the ball of the foot or over the heel, so what touches the floor stays put
+  if (p < 0) { f = fb - fb * c - ha * n; u = -fb * n + ha * c; } else if (p > 0) { f = -hb + hb * c - ha * n; u = hb * n + ha * c; }
+  W[s] = V[o] * k - sin(y) * f; W[s + 1] = V[o + 1] * k + u; W[s + 2] = V[o + 2] * k - cos(y) * f;
+  P.qYXZ(W, s + 3, p, y, V[t + 2]);
+  const x = -sin(y) - sin(yaw) + side * kn * cos(yaw), z = -cos(y) - cos(yaw) - side * kn * sin(yaw), l = Math.hypot(x, z) || 1;
+  const q = side < 0 ? A.FLK : A.FRK;
+  W[q] = x / l; W[q + 1] = up; W[q + 2] = z / l;
+}
+function write() {
+  const k = C.k, v = V;
+  P.stand(0);
+  const yaw = v[O.g], c = cos(yaw), s = sin(yaw), hx = v[O.h], hz = v[O.h + 2];
+  P.hipsAbs((v[O.g + 1] + hx * c + hz * s) * k, C.hipY + (v[O.h + 1] + v[O.g + 2]) * k, (v[O.g + 3] - hx * s + hz * c) * k, v[O.r], yaw + v[O.r + 1], v[O.r + 2]);
+  const b = O.b, n = O.n;
+  P.spine(-0.02 + 0.45 * v[b], 0.45 * v[b + 1], 0.45 * v[b + 2]); P.chest(-0.015 + 0.55 * v[b], 0.55 * v[b + 1], 0.55 * v[b + 2]);
+  P.neck(-0.06 + 0.4 * v[n], 0.4 * v[n + 1], 0.4 * v[n + 2]); P.head(0.07 + 0.6 * v[n], 0.6 * v[n + 1], 0.6 * v[n + 2]);
+  for (let side = -1; side <= 1; side += 2) {
+    const S = side < 0 ? 'L' : 'R', a = O[S], q = O[S + 'q'], p = O[S + 'p'];
+    P.armIK(side, side * v[a] * k, v[a + 1] * k, v[a + 2] * k, side * v[p], v[p + 1], v[p + 2], v[q], v[q + 1], v[q + 2]);
+    foot(side, O[S + 'f'], O[S + 't'], v[O.kn + (side < 0 ? 0 : 1)], yaw + v[O.r + 1], v[O.ku + (side < 0 ? 0 : 1)]);
+  }
+  W[A.LOOK] = v[O.lk]; W[A.BREATH] = v[O.br];
+}
+function joints(b) {
+  const f = P.frame(), k = C.k;
+  J.b = b; J.k = k; J.V = V;
+  J.chest.p.set(f.p); J.chest.q.set(f.q);
+  J.hips.p[0] = W[A.HP]; J.hips.p[1] = W[A.HP + 1]; J.hips.p[2] = W[A.HP + 2]; for (let i = 0; i < 4; i++) J.hips.q[i] = W[A.HQ + i];
+  handAt(-1, J.hL); handAt(1, J.hR);
+  headAt(J.head);
+}
+/** Where the head is with the pose so far. */
+function headAt(h) {
+  const f = P.frame(), k = C.k;
+  P.qRot(f.q, 0, 0, C.neckOff, -0.004 * k, v0); h.p[0] = f.p[0] + v0[0]; h.p[1] = f.p[1] + v0[1]; h.p[2] = f.p[2] + v0[2];
+  P.qMul(q1, 0, f.q, 0, W, A.NK); P.qRot(q1, 0, 0, C.headOff, 0.004 * k, v0); h.p[0] += v0[0]; h.p[1] += v0[1]; h.p[2] += v0[2];
+  P.qMul(h.q, 0, q1, 0, W, A.HD);
+}
+/** A straight forefinger onto a point of the face (metres from the head joint); the hand keeps the turn it has in the table. tip: the fingertip from the wrist, measured on LALA. */
+const TIP = [-0.0375, -0.160, -0.0326], HH = { p: new Float32Array(3), q: new Float32Array(4) };
+function fingerTo(side, x, y, z, w) {
+  if (w <= 0.001) return;
+  const s = side < 0 ? A.SHL : A.SHR, S = side < 0 ? 'L' : 'R', q = O[S + 'q'], p = O[S + 'p'];
+  headAt(HH); P.qRot(HH.q, 0, x, y, z, v0); const gx = HH.p[0] + v0[0], gy = HH.p[1] + v0[1], gz = HH.p[2] + v0[2];
+  for (let i = 0; i < 12; i++) keep[i] = W[s + i];
+  let tx = gx, ty = gy - 0.15, tz = gz - 0.05;
+  for (let i = 0; i < 6; i++) {
+    P.armIKRoot(side, tx, ty, tz, side * V[p], V[p + 1], V[p + 2], V[q], V[q + 1], V[q + 2]);
+    if (i === 5) break;
+    // the wrist, and the fingertip from there
+    const f = P.frame(), o = GH;
+    P.qRot(f.q, 0, side * C.shX, C.shY + V[O.s + (side < 0 ? 0 : 1)] * C.k, 0, v0); o.p[0] = f.p[0] + v0[0]; o.p[1] = f.p[1] + v0[1]; o.p[2] = f.p[2] + v0[2];
+    P.qMul(o.q, 0, f.q, 0, W, s); P.qRot(o.q, 0, 0, -C.upper, 0, v0); o.p[0] += v0[0]; o.p[1] += v0[1]; o.p[2] += v0[2];
+    P.qMul(o.q, 0, o.q, 0, W, s + 4); P.qRot(o.q, 0, 0, -C.fore, 0, v0); o.p[0] += v0[0]; o.p[1] += v0[1]; o.p[2] += v0[2];
+    P.qMul(o.q, 0, o.q, 0, W, s + 8); P.qRot(o.q, 0, side * TIP[0], TIP[1], TIP[2], v0);
+    tx += gx - o.p[0] - v0[0]; ty += gy - o.p[1] - v0[1]; tz += gz - o.p[2] - v0[2];
+  }
+  blend(s, w);
+}
+/** `keep` is the arm as it was: w = how much of the new one. */
+function blend(s, w) {
+  if (w < 1) for (let j = 0; j < 12; j += 4) {
+    const d = keep[j] * W[s + j] + keep[j + 1] * W[s + j + 1] + keep[j + 2] * W[s + j + 2] + keep[j + 3] * W[s + j + 3], g = d < 0 ? -w : w;
+    let l = 0;
+    for (let i = 0; i < 4; i++) { W[s + j + i] = keep[j + i] * (1 - w) + W[s + j + i] * g; l += W[s + j + i] ** 2; }
+    l = Math.sqrt(l) || 1; for (let i = 0; i < 4; i++) W[s + j + i] /= l;
+  }
+}
+
+/* =================================================================================================== the moves */
+
+const hY = O.h + 1;
+const add = (n, i, x) => { V[O[n] + i] += x; };
+/** A small life of its own that comes round with the loop (n whole cycles in it). */
+const live = (b, beats, k = 1) => {
+  const u = (b - 1) / beats * TAU;
+  add('br', 0, sin(u * 3) * k); add('b', 0, 0.010 * sin(u * 3) * k); add('n', 1, 0.020 * sin(u * 2 + 1) * k); add('n', 2, 0.012 * sin(u + 2) * k); add('h', 0, 0.003 * sin(u) * k);
+};
+
+export const MOVES = {};
+
+/* ------------------------------------------------------------------ TENDHA 1: Time of Death */
+MOVES.watch = {
+  beats: 16, bpm: 112,
+  keys: [
+    ...feet({ L: [-0.072, -0.045, 0.20], R: [0.062, 0.012, -0.24] }, []),
+    [1, { h: [0.020, -0.007, 0], r: [0, -0.05, -0.035], b: [0.01, 0.02, 0.04], n: [-0.02, 0.05, 0], L: [0.112, -0.165, -0.050], Lq: [0.5, 0.35, 0], Lp: [1, -0.1, 0.7],
+      R: [0.088, -0.145, -0.080], Rq: [0.6, 0.45, 0], Rp: [1, -0.2, 0.7], lk: 0, kn: [0.14, 0.1] }],
+    [1.35, { R: [0.082, -0.165, -0.074], n: [-0.30, -0.18, 0], b: [-0.05, -0.05, 0.03] }],
+    [2.0, { R: [0.115, -0.10, -0.135], n: [-0.28, -0.22, 0], Rq: [0.3, 0.1, 0] }],
+    [2.75, { R: [0.215, -0.030, -0.120], Rq: [0.1, 0, 0], Rp: [0.8, -0.8, 0.5], n: [-0.02, -0.40, 0.04], b: [0.02, -0.06, 0.02] }],
+    [3.6, { n: [0.10, -0.10, 0.02], b: [0.03, -0.02, 0.02] }], [5.0, { n: [0.12, 0.16, 0.03] }], [6.4, { n: [0.10, 0.02, 0], b: [0.03, 0, 0.02] }],
+    [6.7, { h: [0.020, -0.007, 0], R: [0.215, -0.030, -0.120], Rq: [0.1, 0, 0] }],
+    [7.22, { h: [0.020, -0.034, 0.004], R: [0.205, -0.125, -0.125], n: [0.12, -0.28, 0], b: [-0.05, -0.08, 0], Rq: [-0.6, 0.3, 0] }],
+    [7.55, { h: [0.018, 0.002, 0], R: [0.190, 0.185, -0.150], b: [0.06, 0.03, 0.02], Rq: [-1.1, -0.5, 0] }, 'x'],
+    [7.8, { n: [0.42, -0.26, 0] }], [8.05, { R: [0.205, 0.120, -0.110], n: [0.36, -0.10, 0] }],
+    [8.0, { L: [0.112, -0.165, -0.050], Lq: [0.5, 0.35, 0], Lp: [1, -0.1, 0.7] }],
+    [8.45, { n: [-0.16, 0.85, 0.08], b: [0.02, 0.14, 0.04], R: [0.215, -0.120, 0.030], L: [0.085, 0.050, -0.175], Lq: [-0.9, 0.5, 0], Lp: [0.6, -1, 0.1], Rq: [-0.6, 0, 0] }],
+    [8.86, { R: [0.075, -0.115, 0.130], Rq: [-0.4, 0.2, 0], Rp: [1, 0.1, 0.7] }],
+    [9.0, { R: [0.075, -0.115, 0.130], h: [0.020, -0.007, 0] }], [9.1, { R: [0.075, -0.150, 0.132], h: [0.020, -0.020, 0] }, 'x'],
+    [9.45, { R: [0.075, -0.135, 0.130], h: [0.020, -0.007, 0], n: [-0.02, 0.62, 0.10], L: [0.085, 0.055, -0.175] }],
+    [9.8, { n: [0.10, 0.35, 0.10], R: [0.080, -0.135, 0.128], L: [0.085, 0.055, -0.175], Lq: [-0.9, 0.5, 0], Lp: [0.6, -1, 0.1] }],
+    [10.35, { R: [0.235, -0.110, 0.010], Rp: [1, -0.4, 0.5], Rq: [-0.4, 0, 0], L: [0.112, -0.165, -0.050], Lq: [0.5, 0.35, 0], Lp: [1, -0.1, 0.7], b: [0, 0, 0.03], n: [0, 0, 0.02] }],
+    // palm down, the watch hanging from thumb and forefinger: first he reads it, then he turns it round and you may
+    [10.95, { R: [0.030, 0.050, -0.190], Rq: [0.8, 0.10, -0.3], Rp: [1, -0.6, 0.3], n: [-0.34, -0.06, 0], b: [-0.06, 0, 0.02] }],
+    [11.2, { Rq: [0.8, 0.28, -0.3] }], [11.45, { Rq: [0.8, 0, -0.3], R: [0.025, 0.062, -0.195] }, 'x'],
+    [12.2, { R: [0.020, 0.068, -0.195], Rq: [0.8, 0.10, -0.3], n: [-0.40, -0.04, -0.05], b: [-0.08, 0, 0.02], h: [0.020, -0.007, 0] }],
+    [12.9, { n: [-0.38, -0.04, -0.05], b: [-0.08, 0, 0.02], R: [0.020, 0.068, -0.195], lk: 0 }],
+    [13.25, { n: [0.10, 0, 0.05], b: [0.04, 0, 0.01], R: [0.030, 0.085, -0.205], lk: 1 }], [13.95, { n: [0.08, 0, 0.05], lk: 1 }],
+    [14.2, { n: [0.05, 0.24, 0.03] }], [14.52, { n: [0.04, -0.24, 0] }], [14.82, { n: [0.05, 0.15, 0.02], R: [0.035, 0.100, -0.205], Rq: [0.8, 0.25, -0.3] }],
+    [15.1, { n: [0, 0, 0.02], R: [0.050, 0.045, -0.190], Rq: [0.8, -0.05, -0.3], h: [0.020, -0.018, 0], lk: 0.8 }, 'x'],
+    [15.6, { h: [0.020, -0.007, 0], R: [0.075, -0.030, -0.165], Rq: [0.7, 0.1, -0.2], b: [0.02, 0, 0.03], lk: 0.3 }],
+    [16.1, { n: [-0.24, -0.16, 0], R: [0.135, -0.105, -0.130], Rq: [0.2, 0.2, 0], Rp: [1, -0.4, 0.6], lk: 0 }],
+    [16.6, { R: [0.092, -0.135, -0.090], n: [-0.18, -0.12, 0], Rq: [0.6, 0.45, 0], Rp: [1, -0.2, 0.7] }],
+  ],
+  pre(b) {
+    live(b, 16);
+    const w = win(2.9, 3.3, 6.7, 7.0, b), a = (b - 3) * TAU;                      // only the wrist drives the wheel
+    add('R', 1, 0.010 * w * sin(a)); add('R', 2, -0.012 * w * cos(a)); add('Rq', 1, 0.22 * w * cos(a)); add('Rq', 2, 0.38 * w * sin(a));
+    add('s', 1, 0.006 * w); add('h', 1, 0.003 * w * cos(a * 0.5));
+  },
+  face: [[1, 'calm'], [3, 'bored'], [7.3, 'calm'], [8.3, 'bored'], [9.15, 'smug'], [11.6, 'brow'], [13.1, 'stern'], [15.2, 'smug'], [16.3, 'calm']],
+  HR: [[1, 'pinch'], [2.8, 'fist'], [7.5, 'open'], [8.7, 'cup'], [9.02, 'grip'], [10.6, 'pinch'], [15.7, 'grip'], [16.5, 'pinch']],
+  HL: [[1, 'loose'], [8.1, 'claw'], [10, 'loose']],
+};
+
+/* ------------------------------------------------------------------ TENDHA 2: Founder's Statue */
+export const PLINTH = { h: 0.20, z: -0.42, s: 0.56 };
+const pH = PLINTH.h * TZ, pZ = PLINTH.z * TZ;
+MOVES.statue = {
+  beats: 16, bpm: 96,
+  keys: [
+    ...feet({ L: [-0.060, 0.0, 0.14], R: [0.060, 0.0, -0.16] }, [
+      ['R', 1.05, 1.55, 0.052, pZ + 0.02, -0.18, 0.10, pH], ['L', 1.5, 2.05, -0.060, pZ + 0.02, 0.16, 0.10, pH],
+      ['L', 4.78, 5.08, -0.040, pZ - 0.075, 0.10, 0.03, pH], ['R', 14.0, 14.24, 0.085, pZ + 0.03, -0.35, 0.035, pH, 0], ['L', 14.0, 14.24, -0.085, pZ - 0.02, 0.35, 0.035, pH, 0],
+      ['L', 15.95, 16.45, -0.060, 0, 0.14, 0.05, 0, -0.6], ['R', 16.4, 16.95, 0.060, 0, -0.16, 0.05, 0, -0.6]]),
+    [1, { h: [0, -0.006, 0], r: [0, 0, 0], b: [0, 0, 0], n: [0, 0, 0], L: [0.135, -0.225, -0.020], R: [0.135, -0.225, -0.020], Lq: [0.1, 0.1, 0], Rq: [0.1, 0.1, 0], Lp: [0.6, -0.3, 1], Rp: [0.6, -0.3, 1], lk: 0, kn: [0.12, 0.12] }],
+    [1.25, { n: [-0.30, 0, 0], b: [-0.08, 0, 0] }],
+    [1.55, { h: [0.036, -0.022, -0.115], b: [-0.20, 0, 0], L: [0.160, -0.200, -0.060], R: [0.150, -0.200, 0.030] }],
+    [2.05, { h: [0, pH - 0.006, pZ], b: [0, 0, 0], n: [0, 0, 0] }],
+    // the first idea
+    [2.42, { R: [0.215, 0.290, -0.120], Rq: [0.2, 0.1, 0], Rp: [0.9, -0.4, 0.2], L: [0.140, -0.130, 0.020], Lq: [0.6, 0.9, 0], Lp: [1, 0, 0.6], b: [0.09, -0.16, -0.06], n: [0.24, -0.30, 0], h: [0.022, pH - 0.006, pZ], r: [0, -0.10, -0.03] }, 'x'],
+    [3.0, { R: [0.215, 0.290, -0.120], Rq: [0.2, 0.1, 0], n: [0.24, -0.34, 0], b: [0.09, -0.16, -0.06] }],
+    [3.3, { n: [0.34, -0.52, -0.05], b: [0.05, -0.16, -0.05] }], [3.5, { R: [0.215, 0.245, -0.130], Rq: [0.3, 1.25, 0] }, 'x'],
+    [3.72, { n: [-0.05, 0.10, 0.10], b: [-0.06, 0, 0] }], [3.95, { R: [0.165, -0.120, -0.100], L: [0.165, -0.120, -0.060], Rq: [0, 0.2, 0], r: [0, 0, 0], h: [0, pH - 0.016, pZ], Rp: [0.8, -0.8, 0.5], Lp: [0.8, -0.8, 0.5] }],
+    // the second, worse
+    [4.25, { R: [0.215, 0.205, -0.010], L: [0.215, 0.205, -0.010], Rq: [-1.0, 0.7, 0], Lq: [-1.0, 0.7, 0], Rp: [1, -0.35, 0], Lp: [1, -0.35, 0], b: [0.02, 0.16, 0.18], n: [-0.02, -0.72, -0.20], h: [0.035, pH - 0.045, pZ], r: [0, 0.10, -0.08], kn: [0.55, 0.35] }, 'x'],
+    [4.62, { R: [0.215, 0.205, -0.010], L: [0.215, 0.205, -0.010], n: [-0.02, -0.72, -0.20], b: [0.02, 0.16, 0.18] }],
+    [4.80, { n: [-0.10, 0.10, 0], h: [0.022, pH - 0.018, pZ + 0.005], kn: [0.2, 0.2] }],
+    // the right one
+    [5.12, { R: [0.010, 0.000, -0.108], Rq: [0.2, 0.55, 0], Rp: [1, -0.45, 0.1], L: [0.030, -0.135, 0.120], Lq: [-0.2, 0.2, 0], Lp: [1, 0.1, 0.5], b: [0.11, 0.10, 0], n: [0.24, 0.24, -0.03], h: [0.018, pH - 0.008, pZ - 0.020], r: [0, 0.12, -0.03], kn: [0.12, 0.14] }, 'x'],
+    [13.7, { R: [0.010, 0.000, -0.108], Rq: [0.2, 0.55, 0], Rp: [1, -0.45, 0.1], L: [0.030, -0.135, 0.120], Lq: [-0.2, 0.2, 0], Lp: [1, 0.1, 0.5], b: [0.11, 0.10, 0], n: [0.24, 0.24, -0.03], h: [0.018, pH - 0.008, pZ - 0.020], r: [0, 0.12, -0.03], kn: [0.12, 0.14] }],
+    // out of it
+    [13.98, { b: [-0.12, 0, 0], n: [-0.25, 0, 0], h: [0, pH - 0.050, pZ], R: [0.050, 0.020, -0.130], L: [0.050, 0.020, -0.130], r: [0, 0, 0], kn: [0.3, 0.3] }],
+    [14.2, { b: [0.18, 0, 0], n: [0.26, 0, 0], h: [0, pH + 0.004, pZ], R: [0.285, 0.165, -0.030], L: [0.285, 0.165, -0.030], Rq: [-0.6, -0.3, 0], Lq: [-0.6, -0.3, 0], Rp: [0.8, -0.6, 0.2], Lp: [0.8, -0.6, 0.2] }, 'x'],
+    [14.6, { b: [0.14, 0, 0], n: [0.18, 0, 0], h: [0, pH - 0.012, pZ], R: [0.270, 0.140, -0.040], L: [0.270, 0.140, -0.040] }],
+    [14.95, { R: [-0.055, 0.105, -0.110], Rq: [0.7, 0.2, 0], Rp: [0.9, -0.5, -0.1], L: [0.125, -0.215, -0.030], Lq: [0.1, 0.1, 0], n: [-0.10, 0.55, 0.12], b: [0, 0.05, 0.02], h: [0.008, pH - 0.008, pZ], kn: [0.12, 0.12] }],
+    [15.18, { R: [-0.120, 0.115, -0.125], Rq: [0.7, -0.6, 0] }, 'x'], [15.42, { R: [-0.055, 0.105, -0.110], Rq: [0.7, 0.2, 0] }], [15.62, { R: [-0.125, 0.115, -0.130], Rq: [0.7, -0.6, 0], n: [-0.10, 0.55, 0.12] }, 'x'],
+    [16.0, { R: [0.150, -0.150, -0.070], Rq: [0.1, 0, 0], Rp: [0.6, -0.3, 1], n: [-0.22, 0.10, 0], h: [0.030, pH - 0.012, pZ + 0.02], b: [-0.06, 0, 0] }],
+    [16.45, { h: [0.010, pH * 0.35 - 0.02, pZ * 0.40], b: [-0.12, 0, 0], L: [0.165, -0.190, -0.040], n: [-0.18, 0, 0] }], [16.95, { h: [0, -0.012, 0], b: [0, 0, 0] }],
+  ],
+  pre(b, spb) {
+    live(b, 16, 1 - win(5.9, 6.4, 13.9, 14.1, b));
+    const j = win(13.0, 13.9, 13.95, 14.05, b) * 0.012, t = b * spb;               // it does not hold him any more
+    add('b', 2, j * sin(t * 71)); add('n', 1, j * 2 * sin(t * 83)); add('h', 0, j * 0.3 * sin(t * 64)); add('R', 0, j * sin(t * 77)); add('L', 1, j * sin(t * 90));
+  },
+  // only the eyes: they follow the pigeon over the forehead
+  gaze(b) { const u = win(10.85, 11.05, 12.0, 12.3, b); return u > 0.3 ? [0.55 * sin((b - 10.9) * 3.4), 2.55, -1.4] : null; },
+  face: [[1, 'calm'], [2.3, 'smile'], [3.2, 'stern'], [4.1, 'strain'], [4.7, 'stern'], [5.0, 'proud'], [14.05, 'grin'], [14.9, 'smug'], [16.2, 'calm']],
+  HR: [[1, 'relax'], [2.2, 'point'], [3.45, 'relax'], [4.1, 'fist'], [4.8, 'flat'], [14, 'open'], [14.9, 'flat'], [15.9, 'relax']],
+  HL: [[1, 'relax'], [2.2, 'fist'], [4.8, 'fist'], [14, 'open'], [14.9, 'relax']],
+};
+
+/* ------------------------------------------------------------------ TENDHA 3: Head of Department */
+/** Where the chair is: a turn about its own middle, tipped back over its rear wheels. */
+export const CHAIR = { z: 0.31, axleY: 0.29, axleZ: 0.43 };
+export function chairAt(b, o) {
+  o.yaw = TAU * ss(5.05, 8.9, b);
+  let p = 0.33 * ss(9.05, 9.85, b) * (b < 13 ? 1 : 0);
+  if (p) p += 0.028 * sin((b - 9.8) * 2.2) * ss(9.6, 10.2, b) + 0.012 * sin((b - 9.8) * 5.1) * ss(9.6, 10.2, b);
+  if (b >= 13) { const u = (b - 13) / 0.24; p = u < 1 ? (0.33 + 0.026) * (1 - u * u) : 0.05 * Math.max(0, sin((b - 13.24) * 11)) * Math.exp(-(b - 13.24) * 5); }
+  o.pitch = p; o.push = 0;
+  return o;
+}
+const chair = { yaw: 0, pitch: 0 };
+const sH = -0.2095, sZ = 0.300 * TZ;
+MOVES.throne = {
+  beats: 16, bpm: 104,
+  keys: [
+    ...feet({ L: [-0.055, -0.02, 0.10], R: [0.055, -0.02, -0.14] }, [
+      ['L', 2.15, 2.6, -0.048, -0.120, 0.06, 0.035, 0.062], ['L', 16.0, 16.35, -0.055, -0.02, 0.10, 0.02, 0, -0.5]]),
+    [2.05, { Rf: [0.055, 0, -0.02], Rt: [0, -0.14], ku: [0, 0], kn: [0.12, 0.12] }], [2.45, { Rf: [0.050, 0.200, -0.200], Rt: [-0.3, 0], ku: [0.8, 1.0] }],
+    [2.85, { Rf: [-0.066, 0.158, -0.205], Rt: [-0.35, 0.22], kn: [0.10, -0.25], ku: [1, 1.3] }],
+    [15.75, { Rf: [-0.066, 0.158, -0.205], Rt: [-0.35, 0.22], kn: [0.10, -0.25], ku: [1, 1.3] }], [16.0, { Rf: [0.045, 0.150, -0.180], Rt: [-0.2, 0], kn: [0.12, 0.1] }], [16.3, { Rf: [0.055, 0, -0.02], Rt: [0, -0.14], ku: [0.4, 0.4] }], [16.8, { ku: [0, 0], kn: [0.12, 0.12] }],
+    [1, { h: [0, -0.006, 0], r: [0, 0, 0], b: [0.02, 0, 0], n: [0.05, 0, 0], L: [0.135, -0.225, -0.020], R: [0.135, -0.225, -0.020], Lq: [0.1, 0.1, 0], Rq: [0.1, 0.1, 0], Lp: [0.6, -0.3, 1], Rp: [0.6, -0.3, 1], lk: 0, s: [0, 0] }],
+    [1.2, { h: [0, 0.002, -0.012], b: [0.05, 0, 0], n: [0.12, 0.25, 0] }],
+    [1.6, { h: [0, -0.080, 0.060], r: [-0.30, 0, 0], b: [-0.22, 0, 0], n: [0.30, 0.10, 0], L: [0.170, -0.150, 0.010], R: [0.170, -0.150, 0.010] }],
+    [2.05, { h: [0, sH - 0.012, sZ], r: [-0.10, 0, 0], b: [-0.16, 0, 0] }, 'x'],
+    [2.6, { h: [0, sH, sZ + 0.012], r: [0.15, 0, 0], b: [-0.05, 0, 0.03], n: [0.02, 0.05, 0], L: [0.168, -0.118, -0.110], R: [0.168, -0.118, -0.110], Lq: [1.0, -0.1, 0], Rq: [1.0, -0.1, 0], Lp: [1, -0.6, 0.6], Rp: [1, -0.6, 0.6] }],
+    // the wave: right, then left
+    [3.0, { R: [0.150, 0.150, -0.110], Rq: [-1.1, 0, 0], Rp: [0.9, -1, 0.1], n: [0.06, -0.35, -0.06], b: [-0.04, -0.06, 0] }], [3.75, { R: [0.150, 0.150, -0.110], Rq: [-1.1, 0, 0], n: [0.06, -0.30, -0.06] }],
+    [4.1, { R: [0.168, -0.118, -0.110], Rq: [1.0, -0.1, 0], Rp: [1, -0.6, 0.6], L: [0.150, 0.150, -0.110], Lq: [-1.1, 0, 0], Lp: [0.9, -1, 0.1], n: [0.06, 0.35, 0.06], b: [-0.04, 0.06, 0] }], [4.7, { L: [0.150, 0.150, -0.110], Lq: [-1.1, 0, 0], n: [0.06, 0.30, 0.06] }],
+    [5.1, { L: [0.168, -0.118, -0.110], Lq: [1.0, -0.1, 0], Lp: [1, -0.6, 0.6], R: [0.185, -0.150, -0.060], Rq: [0.6, 0.3, 0.1], n: [0.08, 0, 0.02], b: [-0.03, 0, 0] }],
+    [7, { n: [0.10, -0.12, 0.03] }], [8.7, { R: [0.185, -0.150, -0.060], Rq: [0.6, 0.3, 0.1], n: [0.06, 0, 0] }],
+    // on the back wheels
+    [9.0, { b: [-0.10, 0, 0], R: [0.185, -0.150, -0.020], L: [0.185, -0.150, -0.020], Rq: [0.3, 0.2, 0], Lq: [0.3, 0.2, 0] }],
+    [9.5, { b: [0.05, 0, 0], n: [-0.18, 0, 0], R: [0.180, -0.150, -0.100], L: [0.180, -0.150, -0.100], r: [0.15, 0, 0] }],
+    [10.3, { n: [-0.10, 0.18, 0.02], L: [0.168, -0.118, -0.110], Lq: [1.0, -0.1, 0], R: [0.168, -0.118, -0.110], b: [0.02, 0, 0] }],
+    [11.0, { R: [0.055, 0.075, -0.170], Rq: [-1.0, 0.75, 0], Rp: [0.9, -1, 0.1], n: [-0.24, -0.10, 0] }],
+    [11.7, { R: [0.075, 0.095, -0.185], Rq: [0.9, -0.4, 0], n: [-0.18, -0.16, -0.08] }], [12.4, { R: [0.055, 0.080, -0.165], Rq: [-1.0, 0.75, 0], n: [-0.26, -0.10, 0.03] }],
+    [13.0, { R: [0.055, 0.080, -0.165], Rq: [-1.0, 0.75, 0], n: [-0.24, -0.10, 0.03], h: [0, sH, sZ + 0.012], b: [0.02, 0, 0] }],
+    [13.28, { h: [0, sH - 0.016, sZ + 0.004], b: [-0.10, 0, 0], n: [-0.10, -0.06, 0], R: [0.065, 0.040, -0.170] }, 'x'],
+    [13.6, { h: [0, sH, sZ + 0.012], b: [0, 0, 0], n: [0.02, 0, 0] }],
+    // service!
+    [13.82, { R: [0.120, 0.120, -0.150], Rq: [-0.5, 0.2, 0.2], Rp: [0.9, -1, 0.1], n: [0.06, 0, 0] }], [14.0, { R: [0.165, 0.205, -0.110], Rq: [-0.8, -0.3, 0], n: [0.10, 0.02, 0] }, 'x'],
+    [14.7, { R: [0.165, 0.200, -0.110], n: [0.08, 0, 0], b: [0, 0, 0] }],
+    [15.05, { n: [-0.04, -0.75, -0.04], b: [-0.02, -0.12, -0.03], R: [0.165, 0.190, -0.110] }], [15.4, { n: [-0.04, -0.72, -0.04], b: [-0.02, -0.12, -0.03] }],
+    [15.72, { n: [-0.02, 0.62, 0.02], b: [-0.02, 0.08, 0.02], R: [0.165, 0.150, -0.120], Rq: [-0.8, 0.1, 0], L: [0.168, -0.118, -0.110], Lq: [1.0, -0.1, 0], s: [0, 0], Lp: [1, -0.6, 0.6] }],
+    [16.05, { n: [0.04, 0.05, 0.14], b: [-0.05, 0, 0], R: [0.215, -0.020, -0.120], L: [0.215, -0.020, -0.120], Rq: [-1.5, -0.2, 0], Lq: [-1.5, -0.2, 0], Rp: [0.5, -1, 0.4], Lp: [0.5, -1, 0.4], s: [0.024, 0.024], h: [0, sH, sZ] }],
+    [16.36, { h: [0, sH * 0.72, 0.070], r: [-0.34, 0, 0], b: [-0.24, 0, 0], n: [0.28, 0, 0.05], s: [0, 0], R: [0.190, -0.130, -0.090], L: [0.190, -0.130, -0.090], Rq: [0.1, 0, 0], Lq: [0.1, 0, 0] }],
+    [16.75, { h: [0, -0.020, 0.006], r: [0, 0, 0], b: [0, 0, 0], Rp: [0.6, -0.3, 1], Lp: [0.6, -0.3, 1] }],
+  ],
+  pre(b) {
+    live(b, 16);
+    const w = win(2.95, 3.15, 3.6, 3.9, b), x = win(4.05, 4.2, 4.6, 4.9, b), q = sin((b - 3) * TAU * 1.5);
+    add('Rq', 0, 0.55 * w * q); add('Rq', 1, 0.10 * w * q); add('Lq', 0, 0.55 * x * q); add('Lq', 1, 0.10 * x * q);
+    const p = win(5.05, 5.3, 8.4, 8.8, b), r = sin((b - 5) * TAU);                  // one finger on the wheel
+    add('R', 2, 0.022 * p * r); add('R', 1, -0.010 * p * cos((b - 5) * TAU));
+  },
+  post(b) { chairAt(b, chair); rigid(0, chair.pitch, 0, CHAIR.axleY, CHAIR.axleZ); rigid(chair.yaw, 0, 0, 0, CHAIR.z); },
+  face: [[1, 'bored'], [3, 'smile'], [5, 'bored'], [9.2, 'calm'], [11, 'brow'], [13.3, 'bored'], [13.9, 'smug'], [15, 'brow'], [15.6, 'stern'], [16, 'sorryish'], [16.8, 'bored']],
+  HR: [[1, 'relax'], [2.4, 'loose'], [2.9, 'open'], [3.95, 'loose'], [5.0, 'point'], [8.8, 'grip'], [10.2, 'loose'], [10.8, 'claw'], [11.5, 'open'], [12.2, 'claw'], [13.7, 'pinch'], [14, 'snap'], [15.9, 'open'], [16.5, 'relax']],
+  HL: [[1, 'relax'], [2.4, 'loose'], [4.0, 'open'], [4.9, 'loose'], [8.8, 'grip'], [10.2, 'loose'], [15.9, 'open'], [16.5, 'relax']],
+};
+
+/* ------------------------------------------------------------------ TENDHA 4: Pressed and Dressed */
+const walkSpot = (n0, n1, first) => {                          // a step that lands on every beat from n0 to n1, on the spot
+  const o = []; let s = first;
+  for (let n = n0; n <= n1; n++, s = s === 'R' ? 'L' : 'R') o.push([s, n - 0.62, n - 0.06, s === 'R' ? 0.048 : -0.048, s === 'R' ? 0.004 : -0.004, s === 'R' ? -0.15 : 0.15, 0.045, 0, 1.5]);
+  return o;
+};
+const HANG = [0.140, -0.225, -0.030];
+MOVES.sharp = {
+  beats: 16, bpm: 140,
+  keys: [
+    ...feet({ L: [-0.048, -0.004, 0.15], R: [0.048, 0.004, -0.15] }, [...walkSpot(2, 4, 'L'), ...walkSpot(9, 12, 'R'), ['R', 16.42, 16.96, 0.048, 0.004, -0.15, 0.045, 0, 1.5]]),
+    [1, { h: [0.016, -0.008, 0], r: [0, 0.08, 0], b: [0.05, -0.10, 0], n: [0.10, 0, 0], L: [0.125, -0.190, -0.110], R: [0.150, -0.215, 0.040], Lq: [0.2, 0.2, 0], Rq: [0.2, 0.2, 0], Lp: [0.7, -0.3, 1], Rp: [0.7, -0.3, 1], lk: 0, s: [0, 0] }],
+    // four steps; the fingers snap low on 2 and 4
+    [1.55, { R: [0.105, -0.115, -0.150], Rq: [-0.2, 0.3, 0.2] }], [2.0, { R: [0.225, -0.185, -0.060], Rq: [0.3, -0.4, 0], L: [0.150, -0.215, 0.040], h: [-0.016, -0.008, 0], r: [0, -0.10, 0], b: [0.05, 0.14, 0.04], n: [0.10, -0.22, -0.05] }, 'x'],
+    [3.0, { R: [0.140, -0.215, 0.020], Rq: [0.2, 0.2, 0], L: [0.130, -0.195, -0.090], h: [0.016, -0.008, 0], r: [0, 0.08, 0], b: [0.05, -0.08, 0], n: [0.10, 0.04, 0] }],
+    [3.55, { L: [0.105, -0.115, -0.150], Lq: [-0.2, 0.3, 0.2] }], [4.0, { L: [0.225, -0.185, -0.060], Lq: [0.3, -0.4, 0], h: [-0.012, -0.008, 0], r: [0, 0.10, 0], b: [0.05, -0.14, -0.04], n: [0.10, 0.22, 0.05] }, 'x'],
+    // cuffs
+    [4.72, { L: [0.030, -0.010, -0.215], Lq: [0.9, 0.1, 0], Lp: [1, -0.6, 0.1], R: [-0.010, 0.020, -0.215], Rq: [0.7, 0.5, 0], Rp: [1, -0.5, 0.1], n: [-0.22, 0.14, 0], b: [0.01, 0.04, 0], h: [0.016, -0.010, 0], r: [0, 0, 0] }],
+    [5.12, { L: [0.065, -0.010, -0.195], R: [-0.040, 0.020, -0.225] }, 'x'],
+    [5.72, { R: [0.030, -0.010, -0.215], Rq: [0.9, 0.1, 0], Rp: [1, -0.6, 0.1], L: [-0.010, 0.020, -0.215], Lq: [0.7, 0.5, 0], n: [-0.22, -0.14, 0], h: [-0.016, -0.010, 0] }],
+    [6.12, { R: [0.065, -0.010, -0.195], L: [-0.040, 0.020, -0.225] }, 'x'],
+    // lapels
+    [6.72, { L: [0.040, 0.050, -0.120], R: [0.040, 0.050, -0.120], Lq: [0.3, 0.7, 0], Rq: [0.3, 0.7, 0], Lp: [1, -0.4, 0.1], Rp: [1, -0.4, 0.1], n: [-0.10, 0, 0], b: [-0.03, 0, 0], h: [0, -0.012, 0] }],
+    [7.10, { L: [0.045, 0.010, -0.122], R: [0.045, 0.010, -0.122], b: [0.08, 0, 0], n: [0.12, 0, 0], h: [0, -0.002, 0] }, 'x'],
+    [7.6, { L: [0.045, 0.012, -0.122], R: [0.045, 0.012, -0.122] }],
+    [8.0, { L: HANG, R: HANG, Lq: [0.2, 0.1, 0], Rq: [0.2, 0.1, 0], Lp: [0.7, -0.3, 1], Rp: [0.7, -0.3, 1], n: [0.24, 0.30, -0.04], b: [0.10, 0.05, 0], h: [0.010, -0.004, 0] }, 'x'], [8.35, { n: [0.24, 0.30, -0.04], b: [0.10, 0.05, 0] }],
+    // steps with the snap up high, the face the other way
+    [8.6, { R: [0.090, 0.020, -0.170], Rp: [0.9, -0.8, 0.1], Rq: [-0.6, 0.3, 0] }], [9.0, { R: [0.205, 0.215, -0.080], Rq: [-0.8, -0.3, 0], n: [0.12, 0.55, 0.06], h: [0.016, -0.008, 0], b: [0.05, 0.10, -0.06], L: [0.150, -0.215, 0.030] }, 'x'],
+    [9.6, { L: [0.090, 0.020, -0.170], Lp: [0.9, -0.8, 0.1], Lq: [-0.6, 0.3, 0] }], [10.0, { L: [0.205, 0.215, -0.080], Lq: [-0.8, -0.3, 0], n: [0.12, -0.55, -0.06], h: [-0.016, -0.008, 0], b: [0.05, -0.10, 0.06], R: [0.150, -0.205, 0.030], Rq: [0.2, 0.1, 0] }, 'x'],
+    [10.6, { R: [0.090, 0.020, -0.170], Rq: [-0.6, 0.3, 0] }], [11.0, { R: [0.205, 0.215, -0.080], Rq: [-0.8, -0.3, 0], n: [0.12, 0.55, 0.06], h: [0.016, -0.008, 0], b: [0.05, 0.10, -0.06], L: [0.150, -0.205, 0.030], Lq: [0.2, 0.1, 0] }, 'x'],
+    [11.6, { L: [0.090, 0.020, -0.170], Lq: [-0.6, 0.3, 0] }], [12.0, { L: [0.205, 0.215, -0.080], Lq: [-0.8, -0.3, 0], n: [0.12, -0.50, -0.06], h: [-0.012, -0.008, 0], b: [0.05, -0.10, 0.06] }, 'x'],
+    // the square
+    [12.62, { R: [-0.050, 0.020, -0.115], Rq: [0.4, 0.7, 0], Rp: [1, -0.4, 0], n: [-0.16, 0.16, 0], b: [0, 0.05, 0], h: [0, -0.008, 0], L: HANG, Lq: [0.2, 0.1, 0], Lp: [0.7, -0.3, 1] }],
+    [13.08, { R: [0.220, 0.140, -0.150], Rq: [-0.3, -0.5, 0], Rp: [0.8, -0.8, 0.2], n: [0.08, -0.30, 0], b: [0.05, -0.10, 0] }, 'x'],
+    [13.6, { R: [0.035, 0.195, -0.150], Rq: [0.4, 0.9, 0], Rp: [1, -0.5, 0], n: [-0.10, -0.03, 0.02], b: [-0.02, 0, 0] }], [14.45, { R: [0.030, 0.195, -0.150], Rq: [0.4, 0.9, 0], Rp: [1, -0.5, 0], n: [-0.10, 0, 0] }],
+    [14.7, { R: [0.060, 0.090, -0.190] }], [15.0, { R: [0.165, 0.030, -0.240], Rq: [0.2, -0.6, 0], Rp: [0.9, -0.8, 0.2], n: [-0.10, -0.14, 0] }, 'x'],
+    [15.35, { R: [-0.050, 0.020, -0.115], Rq: [0.4, 0.7, 0], Rp: [1, -0.4, 0], n: [-0.16, 0.14, 0], h: [0, -0.008, 0], r: [0, 0, 0], b: [0, 0, 0] }], [15.6, { R: [-0.050, 0.005, -0.112], lk: 0 }, 'x'],
+    // over the shoulder
+    [16.05, { r: [0, 0.42, 0], b: [0.05, 0.55, 0.02], n: [0.06, -0.62, -0.10], h: [-0.018, -0.006, 0], R: [0.130, -0.200, -0.060], Rq: [0.2, 0.1, 0], Rp: [0.7, -0.3, 1], L: [0.135, -0.210, 0.020], lk: 0.7 }, 'x'],
+    [16.5, { r: [0, 0.42, 0], b: [0.05, 0.55, 0.02], n: [0.06, -0.62, -0.10], h: [-0.018, -0.006, 0], lk: 0.7 }],
+  ],
+  pre(b) {
+    live(b, 16, 0.6);
+    const w = win(1, 1.01, 4.2, 4.6, b) + win(8.5, 8.9, 12.2, 12.6, b), u = b - Math.floor(b);     // heavy on the heel: a short give as each one lands
+    add('h', 1, -0.007 * w * Math.exp(-u * 6) * sin(Math.min(1, u * 3) * PI)); add('n', 0, 0.05 * w * cos(b * TAU));
+    const p = win(13.5, 13.7, 14.4, 14.6, b), a = (b - 13.6) * TAU * 2.3;                             // polishing: right lens, then left
+    add('R', 0, p * (0.011 * cos(a) - 0.045 * ss(13.98, 14.1, b))); add('R', 1, p * 0.011 * sin(a)); add('Rq', 2, p * 0.2 * sin(a));
+  },
+  face: [[1, 'smug'], [4.7, 'calm'], [7.1, 'smug'], [13, 'brow'], [13.6, 'bored'], [15, 'calm'], [16, 'smug']],
+  HR: [[1, 'relax'], [1.5, 'pinch'], [2, 'snap'], [2.7, 'relax'], [4.6, 'pinch'], [5.5, 'flat'], [6.5, 'pinch'], [7.7, 'relax'], [8.5, 'pinch'], [9, 'snap'], [10.5, 'pinch'], [11, 'snap'], [12.4, 'pinch'], [15.7, 'relax']],
+  HL: [[1, 'relax'], [3.5, 'pinch'], [4, 'snap'], [4.6, 'flat'], [5.5, 'pinch'], [6.5, 'pinch'], [7.7, 'relax'], [9.5, 'pinch'], [10, 'snap'], [11.5, 'pinch'], [12, 'snap'], [12.6, 'relax']],
+};
+
+/* ------------------------------------------------------------------ TENDHA 5: Last Waltz, Bed Twelve */
+const DC = -0.27, DR = 0.25;                                  // metres: the middle of the couple, and how far each is from it
+const D0 = 0.95;                                               // they stand turned like this, so that both can be seen
+const turnAt = (n) => D0 + (TAU - D0) * n / 6;
+const turn3 = (b) => {                                         // round in six steps, bars 3 and 4; the rest of it after the dip
+  if (b <= 7) return D0; if (b >= 13) return TAU + D0 * ss(19.05, 20.15, b);
+  const n = Math.floor(b - 7), u = b - 7 - n; return turnAt(n + ss(0.05, 0.9, u));
+};
+/** Body units: a place (x beside, z behind him) in his own frame when the couple is turned by a. */
+const spot = (a, x, z) => [(DR * TZ + z) * sin(a) + x * cos(a), DC * TZ + (DR * TZ + z) * cos(a) - x * sin(a)];
+const stepTo = (S, a, b, ang, x, z, yaw, ...rest) => { const p = spot(ang, x, z); return [S, a, b, p[0], p[1], ang + yaw, ...rest]; };
+/** The partner: base on the floor, lean (rad) and which way, turn. */
+export function dripAt(b, o) {
+  const a = turn3(b);
+  let x = -DR * sin(a), z = DC - DR * cos(a);
+  const out = ss(13.0, 14.0, b) * (1 - ss(14.6, 15.8, b));
+  x += -0.60 * out; z += 0.16 * out;                           // sent away on its tube and called back
+  const dip = ss(16.15, 17.1, b) * (1 - ss(18.7, 19.7, b));
+  x += 0.30 * ss(16.0, 16.7, b) * (1 - ss(19.0, 19.9, b)); z += 0.10 * dip;
+  o.x = x; o.z = z; o.yaw = a; o.dip = dip;
+  o.lean = 0.94 * dip + 0.05 * win(4, 4.6, 6.4, 7, b) * sin((b - 4) * TAU / 3) + 0.10 * win(7, 7.4, 12.6, 13, b) * sin((b - 7) * TAU / 3)
+    - 0.16 * win(13, 13.3, 13.8, 14.3, b) + 0.14 * win(14.6, 14.9, 15.5, 16, b) + 0.07 * win(20, 20.4, 21, 21.3, b) - 0.05 * win(24.1, 24.2, 24.3, 24.7, b);
+  // leans towards its own left hand side: (cos, sin) of the turn
+  o.dx = -cos(a); o.dz = sin(a);
+  return o;
+}
+const drip = {};
+const dripSteps = () => {
+  const o = [];
+  for (let n = 0; n < 6; n++) {
+    const S = n % 2 ? 'R' : 'L', a = turnAt(n + 1), s = S === 'L' ? -1 : 1, k = TZ;
+    const cx = DR * sin(a) * k, cz = (DC + DR * cos(a)) * k, w = 0.055, f = n === 0 || n === 3 ? 0.05 : 0;       // (a long step on the one)
+    o.push([S, 7 + n + 0.02, 7 + n + 0.66, cx + s * w * cos(a) - f * sin(a), cz - s * w * sin(a) - f * cos(a), a - s * 0.12, 0.028, 0, 0.8]);
+  }
+  o.push(['L', 13.05, 13.6, -0.100, -0.030, TAU + 0.45, 0.03], ['R', 13.3, 13.8, 0.060, 0.020, TAU - 0.25, 0.02],
+    ['L', 15.95, 16.55, -0.250, -0.080, TAU + 0.85, 0.045, 0, 1.2], ['R', 16.3, 16.7, 0.075, 0.030, TAU - 0.45, 0.02], stepTo('L', 19.1, 19.72, TAU + D0, -0.055, -0.005, 0.12, 0.05), stepTo('R', 19.70, 20.2, TAU + D0, 0.055, 0.005, -0.12, 0.03),
+    stepTo('R', 20.95, 21.2, TAU + D0, 0.070, 0.055, -0.30, 0.03, 0, 0), stepTo('R', 22.6, 23.05, TAU + D0, 0.055, 0.005, -0.12, 0.03));
+  return o;
+};
+const T2 = TAU;
+MOVES.drip = {
+  beats: 24, bpm: 132,
+  keys: [
+    ...feet({ L: [...spot(D0, -0.055, -0.005), D0 + 0.12], R: [...spot(D0, 0.055, 0.005), D0 - 0.12] }, dripSteps()),
+    [25, { Lf: [spot(D0, -0.055, -0.005)[0], 0, spot(D0, -0.055, -0.005)[1]], Lt: [0, T2 + D0 + 0.12, 0], Rf: [spot(D0, 0.055, 0.005)[0], 0, spot(D0, 0.055, 0.005)[1]], Rt: [0, T2 + D0 - 0.12, 0] }],
+    [1, { h: [0, -0.005, 0], r: [0, 0, 0], b: [0.04, 0, 0], n: [0.05, 0, 0], L: [0.135, -0.220, 0.010], R: [0.030, 0.010, -0.115], Lq: [0.1, 0.1, 0], Rq: [0.4, 0.4, 0], Lp: [0.6, -0.3, 1], Rp: [0.9, -0.5, 0.1], lk: 0, s: [0, 0] }],
+    [1.3, { b: [0.10, 0, 0], n: [0.10, 0, 0] }],
+    [2.25, { h: [0, -0.012, 0.045], r: [-0.42, 0, 0], b: [-0.42, 0, 0], n: [-0.10, 0, 0], L: [0.060, -0.110, 0.125], Lp: [1, 0.1, 0.5], R: [0.030, 0.000, -0.120] }],
+    [2.75, { h: [0, -0.012, 0.045], r: [-0.42, 0, 0], b: [-0.40, 0, 0], n: [0.35, 0, 0], L: [0.060, -0.110, 0.125], R: [0.110, 0.075, -0.225], Rq: [-1.35, 0, 0], Rp: [0.6, -1, 0.3] }],
+    [3.6, { h: [0, -0.005, 0], r: [0, 0, 0], b: [0.03, 0, 0], n: [0.02, 0.05, 0.05], R: [0.110, -0.010, -0.235], L: [0.150, -0.180, -0.060], Lp: [0.8, -0.8, 0.4] }],
+    [4.1, { R: [0.060, -0.030, -0.200], Rq: [0.2, 0.1, 0], L: [0.235, 0.080, -0.150], Lq: [0.4, 0.1, 0], n: [0.06, 0.12, 0.04], h: [0, -0.005, 0] }],
+    [5.0, { h: [-0.026, -0.012, 0], b: [0.03, 0.05, 0.05], n: [0.06, 0.18, 0.06] }], [6.0, { h: [0.026, -0.012, 0], b: [0.03, -0.05, -0.05], n: [0.06, -0.10, -0.05] }],
+    [7.0, { h: [0, -0.018, 0], b: [0.06, 0, 0], n: [0.12, 0.35, 0.05] }], [12.8, { h: [0, -0.008, 0], b: [0.06, 0, 0], n: [0.12, 0.35, 0.05], L: [0.235, 0.080, -0.150], R: [0.060, -0.030, -0.200] }],
+    // away, and back
+    [13.7, { L: [0.290, 0.060, -0.100], Lq: [0.5, -0.1, 0], Lp: [0.6, -0.8, 0.3], R: [0.260, 0.120, 0.020], Rq: [-0.6, -0.2, 0], Rp: [0.7, -0.8, 0.3], h: [-0.030, -0.016, 0], b: [0.05, 0.22, 0.10], n: [0.08, 0.45, 0.05], r: [0, 0.18, 0] }],
+    [14.35, { L: [0.295, 0.055, -0.095], R: [0.265, 0.130, 0.020], n: [0.10, 0.40, 0.08], b: [0.06, 0.22, 0.12], h: [-0.034, -0.018, 0] }],
+    [15.1, { L: [0.080, -0.010, -0.170], Lp: [0.9, -0.6, 0.4], b: [0.04, -0.10, -0.02], n: [0.06, 0.30, 0], h: [0.018, -0.010, 0], r: [0, 0, 0] }],
+    [15.8, { L: [0.180, 0.040, -0.180], R: [0.080, -0.060, -0.200], Rq: [0.2, 0.1, 0], Rp: [0.6, -0.8, 0.4], b: [0, 0, 0], n: [0.05, 0.05, 0], h: [0, -0.008, 0] }],
+    // the dip: his left leg takes both of them
+    [16.4, { h: [-0.040, -0.030, -0.020], b: [-0.05, 0.10, 0.05], n: [-0.05, 0.10, 0] }],
+    [17.15, { h: [-0.125, -0.150, -0.055], r: [-0.16, 0.30, 0.10], b: [-0.34, 0.18, 0.22], n: [0.06, 0.12, 0.10], kn: [0.10, 0.25] }], [18.6, { h: [-0.128, -0.154, -0.055], r: [-0.16, 0.30, 0.10], b: [-0.37, 0.18, 0.22], n: [0.02, 0.14, 0.14], kn: [0.10, 0.25] }],
+    [19.6, { h: [-0.010, -0.020, -0.010], r: [0, 0, 0], b: [0.02, 0, 0.02], n: [0.05, 0, 0], kn: [0.10, 0.10] }],
+    // it whispers something
+    [20.35, { h: [0.012, -0.020, -0.025], r: [-0.08, 0.10, 0], b: [-0.10, 0.12, -0.10], n: [0.02, 0.55, -0.24], L: [0.180, 0.020, -0.170], R: [0.070, -0.030, -0.200] }], [20.92, { n: [0, 0.55, -0.26], b: [-0.11, 0.12, -0.10], h: [0.012, -0.022, -0.027] }],
+    [21.15, { h: [0.012, -0.004, 0.030], r: [0.02, 0, 0], b: [0.18, -0.05, 0.02], n: [0.16, 0.05, 0.05], R: [0.015, 0.030, -0.120], Rq: [0.5, 0.2, 0], Rp: [1, -0.4, 0], s: [0.014, 0.014], lk: 0 }, 'x'],
+    [21.6, { n: [0.10, 0.02, 0.04], lk: 0.8, b: [0.14, -0.05, 0.02] }], [22.1, { n: [0.04, -0.50, 0], lk: 0, s: [0, 0], h: [0.010, -0.006, 0.020] }], [22.45, { n: [0.02, 0.50, 0], b: [0.05, 0, 0], R: [0.015, 0.030, -0.120], Rq: [0.5, 0.2, 0], Rp: [1, -0.4, 0] }],
+    [23.0, { h: [0, -0.014, -0.045], r: [-0.18, 0, 0], b: [-0.20, 0, 0], n: [0.10, 0.05, 0.08], R: [0.070, -0.030, -0.200], Rq: [0.2, 0.1, 0], Rp: [0.6, -0.8, 0.4] }], [23.4, { h: [0, -0.014, -0.050], r: [-0.18, 0, 0], b: [-0.21, 0, 0], n: [0.10, 0.05, 0.08], L: [0.180, 0.020, -0.170] }],
+    [24.1, { h: [0, -0.005, 0], r: [0, 0, 0], b: [0.05, 0, 0], n: [0.02, 0, 0], L: [0.150, -0.050, -0.160], R: [0.100, -0.020, -0.210] }],
+    [24.6, { R: [0.040, 0.000, -0.140], L: [0.150, -0.170, -0.050], Lp: [0.6, -0.3, 1], Lq: [0.1, 0.1, 0] }],
+  ],
+  pre(b) {
+    live(b, 24);
+    const a = turn3(b), k = C.k, w = win(6.8, 7.2, 12.8, 13.2, b), u = (b - 7) / 3;
+    V[O.g] = a; V[O.g + 1] = DR * sin(a) / k; V[O.g + 3] = (DC + DR * cos(a) + 0.0) / k;
+    add('b', 1, 0.20 * (win(3.7, 4.1, 13.0, 13.3, b) + win(19.8, 20.3, 20.9, 21.05, b)));                // the arm round its waist takes the shoulder along
+    add('h', 1, 0.011 * w * -cos(u * TAU)); add('b', 2, 0.05 * w * sin(u * TAU)); add('n', 2, 0.04 * w * sin(u * TAU)); add('h', 0, 0.012 * w * sin(u * TAU));
+  },
+  post(b) {
+    dripAt(b, drip);
+    const s = sin(drip.lean), c = cos(drip.lean), ux = drip.dx * s, uz = drip.dz * s, on = (d, side, w, px, py, pz) => grip(side, drip.x + ux * d, c * d, drip.z + uz * d, ux, c, uz, w, px, py, pz);
+    // the right hand at its waist, the left on its tube or, when it matters, on the pole
+    const r = win(3.7, 4.1, 13.0, 13.25, b) + win(15.7, 16.0, 20.9, 21.05, b) + win(22.5, 22.9, 24.15, 24.5, b), dipW = win(16.0, 16.5, 19.3, 19.9, b);
+    on(mix(1.24, 0.93, dipW), 1, c01(r));
+    on(1.36, -1, c01(dipW + win(22.7, 23.0, 24.2, 24.5, b)), 0.8, -0.5, 0.5);
+  },
+  face: [[1, 'calm'], [2.5, 'warm'], [7, 'bliss'], [13.2, 'smug'], [15, 'brow'], [17, 'warm'], [20.2, 'brow'], [21.1, 'ooh'], [22.3, 'sorryish'], [22.9, 'kiss'], [23.6, 'warm'], [24.5, 'calm']],
+  HR: [[1, 'flat'], [2.4, 'open'], [3.8, 'grip'], [13.1, 'open'], [15.7, 'grip'], [21, 'flat'], [22.7, 'grip'], [24.3, 'flat']],
+  HL: [[1, 'relax'], [2, 'fist'], [3.6, 'cup'], [4, 'grip'], [21, 'open'], [22.7, 'grip'], [24.3, 'relax']],
+};
+
+/* ------------------------------------------------------------------ LALA 1: Crash Cart Surf */
+export const CART = { z: -0.50, top: 0.50, w: 0.62, len: 1.62 };
+const cT = CART.top * LZ, cZ = CART.z * LZ;
+/** The trolley rocks along its length (rad about z) and shivers on its bad wheel. */
+export function cartAt(b, o) {
+  const on = ss(3.1, 3.4, b) * (1 - ss(23.9, 24.6, b)), hit = b > 3.3 && b < 4.6 ? Math.exp(-(b - 3.3) * 3) * sin((b - 3.3) * 15) : 0;
+  const wob = win(11, 14.4, 14.9, 15.5, b);
+  o.roll = on * (0.022 * sin((b - 3) * PI) + 0.012 * sin((b - 3) * TAU + 1)) + 0.05 * hit + wob * 0.060 * sin((b - 11) * PI * 1.5);
+  o.y = -0.012 * Math.abs(hit) + (b > 20.9 && b < 22 ? -0.012 * Math.exp(-(b - 20.9) * 4) * Math.abs(sin((b - 20.9) * 9)) : 0);
+  return o;
+}
+const cart = {};
+const RUN = [0.155, -0.060, -0.130];
+MOVES.surf = {
+  beats: 24, bpm: 160,
+  keys: [
+    ...feet({ L: [-0.052, 0, 0.08], R: [0.052, 0, -0.08] }, [['L', 1.0, 1.6, -0.052, 0, 0.08, 0.13, 0, 0.8], ['R', 1.5, 2.1, 0.052, 0, -0.08, 0.13, 0, 0.8],
+      ['L', 2.62, 3.32, -0.165, cZ, 0.55, 0.12, cT, 0.5], ['R', 2.62, 3.32, 0.160, cZ + 0.02, -0.25, 0.10, cT, 0.5],
+      ['R', 14.7, 15.05, -0.008, cZ + 0.080, -0.20, 0.05, cT, 0]]),
+    [1, { g: [0, 0, 0, 0], h: [0, -0.012, 0], r: [-0.05, 0, 0], b: [-0.08, 0.15, 0], n: [0.10, 0, 0], L: [0.150, -0.100, 0.060], R: RUN, Lq: [0.1, 0, 0], Rq: [0.1, 0, 0], Lp: [0.7, -0.4, 1], Rp: [0.7, -0.4, 1], lk: 0, s: [0, 0], kn: [0.12, 0.12] }],
+    [1.5, { L: RUN, R: [0.150, -0.100, 0.060], b: [-0.08, -0.15, 0] }], [2.05, { L: [0.150, -0.100, 0.060], R: RUN, b: [-0.08, 0.15, 0] }],
+    [2.45, { h: [0, -0.095, 0.010], r: [-0.25, 0, 0], b: [-0.30, 0, 0], n: [0.30, 0, 0], L: [0.170, -0.150, 0.150], R: [0.170, -0.150, 0.150], g: [0, 0, 0, 0] }],
+    [2.95, { h: [0, 0.300, -0.02], r: [0, 0.15, 0], b: [0.05, 0, 0], n: [0, 0.2, 0], L: [0.260, 0.160, -0.080], R: [0.260, 0.160, -0.040], Lp: [0.6, -1, 0.3], Rp: [0.6, -1, 0.3], g: [0, 0, 0, cZ * 0.6] }],
+    // low, arms wide, eyes on the horizon
+    [3.36, { g: [0, 0, 0, cZ], h: [-0.006, cT - 0.165, 0.02], r: [-0.14, 0.42, 0], b: [-0.22, 0.10, 0], n: [0.18, 0.62, 0.04], L: [0.285, 0.070, -0.090], R: [0.270, 0.110, 0.030], Lq: [0.9, -0.1, 0], Rq: [0.9, -0.1, 0], kn: [0.35, 0.35] }, 'x'],
+    [5.2, { h: [-0.020, cT - 0.150, 0.02], n: [0.18, 0.80, 0.04], L: [0.285, 0.100, -0.070], R: [0.270, 0.070, 0.030], b: [-0.18, 0.12, 0.04] }], [7.0, { h: [0.012, cT - 0.168, 0.02], L: [0.285, 0.050, -0.090], R: [0.270, 0.130, 0.020], b: [-0.24, 0.08, -0.05] }],
+    [8.5, { h: [0, cT - 0.150, 0.02], n: [0.16, 0.70, 0], b: [-0.20, 0.10, 0], r: [-0.14, 0.42, 0], R: [0.270, 0.110, 0.020], Rq: [0.9, -0.1, 0], Rp: [0.6, -1, 0.3] }],
+    // land?
+    [9.2, { h: [0, cT - 0.040, 0], r: [0, 0.20, 0], b: [0.02, 0.10, 0], n: [0.05, 0.70, 0], R: [0.050, 0.262, -0.135], Rq: [1.3, 0.1, 0], Rp: [1, 0.1, 0], L: [0.250, 0.010, -0.060], kn: [0.2, 0.2] }],
+    [10.6, { h: [0, cT - 0.036, 0], r: [0, -0.10, 0], b: [0.02, -0.10, 0], n: [0.06, -0.62, 0], R: [0.050, 0.262, -0.135], Rq: [1.3, 0.1, 0], Rp: [1, 0.1, 0] }],
+    // it grows
+    [11.3, { h: [0, cT - 0.090, 0], r: [0, 0, 0], b: [-0.05, 0, 0], n: [-0.10, 0, 0], R: [0.260, 0.060, 0], L: [0.260, 0.060, 0], Rq: [0.5, 0, 0], Lq: [0.5, 0, 0], Rp: [0.6, -0.8, 0.3], Lp: [0.6, -0.8, 0.3], kn: [0.3, 0.3] }],
+    [14.6, { h: [0, cT - 0.080, 0], b: [0, 0, 0], n: [-0.05, 0, 0], R: [0.260, 0.060, 0], L: [0.260, 0.060, 0] }],
+    // saved, on one leg
+    [14.7, { Lf: [-0.165, cT, cZ], Lt: [0, 0.55, 0] }], [15.05, { Lf: [-0.250, cT + 0.215, cZ - 0.02], Lt: [-0.3, 0.7, 0], ku: [0.2, 0] }, 'x'],
+    [15.08, { h: [0.045, cT - 0.045, 0], r: [0, 0, -0.18], b: [0.02, 0, -0.32], n: [0.05, 0, 0.30], L: [0.265, 0.180, -0.020], R: [0.165, 0.075, -0.090], Rq: [0.9, -0.3, 0], Lq: [0.9, -0.3, 0], kn: [0.30, 0.15] }, 'x'],
+    [16.5, { h: [0.045, cT - 0.045, 0], r: [0, 0, -0.18], b: [0.02, 0, -0.32], n: [0.05, 0, 0.30], L: [0.265, 0.180, -0.020], R: [0.165, 0.075, -0.090], Lf: [-0.250, cT + 0.215, cZ - 0.02], Lt: [-0.3, 0.7, 0], ku: [0.2, 0], g: [0, 0, 0, cZ], Rt: [0, -0.20, 0], Rf: [-0.008, cT, cZ + 0.080] }],
+    // right round
+    [17.0, { h: [0.014, cT - 0.070, 0], r: [0, -0.25, 0], b: [0, -0.35, 0], n: [0, 0.20, 0], R: [0.250, 0.050, 0.060], L: [0.100, 0.050, -0.200], g: [-0.10, 0, 0, cZ] }],
+    [17.7, { h: [0.014, cT - 0.012, 0], r: [0, 0, 0], b: [0.05, 0, 0], n: [0.05, 0, 0], L: [0.040, 0.040, -0.200], R: [0.040, 0.040, -0.200], Lq: [0.3, 0.5, 0], Rq: [0.3, 0.5, 0], Lp: [1, -0.3, 0], Rp: [1, -0.3, 0] }],
+    [19.3, { h: [0.014, cT - 0.010, 0], L: [0.045, 0.250, -0.150], R: [0.045, 0.250, -0.150], n: [0.10, 0, 0], g: [T2 - 0.25, 0, 0, cZ] }],
+    [19.75, { g: [T2, 0, 0, cZ], h: [0, cT - 0.080, 0], b: [0, 0, 0], L: [0.260, 0.180, -0.040], R: [0.260, 0.180, -0.040], Lp: [0.6, -1, 0.3], Rp: [0.6, -1, 0.3], Lq: [0.4, 0, 0], Rq: [0.4, 0, 0], n: [0.16, 0, 0], kn: [0.25, 0.25] }, 'x'],
+    // down on the mattress, feet to the bow
+    [20.15, { h: [0, cT - 0.030, 0], g: [T2, 0, 0, cZ], r: [0, 0, 0] }], [20.58, { h: [0, cT - 0.190, -0.01], g: [T2 + 0.8, 0.0, 0, cZ], r: [0.15, 0, 0], b: [-0.25, 0, 0], ku: [0.8, 0.8] }],
+    [21.0, { h: [0, cT + 0.058 - 0.53, 0.02], g: [T2 + PI / 2, -0.03, 0, cZ], r: [0.18, 0, 0], b: [-0.22, 0, 0], n: [0.05, 0, 0], L: [0.150, -0.150, 0.110], R: [0.150, -0.150, 0.110], Lq: [0.9, -0.8, 0], Rq: [0.9, -0.8, 0], Lp: [0.6, -0.2, 1], Rp: [0.6, -0.2, 1], ku: [1.5, 1.5], kn: [0.1, 0.1] }, 'x'],
+    [21.9, { h: [0, cT + 0.058 - 0.53, 0.02], r: [0.24, 0, 0], b: [-0.18, 0, 0], n: [0.12, 0.35, 0], lk: 0.6, g: [T2 + PI / 2, -0.04, 0, cZ] }],
+    [22.5, { r: [0.45, 0, 0], b: [-0.20, 0, 0], L: [0.150, -0.150, 0.110], R: [0.150, -0.150, 0.110], lk: 0 }],
+    [23.05, { h: [0, cT + 0.060 - 0.53, 0.10], r: [1.46, 0, 0], b: [0, 0, 0], n: [-0.32, 0.10, 0], L: [0.075, 0.205, 0.075], R: [0.075, 0.205, 0.075], Lq: [-0.6, 0.4, 0], Rq: [-0.6, 0.4, 0], Lp: [1, 0.5, 0.2], Rp: [1, 0.5, 0.2], g: [T2 + PI / 2, -0.26, 0, cZ] }],
+    [23.4, { h: [0, cT + 0.060 - 0.53, 0.10], r: [1.46, 0, 0], b: [0, 0, 0], n: [-0.32, 0.35, 0], L: [0.075, 0.205, 0.075], R: [0.075, 0.205, 0.075], g: [T2 + PI / 2, -0.26, 0, cZ], lk: 0.3, ku: [1.5, 1.5] }],
+    // over the side
+    [23.7, { L: [0.060, 0.020, -0.120], R: [0.060, 0.020, -0.120], Lp: [0.8, -0.6, 0.3], Rp: [0.8, -0.6, 0.3], Lq: [0.2, 0.2, 0], Rq: [0.2, 0.2, 0], lk: 0, n: [-0.10, 0, 0], h: [0, cT + 0.080 - 0.53, 0.10], g: [T2 + PI / 2, -0.24, 0, cZ + 0.10] }],
+    [24.12, { h: [0, cT + 0.030 - 0.53, 0.10], r: [1.36, 0, 0], g: [T2 + PI / 2, -0.20, 0, cZ + 0.42], b: [-0.10, 0, 0] }],
+    [24.62, { h: [0, -0.150, 0.0], r: [-0.20, 0, 0], g: [T2, 0, 0, 0], b: [-0.30, 0, 0], n: [0.25, 0, 0], L: [0.200, -0.100, -0.100], R: [0.200, -0.100, -0.100], ku: [0, 0], kn: [0.3, 0.3] }, 'x'],
+    [25, { h: [0, -0.012, 0], r: [-0.05, 0, 0], g: [T2, 0, 0, 0], b: [-0.08, 0.15, 0], n: [0.10, 0, 0], L: [0.150, -0.100, 0.060], R: RUN, Lq: [0.1, 0, 0], Rq: [0.1, 0, 0], Lp: [0.7, -0.4, 1], Rp: [0.7, -0.4, 1], lk: 0, s: [0, 0], kn: [0.12, 0.12], ku: [0, 0] }],
+  ],
+  pre(b) {
+    live(b, 24, 0.5);
+    const k = C.k, w = win(11.0, 13.6, 14.55, 14.95, b), a = (b - 11) * PI * 1.5, W2 = win(12.0, 13.4, 14.5, 14.9, b), q = (b - 12) * TAU * 1.25;
+    add('h', 0, 0.050 * w * sin(a)); add('b', 2, -0.42 * w * sin(a - 0.5)); add('r', 2, 0.15 * w * sin(a)); add('n', 2, 0.25 * w * sin(a - 1)); add('b', 0, 0.22 * w * sin(a * 0.66));
+    for (const [S, d] of [['L', 0], ['R', PI]]) {                                          // arms go round like a mill
+      add(S, 0, -0.03 * W2); add(S, 1, (0.17 * sin(q + d) + 0.02) * W2); add(S, 2, 0.17 * cos(q + d) * W2); if (d) { add(S, 0, -0.085 * W2 * Math.max(0, sin(q + d))); add(S, 1, -0.05 * W2 * Math.max(0, sin(q + d))); }      // (the right one stays out of the sail)
+    }
+    // the pirouette: the free foot rides at the knee, the standing one turns on the sheet
+    const g = V[O.g], p = win(16.7, 17.3, 19.35, 19.7, b);
+    if (b > 16.5 && b < 20.3) {
+      const x = -0.020, z = -0.085, y0 = cT + 0.235, c = cos(g), s = sin(g), land = ss(19.3, 19.75, b);
+      const tx = (x * c + z * s), tz = cZ - x * s + z * c, u = ss(16.7, 17.3, b);
+      V[O.Lf] = mix(mix(V[O.Lf], tx, u), -0.150, land); V[O.Lf + 1] = mix(mix(V[O.Lf + 1], y0, u), cT, land); V[O.Lf + 2] = mix(mix(V[O.Lf + 2], tz, u), cZ, land);
+      V[O.Lt + 1] = mix(0.7, 0.9, u) + g * (1 - 0) - (u < 1 ? 0 : 0); V[O.Lt] = mix(-0.5, 0, land);
+      const y = g - 0.20 + 0.10 * ss(16.5, 17, b), q = ss(19.4, 19.75, b);                       // on the ball of the foot, which stays where it is
+      V[O.Rf] = mix(0.0143 + 0.112 * sin(y), 0.120, q); V[O.Rf + 1] = cT + 0.03 * sin(PI * c01((b - 19.4) / 0.35)); V[O.Rf + 2] = mix(cZ - 0.0298 + 0.112 * cos(y), cZ, q);
+      V[O.Rt + 1] = y - 0.15 * q; V[O.Rt] = -0.42 * p; V[O.ku] = 0.7 * p; V[O.kn] = mix(V[O.kn], 1.5, p);
+    }
+    if (b >= 20.3 && b < 25) {
+      // sitting and lying: legs along the bow, then over the edge with the rest of her
+      const u = ss(20.35, 20.95, b), c = CART.z / k + V[O.g + 3] - cZ, down = ss(24.05, 24.6, b), kick = win(21.5, 21.8, 22.5, 22.9, b), f = (b - 21.6) * TAU * 1.5, lie = ss(22.7, 23.1, b);
+      const place = (S, x0, z0, y0, yaw0, ph, x1, dz, hx, hz) => {
+        const kx = x1 + 0.03 * kick, ky = cT + 0.012 + kick * (0.17 + 0.13 * sin(f + ph));
+        const lx = mix(kx, S === 'L' ? -0.43 : -0.38, lie), ly = mix(ky, S === 'L' ? cT + 0.004 : cT + 0.200, lie);
+        V[O[S + 'f']] = mix(mix(x0, lx, u), hx, down); V[O[S + 'f'] + 1] = mix(mix(y0, ly, u) + 0.05 * sin(PI * u), 0, down); V[O[S + 'f'] + 2] = mix(mix(z0, c + dz, u), hz, down);
+        V[O[S + 't'] + 1] = T2 + mix(mix(yaw0, PI / 2, u), hx < 0 ? 0.08 : -0.08, down); V[O[S + 't']] = mix(mix(0, mix(0.75, 0.3, lie), u), 0, down);
+      };
+      place('L', -0.150, cZ, cT, 0.65, 0, -0.42, 0.05, -0.052, 0); place('R', 0.120, cZ, cT, -0.25, PI, -0.42, -0.05, 0.052, 0);
+    }
+    // everything that stands on the trolley goes with it
+    cartAt(b, cart);
+    const up = ss(3.2, 3.4, b) * (1 - ss(23.8, 24.2, b)), t = Math.tan(cart.roll);
+    if (up > 0) { V[O.Lf + 1] += (V[O.Lf] * t + cart.y / k) * up; V[O.Rf + 1] += (V[O.Rf] * t + cart.y / k) * up; add('h', 1, (cart.y / k + V[O.h] * t) * up * 0.7); add('r', 2, cart.roll * 0.4 * up); }
+  },
+  post(b) {
+    if (b > 23.35 && b < 24.2) { const u = c01((b - 23.35) / 0.85); rigid(0, TAU * (u * u * (3 - 2 * u)), 0, W[A.HP + 1], W[A.HP + 2]); }
+  },
+  face: [[1, 'grin'], [2.4, 'strain'], [3.3, 'grin'], [9.1, 'brow'], [11.2, 'worry'], [12.5, 'terror'], [15.1, 'worry'], [16.0, 'grin'], [21, 'smile'], [23, 'bliss'], [24, 'worry'], [24.6, 'grin']],
+  HR: [[1, 'fist'], [2.7, 'open'], [9, 'flat'], [11, 'open'], [17, 'relax'], [19.6, 'open'], [20.8, 'flat'], [22.8, 'cup'], [23.9, 'open'], [24.8, 'fist']],
+  HL: [[1, 'fist'], [2.7, 'open'], [17, 'relax'], [19.6, 'open'], [20.8, 'flat'], [22.8, 'cup'], [23.9, 'open'], [24.8, 'fist']],
+};
+
+/* ------------------------------------------------------------------ LALA 2: Three Rounds, No Visitors */
+export const BELL = { x: -0.52, y: 1.22, z: -0.10 };            // the kidney dish, metres
+const GL = { L: [0.050, 0.130, -0.165], R: [0.040, 0.115, -0.125] }, GP = [0.55, -1, 0.15];
+const fists = (b) => {                                          // eight in four beats: which hand, and how far out (0..1)
+  const u = (b - 13) * 2 + 0.3, n = Math.floor(u), f = u - n; return n < 0 || n > 7 ? [0, 0] : [n % 2 ? 1 : -1, f < 0.3 ? (f / 0.3) ** 1.6 : (1 - (f - 0.3) / 0.7) ** 1.5];
+};
+MOVES.boxing = {
+  beats: 32, bpm: 172,
+  keys: [
+    ...feet({ L: [-0.062, -0.090, -0.18], R: [0.080, 0.085, -0.85] }, [
+      ['R', 12.0, 12.45, 0.085, 0.145, -0.85, 0.02, 0, 0], ['L', 12.3, 12.75, -0.055, -0.020, -0.18, 0.02, 0, 0], ['L', 16.55, 16.9, -0.062, -0.090, -0.18, 0.02, 0, 0], ['R', 17.1, 17.5, 0.090, 0.130, -0.80, 0.02, 0, 0],
+      ['R', 20.9, 21.4, 0.095, 0.080, -0.80, 0.05], ['R', 25.2, 25.7, 0.065, 0.100, -0.20, 0.03], ['L', 28.7, 29.2, -0.060, -0.030, 0.10, 0.04], ['R', 29.0, 29.5, 0.065, 0.000, -0.10, 0.05],
+      ['L', 29.7, 30.1, -0.075, -0.010, 0.55, 0.05], ['R', 30.2, 30.6, 0.050, 0.020, 0.30, 0.05], ['L', 30.7, 31.1, -0.050, -0.020, -0.25, 0.05], ['R', 31.2, 31.6, 0.075, 0.000, -0.60, 0.05],
+      ['L', 31.8, 32.3, -0.062, -0.090, -0.18, 0.04], ['R', 32.3, 32.85, 0.080, 0.085, -0.85, 0.04]], true),
+    [1, { h: [0, -0.045, 0], r: [-0.05, -0.50, 0], b: [-0.12, 0, 0], n: [0.02, 0.42, 0], L: [0.115, -0.060, -0.140], R: [0.115, -0.080, -0.120], Lq: [0, 0.1, 0], Rq: [0, 0.1, 0], Lp: [0.7, -1, 0.5], Rp: [0.7, -1, 0.5], lk: 0, s: [0, 0], kn: [0.12, 0.20], ku: [0, 0] }],
+    [2.0, { n: [0.12, 0.40, 0.42], L: [0.125, -0.110, -0.110], R: [0.125, -0.120, -0.100] }], [2.6, { n: [0.36, 0.40, 0] }], [3.2, { n: [0.08, 0.40, -0.42], s: [0.012, 0.012] }], [3.8, { n: [-0.26, 0.42, 0], s: [0, 0], L: [0.115, -0.060, -0.140], R: [0.115, -0.080, -0.120] }],
+    [4.5, { L: GL.L, R: GL.R, Lp: GP, Rp: GP, n: [0.02, 0.42, 0], b: [-0.14, 0.05, 0] }],
+    // jab, jab, cross, hook
+    [4.82, { L: [0.045, 0.120, -0.145], b: [-0.12, 0.14, 0] }], [5.0, { L: [0.185, 0.115, -0.275], Lq: [1.2, 0, 0], b: [-0.18, -0.24, 0], h: [0, -0.052, -0.020] }, 'x'], [5.45, { L: GL.L, Lq: [0, 0.1, 0], b: [-0.13, 0.08, 0], h: [0, -0.045, 0] }],
+    [5.82, { L: [0.045, 0.120, -0.145], b: [-0.12, 0.14, 0] }], [6.0, { L: [0.185, 0.120, -0.275], Lq: [1.2, 0, 0], b: [-0.18, -0.24, 0], h: [0, -0.052, -0.022] }, 'x'], [6.42, { L: GL.L, Lq: [0, 0.1, 0], b: [-0.13, -0.12, 0], r: [-0.05, -0.62, 0], h: [0, -0.050, 0.010] }],
+    [6.72, { R: [0.055, 0.100, -0.110], Rt: [0, -0.85] }],
+    [7.0, { R: [-0.020, 0.125, -0.330], Rq: [1.2, 0, 0], Rp: [0.8, -0.6, 0.2], r: [-0.08, 0.12, 0], b: [-0.18, 0.42, 0], n: [0.02, -0.20, 0], h: [0, -0.050, -0.030], Rt: [-0.45, -0.30] }, 'x'],
+    [7.5, { R: GL.R, Rq: [0, 0.1, 0], Rp: GP, r: [-0.05, 0.10, 0], b: [-0.14, 0.46, 0.05], n: [0.02, -0.18, 0], L: [0.170, 0.070, -0.080], Lp: [1, 0, 0.5] }],
+    [8.0, { L: [0.010, 0.115, -0.240], Lq: [0.9, 0.2, 0], Lp: [1, 0.15, 0.1], r: [-0.05, -0.65, 0], b: [-0.14, -0.45, -0.06], n: [0.02, 0.70, 0], h: [0.010, -0.055, 0], Rt: [-0.15, -0.75] }, 'x'],
+    [8.55, { L: GL.L, Lq: [0, 0.1, 0], Lp: GP, r: [-0.05, -0.50, 0], b: [-0.14, 0, 0], n: [0.02, 0.42, 0], h: [0, -0.050, 0], Rt: [0, -0.85] }],
+    // slip, slip, up through the middle, back out
+    [9.0, { h: [-0.040, -0.090, 0], b: [-0.24, 0.10, 0.34], n: [0.10, 0.35, -0.22] }, 'x'], [9.55, { h: [0, -0.115, 0], b: [-0.32, 0, 0], n: [0.22, 0.40, 0] }], [10.0, { h: [0.045, -0.085, 0], b: [-0.24, -0.20, -0.36], n: [0.10, 0.50, 0.22] }, 'x'],
+    [10.6, { h: [0.040, -0.140, 0.010], r: [-0.05, -0.62, 0], b: [-0.34, -0.22, -0.16], R: [0.080, -0.100, -0.110], Rq: [-1.0, 0.2, 0], n: [0.28, 0.45, 0] }],
+    [11.0, { h: [0.010, -0.010, -0.025], r: [0.02, 0.05, 0], b: [0.04, 0.34, 0], R: [-0.010, 0.245, -0.215], Rq: [-1.4, 0.2, 0], Rp: [0.4, -1, 0], n: [0.10, -0.10, 0], Rt: [-0.6, -0.35] }, 'x'],
+    [11.6, { R: GL.R, Rq: [0, 0.1, 0], Rp: GP, Rt: [0, -0.85], r: [-0.05, -0.50, 0], b: [-0.12, 0, 0], n: [0.02, 0.42, 0], h: [0, -0.040, 0] }], [12.6, { h: [0.005, -0.050, 0.060], b: [-0.12, 0, 0] }],
+    [13.0, { h: [0.005, -0.058, 0.055], b: [-0.20, 0, 0], L: GL.L, R: GL.R, n: [0, 0.42, 0], Lq: [0, 0.1, 0], Rq: [0, 0.1, 0] }], [16.8, { h: [0.005, -0.058, 0.040], b: [-0.20, 0, 0], L: GL.L, R: GL.R, n: [0, 0.42, 0], Lp: GP, Rp: GP, s: [0, 0] }],
+    // and takes one, slowly
+    [17.06, { n: [0.36, 0.95, 0.24], b: [0.16, 0.30, 0.10], h: [0.004, -0.050, 0.050] }, 'x'],
+    [17.8, { n: [0.42, 0.75, 0.30], b: [0.24, 0.16, 0.12], h: [0.020, -0.070, 0.090], L: [0.200, -0.020, -0.130], R: [0.210, 0.000, -0.060], Lp: [0.7, -1, 0.4], Rp: [0.7, -1, 0.4], Lq: [0.5, -0.4, 0], Rq: [0.5, -0.4, 0], kn: [0.3, 0.3] }],
+    [18.6, { n: [0.05, 0.30, -0.25], b: [0.02, 0.05, -0.12], h: [-0.020, -0.075, 0.030], L: [0.150, -0.170, -0.040], R: [0.150, -0.140, -0.080] }],
+    // one moment
+    [18.95, { n: [0.06, 0.20, 0.10], lk: 0.9, R: [0.150, 0.165, -0.190], Rq: [-1.3, 0, 0], Rp: [0.7, -1, 0.1], b: [0.02, 0.12, 0], h: [0, -0.050, 0.030], r: [0, -0.25, 0] }, 'x'],
+    [19.35, { n: [0.04, 0.15, 0.10], lk: 0.6, R: [0.150, 0.160, -0.190], h: [0, -0.080, 0.030], Rt: [0, -0.80] }],
+    [19.72, { h: [0.006, -0.265, 0.025], r: [-0.18, -0.10, 0], b: [-0.62, 0, 0], n: [-0.10, 0, 0], lk: 0, kn: [0.05, 0.10], ku: [0.6, 0], Rt: [-0.95, -0.35], R: [0.060, -0.180, -0.220], Rq: [0.6, 0.4, 0], L: [0.060, -0.180, -0.220], Lq: [0.6, 0.4, 0] }],
+    [20.62, { h: [0.006, -0.265, 0.025], r: [-0.18, -0.10, 0], b: [-0.62, 0, 0], n: [-0.10, 0, 0], ku: [0.6, 0], Rt: [-0.95, -0.35], R: [0.060, -0.180, -0.220], L: [0.060, -0.180, -0.220] }],
+    [20.9, { Rt: [-0.5, -0.80] }], [21.1, { h: [0, -0.060, 0.010], r: [-0.05, -0.50, 0], b: [-0.12, 0, 0], n: [0.02, 0.42, 0], ku: [0, 0], L: GL.L, R: GL.R, Lq: [0, 0.1, 0], Rq: [0, 0.1, 0], Lp: GP, Rp: GP, kn: [0.12, 0.20], Rt: [0, -0.80] }],
+    // the last one comes from the cellar
+    [22.2, { h: [0.040, -0.150, 0.030], r: [-0.10, -0.85, 0], b: [-0.34, -0.50, -0.20], n: [0.25, 0.85, 0.05], R: [0.150, -0.190, 0.020], Rq: [-0.6, 0.2, 0], Rp: [0.7, -0.6, 1], L: [0.080, 0.120, -0.180] }],
+    [22.55, { h: [0.042, -0.158, 0.034], b: [-0.36, -0.54, -0.20], R: [0.155, -0.195, 0.035], Rt: [0, -0.80] }],
+    [23.0, { h: [-0.010, 0.022, -0.035], r: [0.06, 0.25, 0], b: [0.16, 0.45, 0.10], n: [0.34, -0.15, 0], R: [0.040, 0.370, -0.085], Rq: [-1.4, 0.1, 0], Rp: [0.5, -1, 0.2], L: [0.160, -0.120, 0.060], Lp: [0.7, -0.3, 1], Rt: [-0.80, -0.20], s: [0, 0.018] }, 'x'],
+    [24.2, { h: [-0.010, 0.012, -0.035], r: [0.06, 0.25, 0], b: [0.16, 0.45, 0.10], n: [0.38, -0.15, 0], R: [0.040, 0.368, -0.085], Rq: [-1.4, 0.1, 0], Rt: [-0.75, -0.20], L: [0.160, -0.120, 0.060], s: [0, 0.018] }],
+    // the bell; and the count
+    [24.65, { h: [0, -0.030, 0], r: [0, -0.10, 0], b: [-0.02, -0.20, 0], n: [0, 0.60, 0], R: [0.110, 0.020, -0.120], Rq: [0, 0.1, 0], Rp: GP, L: [0.040, 0.100, -0.160], Lp: [1, -0.3, 0], s: [0, 0], Rt: [0, -0.60] }],
+    [25.0, { L: [0.280, 0.080, -0.090], Lq: [0.2, -0.3, 0], b: [0, 0.22, 0.05], n: [0.02, 0.75, 0] }, 'x'],
+    [25.55, { h: [0, -0.120, 0.010], L: [0.140, -0.080, -0.140], b: [-0.30, 0, 0], n: [-0.10, 0, 0], r: [-0.10, 0, 0], Rt: [-0.3, -0.20], kn: [0.1, 0.1] }],
+    [25.85, { h: [0.006, -0.265, 0.030], r: [-0.30, -0.10, 0], b: [-0.62, 0, 0], n: [0.06, 0, 0], Rt: [-0.95, -0.20], ku: [0.6, 0], L: [0.100, -0.120, -0.190], Lq: [0.9, 0, 0], Lp: [1, -0.2, 0.3], R: [0.120, -0.120, -0.200], Rq: [1.2, -0.6, 0] }],
+    [28.35, { h: [0.006, -0.265, 0.030], r: [-0.30, -0.10, 0], b: [-0.62, 0, 0], n: [0.06, 0, 0], Rt: [-0.95, -0.20], ku: [0.6, 0], L: [0.100, -0.120, -0.190], R: [0.120, -0.120, -0.200] }],
+    // and the winner
+    [28.95, { h: [0, -0.060, 0.030], r: [-0.05, 0, 0], b: [-0.12, 0, 0], n: [0.05, 0, 0], Rt: [-0.2, -0.20], ku: [0, 0], R: [0.100, 0.150, -0.140], L: [-0.040, 0.120, -0.170], Lp: [0.6, -1, 0] }],
+    [29.4, { h: [0, -0.008, 0], b: [0.10, 0, 0.06], n: [0.24, 0.10, 0], R: [0.055, 0.372, -0.075], Rq: [-0.6, 0, 0], Rp: [1, -0.2, -0.2], L: [-0.030, 0.312, -0.090], Lq: [0.4, 0.2, 0], Lp: [1, 0.1, -0.2], r: [0, 0, 0] }, 'x'],
+    [30.3, { r: [0, 0.55, 0], n: [0.24, 0.20, 0.05], lk: 0 }], [31.5, { r: [0, -0.50, 0], n: [0.24, -0.20, -0.05] }], [31.9, { R: [0.055, 0.370, -0.075], L: [-0.030, 0.310, -0.090], h: [0, -0.008, 0], b: [0.10, 0, 0.06] }],
+  ],
+  pre(b, spb) {
+    live(b, 32, 0.6);
+    const w = win(1, 1.01, 12.8, 13, b) + win(21, 21.3, 21.7, 22, b) + win(32.4, 32.95, 33.1, 33.2, b) + 0.7 * win(29.3, 29.6, 32, 32.5, b), f = abs(sin(b * PI));       // always on the toes
+    add('h', 1, 0.017 * w * f); V[O.Lt] -= 0.16 * w * f; V[O.Rt] -= 0.16 * w * f;
+    if (b >= 12.8 && b < 17) {
+      const [s, e] = fists(b), S = s < 0 ? 'L' : 'R', to = s < 0 ? [0.170, 0.120, -0.270] : [-0.030, 0.120, -0.320];
+      for (let i = 0; i < 3; i++) V[O[S] + i] = mix(V[O[S] + i], to[i] + (i === 1 ? 0.03 * sin(b * 9) : 0), e);
+      add(S + 'q', 0, 1.1 * e); add('b', 1, s * 0.34 * e); add('r', 1, s * 0.10 * e); add('h', 1, -0.006 * e);
+    }
+    const y = win(17.2, 17.9, 18.4, 18.9, b), t = (b - 17) * spb;                              // the floor is a boat
+    add('h', 0, 0.030 * y * sin(t * 7)); add('b', 2, -0.16 * y * sin(t * 7 - 0.6)); add('n', 2, 0.2 * y * sin(t * 7 - 1.4));
+    const c = win(29.4, 29.7, 31.8, 32.1, b); add('R', 1, 0.010 * c * sin(b * TAU)); add('L', 1, 0.010 * c * sin(b * TAU));
+  },
+  post(b) {
+    const k = C.k, tie = win(19.55, 19.8, 20.55, 20.8, b), f = b * TAU * 1.1;                     // the lace of the left shoe
+    const x = -0.062 * k, z = -0.170 * k, y = 0.075 * k;
+    grip(-1, x - 0.035 - 0.030 * abs(sin(f)), y + 0.035 * abs(sin(f)), z, 0.2, 0.2, -1, tie, 1, -0.2, 0.2);
+    grip(1, x + 0.035 + 0.030 * abs(sin(f)), y + 0.035 * abs(sin(f)), z, -0.2, 0.2, -1, tie, 1, -0.2, 0.2);
+    grip(-1, BELL.x + 0.03, BELL.y, BELL.z, 0, 1, 0, win(24.75, 25.0, 25.0, 25.3, b), 1, -0.3, 0.3);
+    if (b > 25.6 && b < 28.7) { const u = b - Math.floor(b), up = b < 26 ? 1 : u < 0.55 ? sin(PI * 0.5 * u / 0.55) : 1 - ((u - 0.55) / 0.45) ** 2.4; grip(1, 0.24, 0.035 + 0.30 * (b > 28 ? Math.min(1, u * 1.5) : up), -0.44, -0.3, 0, -1, win(25.65, 25.9, 28.1, 28.6, b), 1, 0.4, 0.4); }
+  },
+  face: [[1, 'grin'], [4.6, 'strain'], [12.6, 'grin'], [13, 'strain'], [17.02, 'dizzy'], [18.9, 'brow'], [19.6, 'calm'], [21.2, 'strain'], [23.1, 'yell'], [24.6, 'grin'], [25.8, 'yell'], [29, 'grin']],
+  HR: [[1, 'fist'], [17.6, 'loose'], [18.8, 'point'], [19.6, 'pinch'], [20.8, 'fist'], [25.6, 'flat'], [28.6, 'fist']],
+  HL: [[1, 'fist'], [17.6, 'loose'], [19.6, 'pinch'], [20.8, 'fist'], [25.6, 'claw'], [28.8, 'grip'], [32, 'fist']],
+};
+
+/* ------------------------------------------------------------------ LALA 3: Do Not Wake Bay C */
+const POCK = [0.108, -0.150, -0.072], PQ = [0.7, 0.55, 0], PP = [1, -0.1, 0.7];
+const tapFeet = (n0, n1, amp, tip) => {                      // heel out in front and home again, left, right, left…; the other knee gives
+  const o = [];
+  for (let n = n0; n <= n1; n++) {
+    const S = (n - n0) % 2 ? 'R' : 'L', s = S === 'L' ? -1 : 1, x = s * 0.056, f = S + 'f', t = S + 't', y = s * -0.12;
+    o.push([n - 0.42, { [f]: [x, 0, 0], [t]: [tip, y] }], [n - 0.2, { [f]: [x + s * 0.02 * amp, 0.030 * amp, -0.03 * amp], [t]: [-0.1, y - s * 0.1] }],
+      [n, { [f]: [x + s * 0.045 * amp, 0, -0.105 * amp], [t]: [tip ? tip * 0.6 : 0.42, y - s * 0.30 * amp] }, 'x'], [n + 0.22, { [f]: [x + s * 0.045 * amp, 0, -0.105 * amp], [t]: [tip ? tip * 0.6 : 0.36, y - s * 0.30 * amp] }],
+      [n + 0.40, { [f]: [x + s * 0.015 * amp, 0.022 * amp, -0.03 * amp], [t]: [0.05, y] }], [n + 0.56, { [f]: [x, 0, 0], [t]: [tip, y] }]);
+  }
+  return o;
+};
+MOVES.quiet = {
+  beats: 16, bpm: 84,
+  keys: [
+    ...feet({ L: [-0.056, 0, 0.12], R: [0.056, 0, -0.12] }, []),
+    ...tapFeet(3, 8, 1, 0), [8.62, { Lf: [-0.056, 0, 0], Lt: [0, 0.12] }],
+    [9.0, { Lf: [-0.075, 0.180, -0.060], Lt: [-0.35, 0.20], ku: [0.5, 0] }, 'x'], [11.95, { Lf: [-0.075, 0.180, -0.060], Lt: [-0.35, 0.20], ku: [0.5, 0] }], [12.6, { Lf: [-0.056, 0, 0], Lt: [0, 0.12], ku: [0, 0] }],
+    [12.7, { Rt: [0, -0.12], Rf: [0.056, 0, 0] }], ...tapFeet(13, 15, 0.5, -0.45), [15.8, { Lt: [0, 0.12], Rt: [0, -0.12] }],
+    [1, { h: [0, -0.014, 0], r: [0, 0, 0], b: [-0.05, 0, 0], n: [0.02, 0, 0], L: [0.130, -0.220, -0.040], R: [0.090, -0.050, -0.180], Lq: [0.1, 0.1, 0], Rq: [-0.4, 0.2, 0], Lp: [0.7, -0.3, 1], Rp: [0.8, -1, 0.2], lk: 0, s: [0, 0], kn: [0.15, 0.15], ku: [0, 0] }],
+    [1.3, { R: [0.010, 0.072, -0.176], Rq: [-0.15, -0.20, 0.55], Rp: [0.35, -1, 0.05], h: [0, -0.030, -0.006], b: [-0.16, 0, 0], n: [0.06, 0, 0.08], s: [0.012, 0.012], lk: 0 }, 'x'],      // (no turning to the camera here: the finger would miss the mouth)
+    [1.75, { R: [0.010, 0.072, -0.176], Rq: [-0.15, -0.20, 0.55], n: [0.06, 0, 0.08], lk: 0, h: [0, -0.030, -0.006], b: [-0.16, 0, 0] }],
+    [2.1, { R: [0.078, 0.095, -0.115], L: [0.078, 0.095, -0.115], Rq: [0.2, 0.2, 0], Lq: [0.2, 0.2, 0], Rp: [0.8, -0.8, 0.2], Lp: [0.8, -0.8, 0.2], n: [-0.18, 0, 0], s: [0, 0], lk: 0, h: [0, -0.016, 0], b: [-0.05, 0, 0] }],
+    [2.5, { R: [0.128, 0.205, -0.004], L: [0.128, 0.205, -0.004], Rp: [1, -0.4, 0.2], Lp: [1, -0.4, 0.2], n: [0.04, 0, 0] }, 'x'],
+    [2.95, { L: POCK, R: POCK, Lq: PQ, Rq: PQ, Lp: PP, Rp: PP, n: [0.02, 0.05, 0] }], [8.5, { L: POCK, R: POCK, Lq: PQ, Rq: PQ, Lp: PP, Rp: PP, b: [-0.05, 0, 0], n: [0.02, 0.05, 0], h: [0, -0.016, 0], r: [0, 0, 0] }],
+    // an elbow meets something that was asleep
+    [8.72, { R: [0.140, -0.120, -0.090], b: [-0.02, 0.18, 0.08] }],
+    [9.0, { R: [0.120, -0.040, -0.110], Rq: [0.6, 0.3, 0], Rp: [1, 0.35, 0.3], b: [0.02, -0.22, -0.20], n: [0.04, -0.12, 0.12], h: [0.036, -0.012, 0], r: [0, 0, -0.06], L: [0.170, -0.060, -0.130], Lq: [1.1, -0.5, 0], Lp: [0.9, -0.6, 0.4], s: [0.022, 0.022] }, 'x'],
+    [11.9, { R: [0.120, -0.040, -0.110], Rq: [0.6, 0.3, 0], Rp: [1, 0.35, 0.3], b: [0.02, -0.22, -0.20], n: [0.04, -0.12, 0.12], h: [0.036, -0.012, 0], r: [0, 0, -0.06], L: [0.170, -0.060, -0.130], Lq: [1.1, -0.5, 0], Lp: [0.9, -0.6, 0.4], s: [0.022, 0.022], br: 0 }],
+    [12.15, { s: [0.026, 0.026], br: 1.2 }], [12.62, { s: [-0.004, -0.004], b: [-0.18, 0, 0], n: [-0.12, 0, 0], h: [0, -0.034, 0], r: [0, 0, 0], R: [0.120, -0.200, -0.060], L: [0.120, -0.200, -0.060], Rq: [0.2, 0.2, 0], Lq: [0.2, 0.2, 0], Rp: [0.7, -0.3, 1], Lp: [0.7, -0.3, 1], br: -1 }],
+    [12.95, { R: [0.140, -0.050, -0.190], L: [0.140, -0.050, -0.190], Rq: [1.3, -0.5, 0], Lq: [1.3, -0.5, 0], Rp: [1, -0.4, 0.4], Lp: [1, -0.4, 0.4], b: [-0.10, 0, 0], n: [-0.10, 0, 0], h: [0, 0.006, 0], br: 0, s: [0.010, 0.010] }],
+    [13.4, { R: [0.140, -0.115, -0.180], L: [0.140, -0.115, -0.180] }], [13.8, { R: [0.140, -0.080, -0.185], L: [0.140, -0.080, -0.185] }], [14.2, { R: [0.135, -0.140, -0.160], L: [0.135, -0.140, -0.160], Rq: [1.3, -0.5, 0], Lq: [1.3, -0.5, 0] }],
+    [14.8, { R: [0.125, -0.170, -0.120], L: [0.125, -0.170, -0.120], h: [0, 0.006, 0], b: [-0.08, 0, 0], n: [-0.02, 0, 0] }],
+    [15.55, { R: [0.126, 0.205, -0.004], L: [0.126, 0.205, -0.004], Rq: [0.2, 0.2, 0], Lq: [0.2, 0.2, 0], Rp: [1, -0.4, 0.2], Lp: [1, -0.4, 0.2], h: [0, -0.014, 0], b: [-0.03, 0, 0], n: [-0.08, 0, 0], s: [0, 0] }],
+    [15.95, { Rp: [0.8, -0.8, 0.2], Lp: [0.8, -0.8, 0.2], R: [0.078, 0.095, -0.115], L: [0.078, 0.095, -0.115], n: [-0.10, 0, 0] }],
+    [16.35, { R: [0.110, 0.045, -0.240], Rq: [0.05, 0, 0.35], Rp: [0.6, -1, 0.3], L: [0.130, -0.200, -0.050], Lq: [0.1, 0.1, 0], Lp: [0.7, -0.3, 1], n: [0.06, -0.10, 0.06], b: [0, 0.08, 0], lk: 0.8 }, 'x'],
+    [16.7, { R: [0.110, 0.045, -0.240], Rq: [0.05, 0, 0.35], n: [0.06, -0.10, 0.06], lk: 0.6 }],
+  ],
+  pre(b) {
+    live(b, 16, 1 - win(8.9, 9, 11.9, 12, b));
+    const w = win(2.7, 3, 8.5, 8.75, b) + 0.45 * win(12.8, 13.1, 15.1, 15.4, b), a = b * TAU, side = Math.floor(b + 0.42) % 2 ? 1 : -1;
+    add('h', 1, -0.017 * w * (0.5 + 0.5 * cos(a))); add('n', 0, -0.11 * w * cos(a) - 0.045 * w * cos(a * 2)); add('b', 0, -0.03 * w * cos(a));
+    const sw = win(2.8, 3.2, 8.3, 8.7, b); add('h', 0, 0.020 * sw * sin((b - 2.75) * PI)); add('b', 2, 0.10 * sw * sin((b - 2.6) * PI)); add('n', 2, -0.12 * sw * sin((b - 2.5) * PI)); add('b', 1, 0.10 * sw * sin((b - 2.6) * PI));
+    add('kn', 0, 0.12 * w); add('kn', 1, 0.12 * w * (side > 0 ? 1 : 0.6));
+    const y = win(8.95, 9.05, 11.9, 12.1, b); add('Lf', 1, 0.004 * y * sin(b * 21)); add('b', 2, 0.012 * y * sin(b * 9));    // she is not a statue either
+  },
+  post(b) { fingerTo(1, 0, 0.010, -0.137, win(1.02, 1.26, 1.80, 2.02, b)); },
+  gaze(b) { const u = win(10.0, 10.1, 11.7, 11.9, b); return u > 0.4 ? [b < 10.9 ? -3 : 3, 1.5, -1.6] : null; },
+  face: [[1, 'shush'], [1.9, 'calm'], [2.6, 'smile'], [4, 'bliss'], [8.98, 'terror'], [12.05, 'shush'], [12.7, 'warm'], [13, 'shush'], [15.4, 'calm'], [16.2, 'grin'], [16.9, 'shush']],
+  HR: [[1, 'point'], [1.9, 'cup'], [2.7, 'loose'], [8.95, 'open'], [12.4, 'relax'], [12.8, 'flat'], [15.2, 'cup'], [16.1, 'thumb'], [16.85, 'point']],
+  HL: [[1, 'relax'], [1.9, 'cup'], [2.7, 'loose'], [8.95, 'open'], [12.4, 'relax'], [12.8, 'flat'], [15.2, 'cup'], [16.1, 'relax']],
+};
+
+/* ------------------------------------------------------------------ LALA 4: Discharged! */
+/** The jump: when it leaves the floor, when it lands, how high the hips go (metres above standing). */
+export const AIR = { up: 12.02, down: 14.0, high: 0.43 };
+const pogo = (b) => { const u = b - Math.floor(b); return b >= 17 && b < 21 && u > 0.16 ? 4 * ((u - 0.16) / 0.84) * (1 - (u - 0.16) / 0.84) : 0; };
+MOVES.flip = {
+  beats: 24, bpm: 184,
+  keys: [
+    ...feet({ L: [-0.056, 0, 0.12], R: [0.056, 0, -0.14] }, [['L', 4.35, 4.85, -0.125, -0.030, 0.30, 0.04], ['R', 4.7, 5.0, 0.115, 0.030, -0.35, 0.02, 0, 0], ['R', 9.9, 10.4, 0.060, 0.000, -0.10, 0.04], ['L', 10.3, 10.8, -0.060, 0.000, 0.10, 0.04],
+      ['R', 21.0, 21.45, 0.060, 0.010, -0.20, 0.03], ['L', 22.45, 23.0, 0.020, -0.075, 0.35, 0.05], ['L', 24.15, 24.5, -0.056, 0, 0.12, 0.04], ['R', 24.35, 24.7, 0.056, 0, -0.14, 0.01]]),
+    // the form is stamped on a raised knee
+    [1, { Lf: [-0.055, 0, 0], Lt: [0, 0.12], ku: [0, 0] }], [1.5, { Lf: [-0.050, 0.235, -0.120], Lt: [-0.25, 0.05], ku: [0.7, 0] }], [3.55, { Lf: [-0.050, 0.235, -0.120], Lt: [-0.25, 0.05], ku: [0.7, 0] }], [4.1, { Lf: [-0.055, 0, 0], Lt: [0, 0.12], ku: [0, 0] }],
+    [1, { h: [0.010, -0.012, 0], r: [0, 0, 0], b: [-0.05, 0, 0], n: [0, 0, 0], L: [0.085, -0.060, -0.170], R: [0.110, 0.000, -0.150], Lq: [-0.4, 0.3, 0], Rq: [0.2, 0.2, 0], Lp: [0.8, -0.8, 0.5], Rp: [0.8, -0.6, 0.5], lk: 0, s: [0, 0], kn: [0.14, 0.14] }],
+    [1.55, { h: [0.034, -0.026, 0.010], b: [-0.18, 0, -0.04], n: [-0.24, 0.10, 0], L: [0.055, -0.150, -0.230], Lq: [-0.6, 0.2, 0], R: [0.150, 0.190, -0.130], Rq: [0.4, 0.2, 0], Rp: [1, -0.4, 0.3] }],
+    [2.0, { R: [-0.030, -0.110, -0.225], Rq: [0.9, 0.4, 0], b: [-0.28, 0.10, -0.03], h: [0.034, -0.036, 0.010] }, 'x'], [2.5, { R: [0.100, 0.150, -0.150], Rq: [0.4, 0.2, 0], b: [-0.18, 0, -0.04], h: [0.034, -0.026, 0.010] }],
+    [3.0, { R: [-0.030, -0.110, -0.225], Rq: [0.9, 0.4, 0], b: [-0.30, 0.10, -0.03], h: [0.034, -0.038, 0.010], L: [0.055, -0.150, -0.230] }, 'x'],
+    // the wristband
+    [3.6, { L: [0.020, 0.010, -0.220], Lq: [0.4, 0, 0], R: [-0.045, 0.040, -0.210], Rq: [0.6, 0.3, 0], Rp: [1, -0.4, 0.1], b: [-0.05, 0, 0], n: [-0.18, 0.10, 0], h: [0.006, -0.012, 0] }],
+    [4.0, { R: [0.230, 0.130, -0.110], Rq: [0.2, -0.3, 0], b: [0.08, -0.25, 0], n: [0.14, -0.20, 0], L: [0.080, -0.010, -0.200], Rp: [0.8, -0.7, 0.3] }, 'x'],
+    // a crutch has six strings
+    [4.6, { R: [0.075, -0.035, -0.205], Rq: [0.3, 0.3, 0], L: [0.225, 0.070, -0.140], Lq: [-1.0, 0.3, 0], Lp: [0.7, -1, 0.2], h: [0, -0.040, 0], b: [0.06, -0.10, -0.08], n: [0.10, 0.20, 0], r: [0, -0.10, 0], kn: [0.3, 0.3] }],
+    [8.55, { L: [0.225, 0.070, -0.140], Lq: [-1.0, 0.3, 0], h: [0, -0.040, 0], b: [0.10, -0.10, -0.08], n: [0.10, 0.20, 0], r: [0, -0.10, 0], R: [0.075, -0.035, -0.205], Rq: [0.3, 0.3, 0] }],
+    [8.95, { L: [0.180, -0.020, -0.120], R: [-0.040, -0.030, -0.190], b: [-0.08, 0.35, 0.08], h: [-0.030, -0.060, 0], n: [0, 0.10, 0] }],
+    [9.4, { R: [0.255, 0.180, -0.080], Rq: [0.2, -0.4, 0], Rp: [0.6, -0.9, 0.3], L: [0.140, -0.060, -0.130], Lq: [0.1, 0, 0], b: [0.06, -0.45, -0.10], h: [0.030, -0.012, 0], n: [0.14, -0.20, 0], r: [0, -0.15, 0] }, 'x'],
+    [9.9, { n: [0.16, -0.22, 0], R: [0.250, 0.150, -0.080] }], [10.5, { h: [0, -0.012, 0], r: [0, 0, 0], b: [0.05, 0, 0], n: [0.10, 0, 0], R: [0.180, 0.050, -0.110], L: [0.180, 0.050, -0.110], Rq: [0.6, 0, 0], Lq: [0.6, 0, 0], lk: 0.6 }],
+    // crouch
+    [11.0, { h: [0, 0.004, -0.006], b: [0.05, 0, 0], n: [0.10, 0, 0], R: [0.120, 0.260, -0.140], L: [0.120, 0.260, -0.140], Rp: [0.7, -0.8, 0.3], Lp: [0.7, -0.8, 0.3], lk: 0, kn: [0.14, 0.14] }],
+    [11.62, { h: [0, -0.175, 0.030], r: [-0.34, 0, 0], b: [-0.40, 0, 0], n: [0.35, 0, 0], R: [0.135, -0.170, 0.150], L: [0.135, -0.170, 0.150], Rp: [0.6, 0.2, 1], Lp: [0.6, 0.2, 1], Rq: [0.2, 0, 0], Lq: [0.2, 0, 0] }],
+    [12.02, { h: [0, 0.030, 0], r: [0.12, 0, 0], b: [0.20, 0, 0], n: [0.20, 0, 0], R: [0.100, 0.335, -0.110], L: [0.100, 0.335, -0.110], Rp: [0.6, -1, 0.2], Lp: [0.6, -1, 0.2] }],
+    [12.55, { b: [-0.50, 0, 0], n: [-0.30, 0, 0], r: [0, 0, 0], R: [0.090, -0.175, -0.190], L: [0.090, -0.175, -0.190], Rq: [0.6, 0.6, 0], Lq: [0.6, 0.6, 0], Rp: [1, -0.4, 0.3], Lp: [1, -0.4, 0.3] }], [13.3, { b: [-0.50, 0, 0], n: [-0.20, 0, 0], R: [0.090, -0.175, -0.190], L: [0.090, -0.175, -0.190] }],
+    [13.8, { b: [0.02, 0, 0], h: [0, 0.010, 0], n: [-0.20, 0, 0], R: [0.260, 0.080, -0.060], L: [0.260, 0.080, -0.060] }],
+    [14.0, { h: [0, -0.050, 0], b: [0, 0, 0], r: [0, 0, 0], n: [0.05, 0, 0], kn: [0.45, 0.45] }], [14.22, { h: [0, -0.092, 0], b: [0.06, 0, 0], n: [0.16, 0, 0], R: [0.265, 0.225, -0.030], L: [0.265, 0.225, -0.030], Rq: [-0.6, -0.2, 0], Lq: [-0.6, -0.2, 0], Rp: [0.6, -1, 0.2], Lp: [0.6, -1, 0.2], lk: 0.6 }, 'x'],
+    [14.9, { h: [0, -0.072, 0], b: [0.10, 0, 0], kn: [0.35, 0.35] }], [16.75, { h: [0, -0.072, 0], b: [0.10, 0, 0], n: [0.16, 0, 0], R: [0.265, 0.225, -0.030], L: [0.265, 0.225, -0.030], lk: 0.6, kn: [0.35, 0.35] }],
+    // paper weather
+    [17.0, { h: [0, -0.050, 0], b: [0, 0, 0], n: [0.30, 0, 0], R: [0.110, 0.330, -0.080], L: [0.110, 0.330, -0.080], Rq: [-0.8, 0, 0], Lq: [-0.8, 0, 0], lk: 0, kn: [0.15, 0.15] }],
+    [20.8, { h: [0, -0.050, 0], R: [0.110, 0.330, -0.080], L: [0.110, 0.330, -0.080], n: [0.30, 0, 0], Rq: [-0.8, 0, 0], Lq: [-0.8, 0, 0], b: [0, 0, 0] }],
+    // without looking
+    [21.35, { h: [-0.010, -0.014, 0], R: [0.255, 0.120, -0.050], Rq: [0, 0, 0], Rp: [0.6, -1, 0.3], L: [0.120, 0.150, -0.110], Lq: [-0.5, 0.3, 0], Lp: [0.9, -0.8, 0.1], n: [0.06, 0.70, 0.05], b: [0.04, 0.10, 0.03] }],
+    [21.75, { R: [0.255, 0.060, -0.050], h: [-0.006, -0.026, 0], L: [0.060, 0.240, -0.070], n: [0.08, 0.72, 0.06] }, 'x'], [22.3, { R: [0.255, 0.070, -0.050], h: [-0.010, -0.012, 0], L: [0.075, 0.255, -0.010], Lp: [1, -0.2, 0], n: [0.10, 0.45, 0.06] }],
+    // leans on it; it does not agree
+    [23.0, { h: [0.060, -0.014, 0], r: [0, 0, -0.12], b: [0.03, 0, -0.20], n: [0.06, 0.10, 0.16], R: [0.180, -0.080, -0.030], L: [0.135, -0.140, 0.020], Lp: [1, 0, 0.6], Lq: [0.6, 0.9, 0], lk: 0.8, Rp: [0.8, -0.2, 0.8] }], [23.85, { h: [0.064, -0.016, 0], b: [0.03, 0, -0.22], n: [0.06, 0.10, 0.16], lk: 0.8, r: [0, 0, -0.12], L: [0.135, -0.140, 0.020] }],
+    [24.14, { h: [0.082, -0.115, 0.010], r: [-0.05, 0, -0.26], b: [-0.05, 0, -0.10], n: [0.18, 0, 0.26], L: [0.270, 0.150, -0.080], Lq: [0.6, -0.4, 0], Lp: [0.6, -1, 0.2], lk: 0, kn: [0.4, 0.4], s: [0.02, 0.02] }, 'x'],
+    [24.6, { h: [0.004, -0.014, 0], r: [0, 0, 0], b: [0.06, 0, 0.02], n: [0.14, 0, 0.05], L: [0.140, -0.120, 0.020], Lq: [0.6, 0.6, 0], Lp: [1, 0, 0.6], R: [0.150, -0.110, -0.110], s: [0, 0], kn: [0.14, 0.14], lk: 0.5 }],
+  ],
+  pre(b) {
+    live(b, 24, 0.6);
+    const w = win(4.7, 5, 8.5, 8.8, b), u = b - Math.floor(b), down = u < 0.35 ? 1 - Math.pow(1 - u / 0.35, 2) : 1 - ss(0.35, 1, u);      // big strums, one a beat
+    add('R', 1, -0.180 * w * down); add('R', 0, -0.045 * w * down); add('n', 0, -0.32 * w * down + 0.14 * w); add('h', 1, -0.022 * w * down); add('b', 0, -0.10 * w * down); add('L', 2, 0.02 * w * Math.floor(b % 2));
+    if (b > AIR.up && b < AIR.down) {                                                           // in the air: a true parabola, knees to the chest
+      const v = (b - AIR.up) / (AIR.down - AIR.up), y = mix(0.030, -0.050, v) + AIR.high / C.k * 4 * v * (1 - v) * 1.0, tuck = win(12.1, 12.5, 13.35, 13.95, b);
+      V[hY] = y;
+      for (const [S, s] of [['L', -1], ['R', 1]]) { V[O[S + 'f']] = s * mix(mix(0.060, 0.170, ss(13.3, 14, b)), 0.055, tuck); V[O[S + 'f'] + 1] = Math.max(0, y + mix(-0.030, 0.265, tuck) * (1 - ss(13.7, 14, b))); V[O[S + 'f'] + 2] = -0.100 * tuck; V[O[S + 't']] = -0.7 * (1 - ss(13.7, 14, b)); V[O[S + 't'] + 1] = -s * mix(0.12, 0.45, ss(13.3, 14, b)); }
+      V[O.ku] = V[O.ku + 1] = 1.2 * tuck;
+    } else if (b >= AIR.down && b < 17) { V[O.Lf] = -0.170; V[O.Rf] = 0.170; V[O.Lt + 1] = 0.45; V[O.Rt + 1] = -0.45; for (const S of ['Lf', 'Rf']) { V[O[S] + 1] = 0; V[O[S] + 2] = 0; } V[O.Lt] = V[O.Rt] = 0; }
+    else if (b >= 17 && b < 21.2) {                                                             // four jumps, feet together
+      const p = pogo(b), n = ss(17.16, 17.6, b), w = win(17, 17.35, 20.8, 21.2, b), e = ss(20.25, 20.8, b), v = b - Math.floor(b), c = v < 0.16 ? sin(v / 0.16 * PI) : 0;
+      V[O.Lf] = mix(mix(-0.170, -0.045, n), -0.060, e); V[O.Rf] = mix(mix(0.170, 0.045, n), 0.060, e); V[O.Lf + 1] = V[O.Rf + 1] = 0.075 * p; V[O.Lf + 2] = V[O.Rf + 2] = 0;
+      V[O.Lt] = V[O.Rt] = -0.5 * Math.min(1, p * 2); V[O.Lt + 1] = mix(0.45, 0.08, n); V[O.Rt + 1] = mix(-0.45, -0.08, n);
+      add('h', 1, 0.095 * p - 0.035 * c); add('R', 1, -0.10 * (1 - p) * w); add('L', 1, -0.10 * (1 - p) * w); add('b', 2, 0.10 * (Math.floor(b) % 2 ? 1 : -1) * p); add('n', 2, 0.12 * (Math.floor(b) % 2 ? 1 : -1) * p);
+    }
+    if (b > 10.8 && b < AIR.up) { const u2 = ss(11.7, 12.0, b); V[O.Lt] -= 0.75 * u2; V[O.Rt] -= 0.75 * u2; }
+  },
+  post(b) {
+    if (b > 12.05 && b < 13.95) { const u = (b - 12.05) / 1.9; rigid(0, TAU * (0.35 * u + 0.65 * u * u * (3 - 2 * u)), 0, W[A.HP + 1] + 0.10, W[A.HP + 2]); }
+    crutchAt(b, crutch);
+    if (crutch.hold > 0) grip(1, crutch.gx, crutch.gy, crutch.gz, crutch.ux, crutch.uy, crutch.uz, crutch.hold, 0.8, -0.3, 0.7);
+  },
+  face: [[1, 'calm'], [2, 'strain'], [3.4, 'calm'], [4.0, 'grin'], [5, 'yell'], [9, 'grin'], [11.2, 'strain'], [14.1, 'grin'], [17, 'yell'], [21, 'smug'], [22.9, 'grin'], [24.05, 'terror'], [24.55, 'smug']],
+  HR: [[1, 'grip'], [3.3, 'pinch'], [4.1, 'open'], [4.7, 'pinch'], [8.8, 'grip'], [9.4, 'open'], [11.5, 'fist'], [13.9, 'open'], [17, 'fist'], [21, 'open'], [21.7, 'grip']],
+  HL: [[1, 'pinch'], [3.5, 'loose'], [4.5, 'claw'], [9.2, 'open'], [11.5, 'fist'], [13.9, 'open'], [17, 'fist'], [21, 'claw'], [22.6, 'fist'], [24, 'open'], [24.5, 'fist']],
+};
+/** The crutch while it stands on the floor and she leans on it: foot, direction, grip point (metres). */
+const crutch = {};
+export function crutchAt(b, o) {
+  const slip = b > 24 ? ss(23.98, 24.14, b) * (1 - ss(24.25, 24.6, b)) : 0;
+  const w = ss(22.3, 22.9, b), fx = mix(0.50, 0.42, w) + 0.22 * slip, fz = -0.06, tx = mix(0.44, 0.30, w) - 0.02 * slip, ty = mix(1.25, 1.12, w) - 0.10 * slip;
+  const dx = tx - fx, dy = ty - 0.02, l = Math.hypot(dx, dy);
+  o.fx = fx; o.fy = 0.02; o.fz = fz; o.ux = dx / l; o.uy = dy / l; o.uz = 0; o.gx = fx + dx / l * 0.80; o.gy = 0.02 + dy / l * 0.80; o.gz = fz;
+  o.hold = win(22.25, 22.7, 24.7, 24.95, b);
+  return o;
+}
+
+/* ------------------------------------------------------------------ LALA 5: Second Shadow */
+const bump = (x, w) => { const u = abs(x) / w; return u >= 1 ? 0 : (1 - u * u) ** 2; };
+const DOWN = [0.140, -0.215, -0.050];
+MOVES.shadow = {
+  beats: 16, bpm: 130,
+  keys: [
+    ...feet({ L: [-0.078, 0, 0.18], R: [0.078, 0, -0.18] }, [['R', 13.0, 13.4, 0.150, -0.020, -0.45, 0.05], ['R', 13.75, 14.05, 0.078, 0, -0.18, 0.04], ['L', 14.0, 14.4, -0.150, -0.020, 0.45, 0.05], ['L', 14.75, 15.05, -0.078, 0, 0.18, 0.04]]),
+    [9.55, { Lf: [-0.078, 0, 0], Lt: [0, 0.18], ku: [0, 0] }], [10.0, { Lf: [-0.090, 0.110, -0.050], Lt: [-0.25, 0.20], ku: [0.4, 0] }], [11.5, { Lf: [-0.090, 0.110, -0.050], Lt: [-0.25, 0.20], ku: [0.4, 0] }], [11.9, { Lf: [-0.078, 0, 0], Lt: [0, 0.18], ku: [0, 0] }],
+    [1, { h: [0, -0.022, 0], r: [0, 0, 0], b: [0, 0, 0], n: [0.02, 0, 0], L: DOWN, R: DOWN, Lq: [0.3, 0.1, 0], Rq: [0.3, 0.1, 0], Lp: [0.8, -0.3, 1], Rp: [0.8, -0.3, 1], lk: 0, s: [0, 0], kn: [0.2, 0.2] }],
+    [4.6, { L: DOWN, R: DOWN, Lq: [0.3, 0.1, 0], Rq: [0.3, 0.1, 0], Lp: [0.8, -0.3, 1], Rp: [0.8, -0.3, 1] }],
+    [5.1, { L: [0.305, 0.075, -0.040], R: [0.305, 0.075, -0.040], Lq: [1.3, 0, 0], Rq: [1.3, 0, 0], Lp: [0.1, -1, 0.6], Rp: [0.1, -1, 0.6], n: [0.02, 0.55, 0] }], [6.8, { n: [0.04, 0, 0] }],
+    [8.6, { L: [0.305, 0.075, -0.040], R: [0.305, 0.075, -0.040], Lq: [1.3, 0, 0], Rq: [1.3, 0, 0], n: [0.02, -0.55, 0], Lp: [0.1, -1, 0.6], Rp: [0.1, -1, 0.6] }],
+    // it did not stop
+    [9.02, { L: [0.165, -0.200, -0.060], R: [0.165, -0.200, -0.060], Lp: [0.8, -0.3, 1], Rp: [0.8, -0.3, 1], n: [-0.10, 0, 0], h: [0, -0.012, 0] }, 'x'],
+    [9.4, { n: [-0.62, 0, 0], b: [-0.12, 0, 0], L: [0.165, -0.185, -0.060], R: [0.165, -0.185, -0.060], Lq: [0.9, -0.4, 0], Rq: [0.9, -0.4, 0] }],
+    [10.0, { h: [0.040, -0.016, 0], r: [0, 0, -0.05], b: [-0.14, 0, -0.06], n: [-0.62, 0, 0.08], L: [0.215, -0.120, -0.070], R: [0.215, -0.120, -0.070] }], [11.5, { h: [0.040, -0.016, 0], r: [0, 0, -0.05], b: [-0.14, 0, -0.06], n: [-0.62, 0.02, 0.10], L: [0.215, -0.120, -0.070], R: [0.215, -0.120, -0.070] }],
+    [11.75, { h: [0, -0.012, 0], r: [0, 0, 0], b: [-0.02, -0.15, 0], R: [0.120, 0.080, -0.130], Rq: [0.3, 0.2, 0], Rp: [0.9, -0.6, 0.3], n: [-0.40, 0, 0] }],
+    [12.0, { h: [0, -0.034, -0.010], b: [-0.22, 0.22, 0], R: [0.050, -0.070, -0.265], Rq: [0.6, 0, 0], Rp: [0.8, -0.4, 0.5], n: [-0.42, -0.05, 0.05], L: [0.140, -0.150, 0.010], Lq: [0.6, 0.8, 0], Lp: [1, 0, 0.6] }, 'x'],
+    [12.7, { b: [-0.22, 0.22, 0], R: [0.050, -0.070, -0.265], n: [-0.42, -0.05, 0.05], h: [0, -0.034, -0.010] }],
+    // the dance-off
+    [13.0, { h: [0.010, -0.060, 0], b: [0.02, 0, 0], n: [-0.16, 0, 0], R: [0.215, 0.085, -0.100], L: [0.080, -0.060, -0.170], Rq: [0.6, 0, 0], Lq: [0.6, 0.2, 0], Rp: [0.9, -0.6, 0.3], Lp: [0.9, -0.6, 0.3], kn: [0.3, 0.3] }],
+    [13.4, { h: [0.055, -0.075, 0], b: [0, 0, -0.20], n: [-0.12, -0.25, 0.15], R: [0.300, 0.120, -0.060], L: [0.040, 0.060, -0.180] }, 'x'],
+    [13.9, { h: [0, -0.030, 0], b: [0, 0, 0], n: [-0.16, 0, 0], L: [0.215, 0.085, -0.100], R: [0.080, -0.060, -0.170] }], [14.4, { h: [-0.055, -0.075, 0], b: [0, 0, 0.20], n: [-0.12, 0.25, -0.15], L: [0.300, 0.120, -0.060], R: [0.040, 0.060, -0.180] }, 'x'],
+    [14.85, { h: [0, -0.030, 0], b: [0.04, 0, 0], L: [0.120, -0.050, -0.150], R: [0.120, -0.050, -0.150], n: [-0.10, 0, 0] }],
+    [15.15, { L: [0.140, 0.290, -0.090], R: [0.140, 0.290, -0.090], Rq: [-0.8, 0, 0], Lq: [-0.8, 0, 0], Rp: [0.9, -0.6, 0.1], Lp: [0.9, -0.6, 0.1], h: [0, 0.004, 0], b: [0.10, 0, 0], n: [0.10, 0, 0] }, 'x'],
+    [15.5, { L: [0.190, 0.040, -0.170], R: [0.190, 0.040, -0.170], h: [0, -0.050, 0], n: [-0.10, 0, 0] }], [15.75, { h: [0, -0.014, 0], b: [0.02, 0, 0] }],
+    [16.15, { h: [0, -0.024, 0.040], r: [-0.30, 0, 0], b: [-0.40, 0, 0], n: [-0.18, 0, 0], R: [0.010, -0.020, -0.140], Rq: [0.4, 0.4, 0], Rp: [1, -0.4, 0], L: [0.235, -0.060, 0.060], Lq: [-0.8, 0, 0], Lp: [0.6, -0.8, 0.5], kn: [0.2, 0.2] }],
+    [16.45, { h: [0, -0.024, 0.040], r: [-0.30, 0, 0], b: [-0.40, 0, 0], n: [-0.18, 0, 0], R: [0.010, -0.020, -0.140], L: [0.235, -0.060, 0.060] }],
+  ],
+  pre(b) {
+    live(b, 16, 0.6);
+    if (b < 5) {                                                  // the shoulders: one, the other
+      const n = Math.floor(b), u = b - n, e = Math.min(1, u * 6) * Math.exp(-Math.max(0, u - 0.17) * 4.2) * (1 - ss(0.75, 1, u)), s = n % 2 ? 0 : 1, d = s ? -1 : 1;
+      add('s', s, 0.036 * e); add('s', 1 - s, -0.016 * e); add('b', 2, d * -0.13 * e); add('h', 0, d * 0.022 * e); add('h', 1, -0.012 * e); add('n', 2, d * 0.14 * e); add(s ? 'R' : 'L', 1, 0.030 * e); add(s ? 'R' : 'L', 0, 0.02 * e); add('kn', s, 0.2 * e);
+    }
+    const w = win(4.9, 5.2, 8.5, 8.9, b);
+    if (w > 0) {                                                  // a wave through both arms, from one hand's fingers to the other's
+      const x = mix(-1.25, 1.25, (b - 5.05) / 3.5) * w;
+      for (const [S, s] of [['L', -1], ['R', 1]]) {
+        const h = bump(x - s * 1.0, 0.42), e = bump(x - s * 0.66, 0.42), t = bump(x - s * 0.34, 0.42);
+        add(S, 1, w * (0.085 * h - 0.060 * e + 0.02 * t)); add(S, 0, -0.055 * w * e); add(S + 'q', 1, w * (0.75 * h - 0.75 * e)); V[O[S + 'p'] + 1] += 2.6 * e * w; add('s', s < 0 ? 0 : 1, 0.034 * t * w);
+      }
+      const c = bump(x, 0.42); add('b', 0, 0.14 * c * w); add('h', 1, 0.012 * c * w - 0.012 * w); add('h', 0, -0.020 * x * w); add('b', 2, 0.10 * x * w);
+    }
+  },
+  face: [[1, 'smug'], [5, 'bliss'], [8.8, 'smile'], [9.3, 'brow'], [10.2, 'worry'], [12, 'stern'], [13, 'grin'], [16, 'smile'], [16.6, 'smug']],
+  HR: [[1, 'loose'], [4.8, 'flat'], [8.9, 'open'], [11.8, 'point'], [12.9, 'open'], [15.9, 'flat'], [16.7, 'loose']],
+  HL: [[1, 'loose'], [4.8, 'flat'], [8.9, 'open'], [11.8, 'fist'], [12.9, 'open'], [15.9, 'open'], [16.7, 'loose']],
+};
+/** Which moment of the dance the shadow is in at beat b, and whether it does it the other way round. */
+export function shadeAt(b, o) {
+  o.mirror = false; o.bow = 0; o.b = b;
+  if (b < 5) o.b = b - 0.25;
+  else if (b < 9.2) { o.mirror = true; }                              // waves back from the other side
+  else if (b < 10.3) { o.b = b < 9.9 ? Math.min(8.6, b - 0.9) : mix(8.6, 9.6, (b - 9.9) / 0.4); o.mirror = true; }     // stops a beat late
+  else if (b < 11.9) { o.b = b - 0.25; o.mirror = true; }             // lifts the other foot
+  else if (b < 13) { o.b = b - 0.15; }                                // points back
+  else if (b < 16) { o.b = Math.max(12.85, b - 0.5); o.mirror = b > 13.5 && false; }
+  else { o.b = b - 0.12; o.bow = ss(15.95, 16.3, b) * (1 - ss(16.55, 16.95, b)); }
+  if (o.b < 1) o.b += 16;
+  return o;
+}
+const shade = {}, swap = [];
+function mirrorV() {
+  const sw = (a, b, n) => { for (let i = 0; i < n; i++) { const x = V[O[a] + i]; V[O[a] + i] = V[O[b] + i]; V[O[b] + i] = x; } };
+  for (const n of ['', 'q', 'p', 'f', 't']) sw('L' + n, 'R' + n, 3);
+  for (const n of ['s', 'kn', 'ku']) { const x = V[O[n]]; V[O[n]] = V[O[n] + 1]; V[O[n] + 1] = x; }
+  for (const i of [O.h, O.r + 1, O.r + 2, O.b + 1, O.b + 2, O.n + 1, O.n + 2, O.g, O.g + 1, O.Lf, O.Rf, O.Lt + 1, O.Rt + 1]) V[i] = -V[i];
+}
+
+/* ============================================================================================ registration */
+
+for (const id in MOVES) { const m = MOVES[id]; m.id = id; m.spb = 60 / m.bpm; m.curves = null; }
+
+/** Channels of move m at beat b (1 .. beats + 1) into V. */
+function channels(m, b) {
+  if (!m.curves) m.curves = compile(m.keys, m.beats);
+  for (let i = 0; i < NC; i++) {
+    const q = m.curves[i];
+    if (!q) { V[i] = DEF[i]; continue; }
+    let t = b - LAG[i] / m.spb;
+    if (t < 1) t = q.T[0] <= 1 - 1e-6 || q.T.length === 1 ? t : 1;
+    V[i] = at(q, t, m.spb);
+  }
+  if (m.pre) m.pre(b, m.spb);
+}
+function pose(m, t) {
+  W = P.W; C = P.C;
+  const len = m.beats * m.spb; t = ((t % len) + len) % len;
+  const b = 1 + t / m.spb;
+  channels(m, b);
+  write();
+  if (m.post) m.post(b, m.spb);
+  joints(b);
+}
+/** For registerAnims (characters.js). `em_shade` is the shadow of `em_shadow`. */
+export function makeMoves(p) {
+  P = p; A = p.at;
+  const out = {};
+  for (const id in MOVES) out['em_' + id] = { fn: (t) => pose(MOVES[id], t) };
+  out.em_shade = { fn: (t) => {
+    const m = MOVES.shadow, len = m.beats * m.spb, keepJ = J.b;
+    W = P.W; C = P.C;
+    const s = shadeAt(1 + (((t % len) + len) % len) / m.spb, shade);
+    channels(m, s.b);
+    if (s.mirror) mirrorV();
+    if (s.bow) { add('b', 0, -0.35 * s.bow); add('r', 0, -0.35 * s.bow); add('n', 0, -0.2 * s.bow); }
+    write(); J.b = keepJ;
+  } };
+  return out;
+}
+/** Seconds into the move → beat (1-based). */
+export const beatOf = (id, t) => { const m = MOVES[id], len = m.beats * m.spb; return 1 + (((t % len) + len) % len) / m.spb; };
+/** The last entry of a [[beat, value]] track at beat b. */
+export function track(list, b) { let v = list[0][1]; for (let i = 0; i < list.length; i++) if (list[i][0] <= b) v = list[i][1]; return v; }
+/** How far the shoulders are lifted right now, metres [left, right]. */
+export const shrug = (i) => J.V[O.s + i] * J.k;

@@ -1377,7 +1377,7 @@ export function initStory() {
     // whose sleeves these are, and clean hands
     if (p && p.hands) safe(() => {
       const slot = ctx.duo ? ctx.slot || 0 : 0, c = CAST[slot > 0 ? 'casey_' + slot : 'casey'] || CAST.casey;
-      p.hands.sleeve(c ? c.scrubs ?? null : null); p.hands.blood(0); p.hands.tremble(0); p.hands.pose('L', null); p.hands.pose('R', null);
+      p.hands.sleeve(c ? c.scrubs ?? null : null); if (G.who) G.who.dress(slot); p.hands.blood(0); p.hands.tremble(0); p.hands.pose('L', null); p.hands.pose('R', null);
     });
 
     (async () => {

@@ -1,0 +1,298 @@
+// whoscreen.js — "Who's on shift?": choosing the body you wear (CONTRACT7 §2). Everybody in the story still says Casey.
+//
+//   initWho()                    makes G.who and the little stage (a dark floor far outside the ward); loads no body
+//   G.who.open({ from, onPick }) from 'menu' | 'start' (after "Clock in": resolves the choice) | 'lobby'; → Promise<ch | null>
+//   G.who.current()              'casey' | 'tendha' | 'lala'; it does not change in the middle of a night
+//   G.who.set(ch)                keeps the choice (settings, at once), tells the lobby, fetches the body
+//   G.who.camera(cam, dt)        main.js, title state: true while the chooser has the camera
+//   G.who.dress(slot)            story.js, as a night starts: the first-person sleeves
+//
+// The preview is the game's own picture: the menu's camera goes to the stage, two partner lamps and the torch (all there
+// since boot, dark in the menu) are lent to it, and one live body stands in the open card.
+
+import { THREE, G, events, saveSettings, clamp } from './core.js';
+import { makeCastCharacter } from './cast.js';
+import { castKey, preloadAvatar, dressHands, LOOKS } from './avatars.js';
+import { CHARACTERS, emotesOf, emoteById, loopSeconds, tuneSeconds } from './emotedata.js';
+
+const STAGE = new THREE.Vector3(40, 0, -140);             // further off than any room is drawn
+const CARD = {
+  casey: { name: 'CASEY', line: 'Orderly. Tired. You, normally.', does: ['Walks', 'Runs', 'Carries on'] },
+  tendha: { name: 'TENDHA', line: 'Runs the night like a hotel.' },
+  lala: { name: 'LALA', line: 'Has never once walked to an emergency.' },
+};
+const HEIGHT = { casey: 1.75, tendha: LOOKS.tendha.height, lala: LOOKS.lala.height };
+const TALL = 2.2;                                         // m of picture for the body: a hand over the tallest head
+const TURN = 0.35, IDLE = 4, WALK = 4, FILL = 0.16;
+const known = (ch) => (CHARACTERS.includes(ch) ? ch : 'casey');
+const now = () => performance.now() / 1000;
+
+export function initWho() {
+  let el = null, scr = null, kit = null, cards = [], opened = null, at = 0, open_ = false, latched = null, dressed = false;
+  let stage = null, body = null, bodyKey = '', bodyAt = 0, act = null, actT = 0, yaw = 0, dragging = false, playing = null, startEmote, tapped = null;
+  let shift = null;
+
+  /* ------------------------------------------------------------ the choice */
+
+  const current = () => known(latched || G.settings.character);
+  function set(ch) {
+    ch = known(ch);
+    const changed = ch !== G.settings.character;
+    G.settings.character = ch;
+    G.settings.characterAsked = true;
+    saveSettings();
+    if (ch !== 'casey') preloadAvatar(ch, 2);
+    if (changed) { events.emit('character', { ch }); if (G.net && G.net.look) G.net.look(ch); }
+  }
+  function dress(slot = 0) {
+    const ch = current(), p = G.player;
+    if (!p || !p.hands || (ch === 'casey' && !dressed)) return;             // (Casey's own sleeves are story.js's business, as ever)
+    dressed = ch !== 'casey';
+    try { dressHands(p.hands, ch, slot); } catch (err) { console.warn('[who] hands', err); }
+  }
+  events.on('night:start', () => { latched = known(G.settings.character); });
+  events.on('night:stop', () => { latched = null; });
+  events.on('state', (e) => {
+    if (!e || e.state !== 'menu') return;
+    latched = null;
+    const ch = known(G.settings.character);
+    if (ch !== 'casey') setTimeout(() => { if (known(G.settings.character) === ch) preloadAvatar(ch, 1); }, 1500);
+  });
+
+  /* ------------------------------------------------------------- the stage */
+
+  function buildStage() {
+    if (stage) return;
+    const low = G.assets && G.assets.tier === 'low', o = { color: 0x23241f };
+    const mat = low ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial({ ...o, roughness: 0.9, metalness: 0 });
+    const geo = new THREE.CircleGeometry(7, 40); geo.rotateX(-Math.PI / 2);
+    const floor = new THREE.Mesh(geo, mat);
+    floor.receiveShadow = true;
+    floor.position.copy(STAGE);
+    floor.visible = false;
+    floor.name = 'who:floor';
+    G.scene.add(floor);
+    if (G.warmupSet) { const w = new THREE.Mesh(geo, mat); w.receiveShadow = true; G.warmupSet.add(w); }
+    stage = { floor };
+  }
+  buildStage();
+
+  function wear(ch) {
+    const key = castKey(ch, 0);
+    if (!body) {
+      try { body = makeCastCharacter(key); } catch (err) { console.warn('[who] no body', err); body = null; return; }
+      body.group.name = 'who:body';
+      body.group.position.copy(STAGE);
+      G.scene.add(body.group);
+    }
+    if (bodyKey === key) return;
+    stopAct(0); stepTail(0);
+    bodyKey = key; bodyAt = now(); body._slot = undefined; body.group.visible = false;
+    try { preloadAvatar(ch, 3); body.wearSlot(0, ch); if (body._armband) body._armband.visible = false; } catch (err) { console.warn('[who]', err); }
+    act = null; tapped = null; yaw = -0.6;
+  }
+  function ready() {
+    if (!body) return false;
+    const j = body._dressJob, B = body.body;
+    return !!(B && B.data && (!j || B.data.file === j.file)) || now() - bodyAt > 6;
+  }
+  const tail = [];                                                          // over, but its props are still going
+  function stopAct(fade = 0.2) { if (playing) { try { playing.stop(fade); if (!playing.done) tail.push(playing); } catch { /* gone */ } playing = null; } }
+  function stepTail(dt) { for (let i = tail.length; i--;) { try { if (dt) tail[i].update(dt); else tail[i].stop(0); } catch { tail[i].done = true; } if (tail[i].done || !dt) tail.splice(i, 1); } }
+  function start(id, music) {
+    stopAct();
+    if (startEmote === undefined) { startEmote = null; import('./emotes.js').then((m) => { startEmote = m.startEmote || null; }, () => {}); }
+    if (!startEmote || !body) return false;
+    try { playing = startEmote(body, id, { t0: now() + 0.05, local: false, preview: true, music: !!music }); } catch (err) { console.warn('[who] emote', err); playing = null; }
+    return !!playing;
+  }
+  /** 4 s standing, 4 s walking, then the first emote, round and round; a tapped emote comes at once, with its tune. */
+  function stepAct(dt) {
+    const ch = CHARACTERS[at], list = emotesOf(ch);
+    actT -= dt;
+    if (act === null || actT <= 0) {
+      if (act === 'emote') stopAct();
+      act = act === null || act === 'emote' || (act === 'run' && !list.length) ? 'idle' : act === 'idle' ? 'walk' : list.length ? 'emote' : 'run';
+      tapped = null; paint();
+      if (act === 'emote') { if (start(list[0].id, false)) { actT = loopSeconds(list[0]); } else { act = 'idle'; actT = IDLE; } }
+      if (act === 'idle') { body.setAnim('idle', { fade: 0.35 }); actT = IDLE; }
+      if (act === 'walk') { body.setAnim('walk', { fade: 0.35, speed: 1 }); actT = WALK; }
+      if (act === 'run') { body.setAnim('run', { fade: 0.35, speed: 1 }); actT = 3; }
+    }
+    if (playing) { try { playing.update(dt); if (playing.done) { playing = null; actT = 0; } } catch (err) { console.warn('[who]', err); playing = null; actT = 0; } }
+  }
+  function tap(id) {
+    const e = emoteById(id);
+    if (!e) return;
+    if (tapped === id) { actT = 0; act = 'emote'; return; }                  // again: enough of it
+    if (!start(id, true)) return;
+    tapped = id; act = 'emote'; actT = tuneSeconds(e); yaw = 0; paint();
+  }
+
+  function lights(on) {
+    const T = G.player && G.player.torch, A = G.scene.getObjectByName('remote_torch'), B = G.scene.getObjectByName('remote_torch_2');
+    const put = (L, x, y, z, tx, ty, tz, i) => { if (!L) return; L.intensity = on ? i : 0; if (!on) return; L.position.set(STAGE.x + x, y, STAGE.z + z); L.target.position.set(STAGE.x + tx, ty, STAGE.z + tz); L.target.updateMatrixWorld(); L.updateMatrixWorld(); };
+    put(T, -1.5, 2.7, 3.6, 0, 0.75, 0, 135);           // the key, from the front left (it throws the shadow, where shadows are)
+    put(A, 2.9, 2.3, -2.3, 0, 1.0, 0, 150);             // a rim from behind
+    put(B, -2.7, 2.0, -2.5, 0, 1.0, 0, 95);
+  }
+
+  function camera(cam, dt) {
+    if (!open_ || !body) return false;
+    dt = Math.min(dt || 0, 0.1);
+    // the body stands where the open card leaves room for it: a shifted lens, not a turned head, so nobody is skewed
+    const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight), r = cards[at].room.getBoundingClientRect();
+    const h = Math.max(60, r.height), cx = r.left + r.width / 2, foot = r.bottom;
+    const zoom = 2, half = Math.tan(((cam.fov || 68) * Math.PI) / 360) / zoom;
+    const need = Math.max(TALL, (1.25 * h) / Math.max(60, r.width));             // a narrow card: further off, so that arms fit
+    const D = (need / (2 * half)) * (H / h);
+    const pxm = h / need;                                                   // pixels per metre at the body
+    const eyeY = 1.2;
+    cam.position.set(STAGE.x, eyeY, STAGE.z + D);
+    cam.rotation.set(0, 0, 0, 'YXZ');
+    const x = Math.round(W / 2 - cx), y = Math.round(H / 2 - (foot - 0.055 * h - eyeY * pxm));
+    const key = W + ',' + H + ',' + x + ',' + y;
+    if (shift !== key) { shift = key; cam.zoom = zoom; cam.setViewOffset(W, H, x, y, W, H); }
+    stage.floor.visible = true;
+    if (cards[at].fade < 1) cards[at].fade = Math.min(1, cards[at].fade + dt * 3);
+    if (!dragging) yaw += TURN * dt * (tapped ? 0 : 1);
+    const ok = ready();
+    body.group.visible = ok;
+    for (let i = 0; i < cards.length; i++) cards[i].el.classList.toggle('is-loading', i === at && !ok);
+    body.group.rotation.set(0, Math.PI + yaw, 0);                             // (a body looks along -z: the picture is taken from +z)
+    if (ok) stepAct(dt);
+    stepTail(dt);
+    body.update(Math.max(dt, 1e-3));
+    if (body.body) for (const m of body.body.mats) if (m.emissiveMap && m.emissive.r !== FILL) m.emissive.setScalar(FILL);      // (its own materials, and gone with it)
+    lights(true);
+    return true;
+  }
+  function leaveStage() {
+    open_ = false; stopAct(0); stepTail(0);
+    lights(false);
+    stage.floor.visible = false;
+    if (body) { const b = body; body = null; bodyKey = ''; try { b.group.removeFromParent(); b.dispose(); } catch (err) { console.warn('[who]', err); } }
+    const cam = G.camera;
+    if (cam && shift !== null) { shift = null; cam.clearViewOffset(); cam.zoom = 1; cam.updateProjectionMatrix(); }
+  }
+
+  /* ------------------------------------------------------------ the screen */
+
+  function build() {
+    if (el) return true;
+    kit = G.hud && G.hud.kit;
+    if (!kit) return false;
+    const { h, add, navItem, makeScreen } = kit;
+    el = h('div', 'dg-who');
+    const head = h('div', 'dg-who__head');
+    add(head, h('h2', 'dg-h', 'Who\u2019s on shift?'), navItem('Back', () => done(null), 'dg-item--back'));
+    const row = h('div', 'dg-who__cards');
+    cards = CHARACTERS.map((ch, i) => {
+      const c = CARD[ch], card = h('section', 'dg-who__card');
+      card.dataset.ch = ch;
+      const room = h('div', 'dg-who__room'), text = h('div', 'dg-who__text');
+      room.dataset.noscroll = '';
+      add(text, h('h3', 'dg-who__name', c.name), h('p', 'dg-who__line', c.line));
+      const em = h('div', 'dg-who__emotes');
+      const btn = {};
+      const list = emotesOf(ch);
+      if (list.length) for (const e of list) { const b = navItem(e.name, () => tap(e.id), 'dg-who__emote'); btn[e.id] = b; em.appendChild(b); }
+      else em.appendChild(h('p', 'dg-who__none', 'No emotes. There is a job to do.'));
+      const take = navItem('Choose ' + c.name, () => done(ch), 'dg-item--inline dg-who__take');
+      add(text, em, take);
+      const small = h('div', 'dg-who__small');
+      small.innerHTML = FIGURE[ch];
+      add(card, room, small, text);
+      card.addEventListener('click', () => { if (i !== at) { kit.sfx('ui_click'); turn(i - at); } });
+      drag(room);
+      row.appendChild(card);
+      return { ch, el: card, room, take, btn, fade: 0 };
+    });
+    const foot = h('div', 'dg-who__foot');
+    const prev = h('div', 'dg-who__arrow is-prev'), next = h('div', 'dg-who__arrow is-next');
+    for (const [b, d, label] of [[prev, -1, 'Previous'], [next, 1, 'Next']]) { b.setAttribute('role', 'button'); b.setAttribute('aria-label', label); b.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + (d < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7') + '"/></svg>'; b.addEventListener('click', (e) => { e.stopPropagation(); kit.sfx('ui_click'); turn(d); }); }
+    const dots = h('div', 'dg-who__dots');
+    for (const ch of CHARACTERS) dots.appendChild(h('i'));
+    add(foot, prev, dots, next, h('p', 'dg-who__note', 'Only the look changes. Everyone on the ward will still call you Casey.'));
+    add(el, head, row, foot);
+    swipe(row);
+    scr = makeScreen('who', el, {
+      back: () => done(null),
+      initial: () => cards[at].take,
+      onKey: (action) => { if (action === 'left' || action === 'right') { turn(action === 'left' ? -1 : 1); return true; } return false; },
+    });
+    kit.mount(el);
+    return true;
+  }
+  function paint() {
+    if (!el) return;
+    cards.forEach((c, i) => {
+      c.el.classList.toggle('is-open', i === at);
+      for (const id in c.btn) c.btn[id].classList.toggle('is-playing', tapped === id);
+      c.take.classList.toggle('is-now', CHARACTERS[i] === G.settings.character && !(opened && opened.from === 'start'));
+      c.take.querySelector('.dg-item__label').textContent = (opened && opened.from === 'start' ? 'Clock in as ' : 'Choose ') + CARD[CHARACTERS[i]].name;
+    });
+    el.querySelectorAll('.dg-who__dots i').forEach((d, i) => d.classList.toggle('is-on', i === at));
+  }
+  function turn(d) {
+    const next = clamp(at + d, 0, CHARACTERS.length - 1);
+    if (next === at) return;
+    at = next; tapped = null; cards[at].fade = 0;
+    wear(CHARACTERS[at]); paint();
+    kit.select(scr, cards[at].take, false);
+  }
+  function drag(room) {
+    let id = null, x = 0;
+    room.addEventListener('pointerdown', (e) => { id = e.pointerId; x = e.clientX; dragging = true; try { room.setPointerCapture(id); } catch { /* fine */ } });
+    room.addEventListener('pointermove', (e) => { if (e.pointerId !== id) return; yaw += (e.clientX - x) * 0.011; x = e.clientX; });
+    const end = (e) => { if (e.pointerId === id) { id = null; dragging = false; } };
+    room.addEventListener('pointerup', end); room.addEventListener('pointercancel', end);
+  }
+  function swipe(row) {
+    let id = null, x = 0, y = 0;
+    row.addEventListener('pointerdown', (e) => { if (e.target.closest && e.target.closest('.dg-who__room')) return; id = e.pointerId; x = e.clientX; y = e.clientY; });
+    row.addEventListener('pointerup', (e) => { if (e.pointerId !== id) return; id = null; const dx = e.clientX - x; if (Math.abs(dx) > 46 && Math.abs(dx) > 1.6 * Math.abs(e.clientY - y)) turn(dx < 0 ? 1 : -1); });
+    row.addEventListener('pointercancel', () => { id = null; });
+  }
+
+  /** → Promise: the choice, or null (Back). */
+  function open({ from = 'menu', onPick = null } = {}) {
+    if (!build() || G.state !== 'menu') return Promise.resolve(from === 'start' ? current() : null);
+    if (open_) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      opened = { from, onPick, resolve };
+      at = Math.max(0, CHARACTERS.indexOf(known(G.settings.character)));
+      open_ = true;
+      startEmote === undefined && import('./emotes.js').then((m) => { startEmote = m.startEmote || null; }, () => { startEmote = null; });
+      wear(CHARACTERS[at]); paint();
+      kit.openScreen(scr);
+    });
+  }
+  function done(ch) {
+    if (!opened) return;
+    const o = opened; opened = null;
+    leaveStage();
+    kit.closeScreen(scr);
+    if (ch) { set(ch); if (o.onPick) try { o.onPick(ch); } catch (err) { console.warn('[who]', err); } }
+    o.resolve(ch);
+  }
+
+  const who = {
+    open, current, set, dress, camera,
+    close: () => done(null),
+    get isOpen() { return open_; },
+    name: (ch) => CARD[known(ch)].name,
+    /** For tests. */
+    debug: () => ({ at: CHARACTERS[at], act, tapped, ready: ready(), real: !!(body && body.body), yaw, body }),
+  };
+  G.who = who;
+  return who;
+}
+
+/** The closed cards: three small figures, ours. */
+const F = (d) => '<svg viewBox="0 0 60 120" aria-hidden="true">' + d + '</svg>';
+const FIGURE = {
+  casey: F('<path d="M30 8c6 0 9 4 9 10s-3 11-9 11-9-5-9-11 3-10 9-10z"/><path d="M17 34h26c4 1 6 4 7 9l4 26-6 1-6-20v22H18V50l-6 20-6-1 4-26c1-5 3-8 7-9z"/><path d="M18 74h24l1 41H33l-3-30-3 30H17z"/>'),
+  tendha: F('<path d="M30 5c6 0 9 4 9 10s-3 11-9 11-9-5-9-11 3-10 9-10z"/><path d="M20 30l10 5 10-5c5 1 8 4 9 9l3 30-5 1-5-19 4 30-16-7-16 7 4-30-5 19-5-1 3-30c1-5 4-8 9-9z"/><path d="M19 78l11-5 11 5 1 38h-9l-3-31-3 31h-9z"/>'),
+  lala: F('<path d="M30 14c9 0 13 5 13 12 0 4-2 7-4 9-2 3-5 4-9 4s-7-1-9-4c-2-2-4-5-4-9 0-7 4-12 13-12z"/><path d="M20 42h20c6 1 9 5 9 10l1 22-6 1-3-17 2 22H17l2-22-3 17-6-1 1-22c0-5 3-9 9-10z"/><path d="M17 82h26v13H33l-3-6-3 6H17zM18 97h7l1 18h-8zM35 97h7v18h-8z"/>'),
+};

@@ -223,8 +223,7 @@ const lookCam = new THREE.Vector3(), lookFwd = new THREE.Vector3(), lookTo = new
 function lookingAtPortrait() {
   const cam = G.camera;
   if (!cam || G.state !== 'playing') return false;
-  cam.getWorldPosition(lookCam);
-  cam.getWorldDirection(lookFwd);
+  if (G.view) G.view.eye(lookCam, lookFwd); else { cam.getWorldPosition(lookCam); cam.getWorldDirection(lookFwd); }
   const here = G.level && G.level.cameraRoom;
   for (const w of WORLD_SIGNATURES) {
     lookTo.set(w.x - lookCam.x, w.y - 0.08 - lookCam.y, w.z - lookCam.z);

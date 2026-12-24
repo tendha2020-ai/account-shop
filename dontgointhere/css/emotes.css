@@ -1,0 +1,175 @@
+/* emotes.css — the emote wheel (wheel.js), "Who's on shift?" (whoscreen.js), the view's fade-cut (view.js), and what the
+   two new touch buttons ask of the objective text. Colours and type are hud.css's. */
+
+/* ------------------------------------------------------------------ the wheel */
+
+.dg-wheel {
+  --w: min(430px, 92vw, calc(100vh - 40px));
+  position: fixed; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: none; opacity: 0; visibility: hidden;
+  transition: opacity .12s ease, visibility 0s linear .12s;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color: #c9cfc8;
+  -webkit-user-select: none; user-select: none;
+}
+.dg-wheel.is-open { opacity: 1; visibility: visible; transition: opacity .1s ease, visibility 0s; }
+.dg-wheel__disc { position: relative; width: var(--w); height: var(--w); transform: scale(.96); transition: transform .14s ease-out; }
+.dg-wheel.is-open .dg-wheel__disc { transform: none; }
+.dg-wheel__ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 6px 22px rgba(0, 0, 0, .55)); }
+.dg-wheel__ring path {
+  fill: rgba(6, 10, 8, .8); stroke: rgba(196, 214, 198, .22); stroke-width: 1.2;
+  cursor: pointer; transition: fill .1s ease, stroke .1s ease;
+}
+.dg-wheel.is-open .dg-wheel__ring path { pointer-events: auto; touch-action: none; }
+.dg-wheel__ring path.is-on { fill: rgba(52, 72, 58, .9); stroke: rgba(234, 246, 230, .85); }
+.dg-wheel__s {
+  position: absolute; width: 27%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: calc(var(--w) * .008);
+  pointer-events: none; text-align: center; color: #b7c0b7; transition: color .1s ease;
+}
+.dg-wheel__s i { position: absolute; left: 6%; top: -2%; font-style: normal; font-size: max(10px, calc(var(--w) * .027)); color: rgba(196, 214, 198, .6); }
+.dg-wheel__s b { display: block; width: calc(var(--w) * .092); height: calc(var(--w) * .092); }
+.dg-wheel__s svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
+.dg-wheel__s svg .is-fill { fill: currentColor; fill-opacity: .55; stroke: none; }
+.dg-wheel__s span { font-size: max(10px, calc(var(--w) * .0295)); line-height: 1.22; letter-spacing: .02em; text-shadow: 0 1px 2px #000; text-wrap: balance; }
+.dg-wheel__s.is-on { color: #f3fbef; }
+.dg-wheel__mid {
+  position: absolute; left: 50%; top: 50%; width: 32%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center;
+}
+.dg-wheel__mid b { font-weight: 700; font-size: max(12px, calc(var(--w) * .036)); letter-spacing: .2em; margin-right: -.2em; color: #dfe6dc; text-shadow: 0 0 6px #000; }
+.dg-wheel__mid span { font-size: max(10px, calc(var(--w) * .026)); letter-spacing: .08em; color: #9aa59b; text-shadow: 0 0 5px #000, 0 1px 2px #000; }
+.dg-wheel__line { display: none; }
+/* Casey: one line, no wheel */
+.dg-wheel.is-empty .dg-wheel__disc { display: none; }
+.dg-wheel.is-empty .dg-wheel__line {
+  display: block; max-width: min(30em, 84vw); margin: 0; padding: 14px 20px;
+  border: 1px solid rgba(196, 214, 198, .24); background: rgba(6, 10, 8, .86);
+  font-size: 14px; line-height: 1.5; letter-spacing: .03em; text-align: center; color: #dfe6dc;
+}
+/* touch: under the row of buttons at the top, over everything else */
+body:has(#touch.is-on) .dg-wheel { --w: min(430px, 94vw, calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 74px)); padding-top: calc(env(safe-area-inset-top, 0px) + 62px); }
+/* while it is open: no dot, no prompt behind the names */
+body.dg-wheel-open .dg-reticle, body.dg-wheel-open .dg-prompt, body.dg-wheel-open .dg-way { opacity: 0 !important; }
+body.dg-emoting .dg-reticle, body.dg-emoting .dg-prompt, body.dg-emoting .dg-way { opacity: 0 !important; }
+/* nor a first-time card over the wheel or the dancer: it waits (hud.js) */
+body.dg-wheel-open .dg-tut, body.dg-emoting .dg-tut { opacity: 0 !important; transition: opacity .12s ease; }
+
+/* ------------------------------------------------------------------ the view */
+
+.dg-viewcut { position: fixed; inset: 0; z-index: 19; background: #000; opacity: 0; pointer-events: none; }
+
+/* the row of three at the top right on touch: the clock, the things you hold and the partners go under it; upright, the
+   objective does too, and the makers' mark stands at the left of the row */
+.dg-hud.is-touch .dg-tr { top: calc(var(--st) + 68px); right: calc(var(--sr) + 16px); }
+.dg-hud.is-touch .dg-items { top: calc(var(--st) + 68px); right: calc(var(--sr) + 92px); }
+.dg-hud.is-touch .dg-tl { width: min(21em, calc(100vw - var(--sl) - var(--sr) - var(--pad) - 196px)); }
+.dg-hud.is-touch .dg-roster.is-many { top: 36px; }
+@media (min-width: 900px) and (min-height: 600px) {
+  .dg-hud.is-touch .dg-tr { top: calc(var(--st) + 86px); right: calc(var(--sr) + 20px); }
+  .dg-hud.is-touch .dg-items { top: calc(var(--st) + 84px); right: calc(var(--sr) + 108px); }
+}
+@media (orientation: portrait) {
+  .dg-hud.is-touch .dg-tl { top: calc(var(--st) + 66px); width: calc(100vw - var(--sl) - var(--sr) - var(--pad) - 96px); }
+  .dg-hud.is-touch .dg-items { top: calc(var(--st) + 104px); right: calc(var(--sr) + 22px); }
+  .dg-hud.is-touch .dg-roster.is-many { top: 52px; }
+  .dg-hud.is-touch.has-roster-many .dg-items { top: calc(var(--st) + 150px); }
+  body:has(#touch.is-on) #sigDock.mode-play { left: calc(env(safe-area-inset-left, 0px) + 12px); transform: none; }
+}
+
+/* ------------------------------------------------------------ who's on shift? */
+
+.dg-hud[data-screen="who"] .dg-menu { background: linear-gradient(to bottom, rgba(1, 3, 2, .5), transparent 22%, transparent 72%, rgba(1, 3, 2, .8)); }
+.dg-hud[data-screen="who"] .dg-menu__scan { opacity: .25; }
+.dg-hud[data-screen="who"] .dg-screen.is-under:not(.dg-menu) { opacity: 0; }                 /* the lobby waits out of sight */
+.dg-who {
+  display: flex; flex-direction: column; gap: clamp(6px, 1.6vh, 16px);
+  padding: calc(var(--st) + clamp(8px, 3.4vh, 34px)) calc(var(--sr) + clamp(12px, 3vw, 48px)) calc(var(--sb) + clamp(8px, 2.4vh, 26px)) calc(var(--sl) + clamp(12px, 3vw, 48px));
+}
+.dg-who__head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dg-who__cards { flex: 1 1 0; min-height: 0; display: flex; gap: clamp(8px, 1.2vw, 18px); }
+.dg-who__card {
+  position: relative; flex: 1 1 0; min-width: 0; display: flex; overflow: hidden;
+  border: 1px solid rgba(196, 214, 198, .16); background: rgba(4, 7, 5, .93); cursor: pointer;
+  transition: flex-grow .32s cubic-bezier(.3, .7, .2, 1), background-color .3s ease, border-color .2s ease;
+}
+.dg-who__card:not(.is-open):hover { border-color: rgba(196, 214, 198, .42); }
+.dg-who__card.is-open { flex-grow: 3.3; background: linear-gradient(90deg, transparent 46%, rgba(4, 7, 5, .66) 62%); border-color: rgba(234, 246, 230, .5); cursor: default; }
+.dg-who__room { flex: 0 0 52%; display: none; touch-action: none; cursor: grab; }
+.dg-who__room:active { cursor: grabbing; }
+.dg-who__card.is-open .dg-who__room { display: block; }
+.dg-who__small { position: absolute; left: 0; right: 0; top: 10%; bottom: 34%; display: flex; justify-content: center; pointer-events: none; }
+.dg-who__small svg { height: 100%; max-width: 70%; fill: rgba(150, 172, 158, .17); }
+.dg-who__card:not(.is-open):hover .dg-who__small svg { fill: rgba(170, 192, 178, .3); }
+.dg-who__card.is-open .dg-who__small { display: none; }
+.dg-who__text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: clamp(8px, 2vh, 24px) clamp(10px, 1.6vw, 26px); }
+.dg-who__card:not(.is-open) .dg-who__text { justify-content: flex-end; text-align: center; }
+.dg-who__card:not(.is-open) .dg-who__emotes, .dg-who__card:not(.is-open) .dg-who__take { display: none; }
+.dg-who__name { margin: 0; font-family: var(--type); font-weight: 700; font-size: clamp(17px, 2vw + 6px, 34px); letter-spacing: .16em; color: #e6ede2; }
+.dg-who__line { margin: 4px 0 0 !important; font-size: clamp(12px, .5vw + 8.5px, 15px); line-height: 1.45; color: #a9b3a9; }
+.dg-who__card:not(.is-open) .dg-who__line { font-size: 12px; }
+.dg-who__emotes { margin: clamp(6px, 2vh, 20px) 0; display: flex; flex-direction: column; }
+.dg-who__none { margin: 0 !important; font-size: 13px; color: #8b968c; }
+.dg-item.dg-who__emote { min-height: clamp(26px, 5.2vh, 42px); padding-left: 1em; padding-right: .4em; font-size: clamp(12px, .4vw + 9px, 14.5px); letter-spacing: .05em; text-transform: none; white-space: normal; line-height: 1.2; }
+.dg-item.dg-who__emote.is-sel { padding-left: 1.3em; }
+.dg-item.dg-who__emote.is-playing { color: #cfeedd; }
+.dg-item.dg-who__emote.is-playing::after { content: ''; flex: none; width: 6px; height: 6px; margin-left: 10px; border-radius: 50%; background: #9fe0b4; box-shadow: 0 0 8px rgba(159, 224, 180, .8); }
+.dg-item.dg-who__take { align-self: flex-start; min-height: 46px; letter-spacing: .1em; border-color: rgba(196, 214, 198, .4); background: rgba(16, 24, 19, .8); }
+.dg-who__take.is-now .dg-item__label::after { content: ' (now)'; color: var(--dim); }
+.dg-who__card.is-loading::before { content: 'Coming up the stairs'; position: absolute; left: 0; width: 52%; top: 48%; text-align: center; font-size: 12px; letter-spacing: .12em; color: #7f8b81; }
+.dg-who__foot { flex: none; display: flex; align-items: center; justify-content: center; gap: 14px; }
+.dg-who__note { margin: 0 !important; font-size: 12px; line-height: 1.4; color: #8b968c; }
+.dg-who__arrow, .dg-who__dots { display: none; }
+@media (max-height: 520px) {
+  .dg-who { gap: 5px; padding-top: calc(var(--st) + 4px); padding-bottom: calc(var(--sb) + 6px); }
+  .dg-who__head .dg-item--back { min-height: 40px; }
+  .dg-who__emotes { margin: 4px 0; }
+  .dg-item.dg-who__emote { min-height: 28px; }
+  .dg-item.dg-who__take { min-height: 42px; font-size: 12px; padding: 0 .8em !important; }
+  .dg-who__text { padding-top: 4px; padding-bottom: 4px; }
+  .dg-who__note { font-size: 11px; }
+  .dg-who__small { bottom: 42%; }
+}
+@media (max-height: 360px) and (orientation: landscape) {
+  .dg-who__card.is-open { flex-grow: 5; background: linear-gradient(90deg, transparent 36%, rgba(4, 7, 5, .66) 50%); }
+  .dg-who__card.is-open .dg-who__line { display: none; }
+  .dg-who__room { flex-basis: 42%; }
+  .dg-who__card.is-loading::before { width: 42%; }
+  .dg-who__name { font-size: 16px; letter-spacing: .1em; }
+  .dg-who__card:not(.is-open) .dg-who__line { display: none; }
+  .dg-who__card:not(.is-open) .dg-who__text { padding-left: 2px; padding-right: 2px; }
+  .dg-who__card:not(.is-open) .dg-who__name { font-size: 13px; letter-spacing: .06em; }
+  .dg-item.dg-who__emote { min-height: 25px; font-size: 11.5px; letter-spacing: .02em; }
+}
+/* portrait: one card, arrows and a swipe */
+@media (orientation: portrait) {
+  .dg-who__card { display: none; }
+  .dg-who__card.is-open { display: flex; flex-direction: column; background: linear-gradient(to bottom, transparent 52%, rgba(4, 7, 5, .72) 62%); }
+  .dg-who__room { flex: 1 1 0; min-height: 0; }
+  .dg-who__text { flex: none; }
+  .dg-who__card.is-loading::before { width: 100%; top: 26%; }
+  .dg-item.dg-who__emote { min-height: clamp(30px, 5vh, 44px); }
+  .dg-item.dg-who__take { align-self: stretch; }
+  .dg-who__foot { flex-wrap: wrap; row-gap: 2px; }
+  .dg-who__note { flex-basis: 100%; text-align: center; order: 9; }
+  .dg-who__arrow { display: flex; align-items: center; justify-content: center; width: 56px; height: 46px; color: #c9cfc8; cursor: pointer; }
+  .dg-who__arrow svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .dg-who__dots { display: flex; gap: 10px; }
+  .dg-who__dots i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgba(196, 214, 198, .5); }
+  .dg-who__dots i.is-on { background: #dfe6dc; border-color: #dfe6dc; }
+}
+
+@media (orientation: portrait) and (max-height: 640px) {
+  .dg-who__head .dg-h { white-space: nowrap; font-size: 17px; letter-spacing: .14em; }
+  .dg-who__emotes { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; margin: 4px 0; }
+  .dg-item.dg-who__emote { min-height: 32px; font-size: 11px; letter-spacing: .02em; padding-left: .5em; }
+  .dg-item.dg-who__emote.is-sel { padding-left: .8em; }
+}
+
+/* the lobby: who each of you is, and "Change" on your own row */
+.dg-duo__ch { margin-left: auto; font-size: 11px; letter-spacing: .14em; color: #a9b3a9; }
+.dg-duo__role + .dg-duo__ch { margin-left: 0; }
+.dg-item.dg-duo__change { flex: none; min-height: 34px; padding: 0 .7em !important; font-size: 12px; letter-spacing: .1em; border: 1px solid rgba(196, 214, 198, .28); color: #c9cfc8; }
+.dg-item.dg-duo__change .dg-item__mark { display: none; }
+.dg-item.dg-duo__change.is-sel { border-color: rgba(234, 246, 230, .7); }

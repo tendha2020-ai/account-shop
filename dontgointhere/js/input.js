@@ -35,7 +35,7 @@ export const TUNING = {
   haptics: true,        // tiny vibration tick on touch buttons
 };
 
-const ACTIONS = ['interact', 'flashlight', 'pause', 'crouch', 'run'];
+const ACTIONS = ['interact', 'flashlight', 'pause', 'crouch', 'run', 'view', 'emote'];
 const SRC_KEY = 1, SRC_MOUSE = 2, SRC_TOUCH = 4, SRC_PAD = 8;
 
 const KEY_ACTION = {
@@ -43,6 +43,8 @@ const KEY_ACTION = {
   KeyF: 'flashlight',
   KeyC: 'crouch',
   KeyP: 'pause',
+  KeyV: 'view',
+  KeyG: 'emote',
   Escape: 'pause',
   ShiftLeft: 'run',
   ShiftRight: 'run',
@@ -51,7 +53,7 @@ const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'Arro
 const GAME_KEYS = new Set([...MOVE_KEYS, ...Object.keys(KEY_ACTION)]);
 // For the rare keyboard that reports no `code`.
 const KEY_FALLBACK = {
-  w: 'KeyW', a: 'KeyA', s: 'KeyS', d: 'KeyD', e: 'KeyE', f: 'KeyF', c: 'KeyC', p: 'KeyP',
+  w: 'KeyW', a: 'KeyA', s: 'KeyS', d: 'KeyD', e: 'KeyE', f: 'KeyF', c: 'KeyC', p: 'KeyP', v: 'KeyV', g: 'KeyG',
   shift: 'ShiftLeft', escape: 'Escape', esc: 'Escape',
   arrowup: 'ArrowUp', arrowdown: 'ArrowDown', arrowleft: 'ArrowLeft', arrowright: 'ArrowRight',
   up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight',
@@ -69,8 +71,8 @@ let inited = false;
 const disposers = [];
 
 const keys = new Set();        // KeyboardEvent.code currently down
-const edge = { interact: false, flashlight: false, pause: false, crouch: false, run: false };
-const mask = { interact: 0, flashlight: 0, pause: 0, crouch: 0, run: 0 };   // which sources hold it
+const edge = { interact: false, flashlight: false, pause: false, crouch: false, run: false, view: false, emote: false };
+const mask = { interact: 0, flashlight: 0, pause: 0, crouch: 0, run: 0, view: 0, emote: 0 };   // which sources hold it
 const warned = new Set();
 
 let lookX = 0, lookY = 0;
@@ -107,7 +109,7 @@ const touches = new Map();     // identifier → record
 const stick = { id: null, x: 0, y: 0, run: false, bx: 0, by: 0, R: 56 };
 let lookTouchId = null;
 const els = { stick: null, knob: null, rest: null, prompt: null, promptText: null, btn: {} };
-const btnForced = { flashlight: null, run: null, crouch: false, interact: null, pause: null };
+const btnForced = { flashlight: null, run: null, crouch: false, interact: null, pause: null, view: null, emote: null };
 const rootRect = { left: 0, top: 0, width: 1, height: 1 };
 
 // gamepad
@@ -129,6 +131,10 @@ export const input = {
   set enabled(v) { setEnabled(v); },
   /** Extra, read-only: true while the touch RUN button is a toggle (setRunToggle). */
   get runToggle() { return runToggleMode; },
+  /** Extra: a function (dx, dy) that takes the look instead of the player's head (view.js orbit, wheel.js); null = normal. */
+  lookTo: null,
+  /** Extra: { pick(n | null), close() } while the emote wheel is open: digits, click / A and Esc go to it (wheel.js). */
+  grab: null,
 };
 
 /* ---------------------------------------------------------------- helpers */
@@ -158,6 +164,10 @@ function knownAction(action) {
 
 /** A source starts or stops holding an action; a fresh start while enabled is an edge. */
 function setHeld(action, src, down, e) {
+  if (down && input.grab && enabledFlag && fresh(e)) {
+    if (action === 'interact') { input.grab.pick(null); return; }
+    if (action === 'pause' && src === SRC_KEY) { input.grab.close(); lastPauseAt = now(); return; }
+  }
   const m = mask[action];
   if (down) {
     if (m & src) return;
@@ -208,7 +218,7 @@ function recompute() {
 }
 
 function clearEdges() {
-  edge.interact = edge.flashlight = edge.pause = edge.crouch = edge.run = false;
+  for (let i = 0; i < ACTIONS.length; i++) edge[ACTIONS[i]] = false;
 }
 
 function applyEnabled(on) {
@@ -223,7 +233,7 @@ function applyEnabled(on) {
     lastLookT = enabledAt;
     // A button still down from before (the E that closed a document) must be let go and pressed again before it
     // counts as held: otherwise it would start filling the next hold interaction by itself. Movement and run resume.
-    mask.interact = 0; mask.flashlight = 0; mask.crouch = 0; mask.pause = 0;
+    mask.interact = 0; mask.flashlight = 0; mask.crouch = 0; mask.pause = 0; mask.view = 0; mask.emote = 0;
   } else {
     resetTouches();
   }
@@ -259,6 +269,7 @@ function onKeyDown(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (isEditable(e.target)) return;
   const code = codeOf(e);
+  if (input.grab && enabledFlag && !e.repeat && /^(Digit|Numpad)[1-9]$/.test(code)) { input.grab.pick(+code.slice(-1)); return; }
   if (!GAME_KEYS.has(code)) return;
   if (enabledFlag && code.startsWith('Arrow')) e.preventDefault();   // never scroll the page
   if (e.repeat || keys.has(code)) return;
@@ -355,7 +366,7 @@ function endDrag(allowClick, e) {
   drag.active = false;
   if (allowClick && drag.click && enabledFlag && !input.locked &&
       drag.moved <= TUNING.clickSlop && now() - drag.t0 <= TUNING.clickTime * 1000 && fresh(e)) {
-    edge.interact = true;
+    if (input.grab) input.grab.pick(null); else edge.interact = true;
   }
   updateCursor();
 }
@@ -390,6 +401,7 @@ function onLockChange() {
     byUser = !expectUnlock;
     // Esc is eaten by the browser while locked: losing the lock mid-game IS the pause key.
     // (While a HUD overlay blocks input the HUD takes the same event as "close".)
+    if (byUser && input.grab) { input.grab.close(); lastPauseAt = now(); }
     if (byUser && enabledFlag && G.state === 'playing') pressPause();
     expectUnlock = false;
   }
@@ -486,6 +498,10 @@ const ICONS = {
     '<svg viewBox="0 0 24 24" aria-hidden="true">' +
     '<path d="M6.5 7.5 12 13l5.5-5.5"/><path d="M6 18h12"/>' +
     '</svg>',
+  view:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7.5" r="2.6"/><path d="M4 18.5c0-3.6 2.2-5.6 5-5.6s5 2 5 5.6"/><path d="M15.5 9.5 20 7v7l-4.5-2.5z"/></svg>',
+  emote:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.2"/><path d="M5 5.5 9.5 10h5L19 5.5"/><path d="M10 10v5l-3 5"/><path d="M14 10v5l3 5"/></svg>',
   pause:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5v11"/><path d="M15 6.5v11"/></svg>',
   ticks:
@@ -541,6 +557,8 @@ function buildTouch() {
     makeButton('run', 'Run', 'RUN'),
     makeButton('crouch', 'Crouch'),
     makeButton('pause', 'Pause'),
+    makeButton('view', 'See yourself', 'VIEW'),
+    makeButton('emote', 'Emotes', 'EMOTE'),
   );
   els.btn.interact.insertAdjacentHTML('beforeend', '<i class="tc-hold"></i><i class="tc-pulse"></i>');
 
@@ -703,7 +721,7 @@ function pressButton(name, e) {
     case 'interact': setHeld('interact', SRC_TOUCH, true, e); break;
     case 'flashlight': setHeld('flashlight', SRC_TOUCH, true, e); break;
     case 'crouch': setHeld('crouch', SRC_TOUCH, true, e); break;
-    case 'pause': setHeld('pause', SRC_TOUCH, true, e); break;
+    case 'pause': case 'view': case 'emote': setHeld(name, SRC_TOUCH, true, e); break;
     case 'run':
       if (runToggleMode) {
         runLatch = !runLatch;
@@ -755,6 +773,7 @@ function onTouchStart(e) {
     if (touches.has(t.identifier)) continue;
     const target = t.target && t.target.closest ? t.target.closest('[data-tc]') : null;
     let rec;
+    if (!target && input.grab) input.grab.close();            // a tap beside the wheel puts it away (and still steers)
     if (target && !target.classList.contains('is-gone')) {
       rec = { kind: 'btn', name: target.dataset.tc, x: t.clientX, y: t.clientY };
       pressButton(rec.name, e);
@@ -872,6 +891,8 @@ function samplePad() {
   if (down(b[1])) bits |= 8;          // B      crouch
   if (down(b[10])) bits |= 16;        // L3     run (latched)
   if (b[6] && (b[6].pressed || b[6].value > 0.35)) bits |= 32;   // LT run (held)
+  if (down(b[13])) bits |= 64;        // D-pad down  view
+  if (down(b[12])) bits |= 128;       // D-pad up    emote wheel
   const changed = bits ^ pad.prev;
   if (changed) {
     if (changed & 1) setHeld('interact', SRC_PAD, (bits & 1) !== 0);
@@ -880,6 +901,8 @@ function samplePad() {
     if (changed & 8) setHeld('crouch', SRC_PAD, (bits & 8) !== 0);
     if ((changed & 16) && (bits & 16)) { pad.runToggle = !pad.runToggle; if (pad.runToggle && enabledFlag) edge.run = true; }
     if (changed & 32) setHeld('run', SRC_PAD, (bits & 32) !== 0);
+    if (changed & 64) setHeld('view', SRC_PAD, (bits & 64) !== 0);
+    if (changed & 128) setHeld('emote', SRC_PAD, (bits & 128) !== 0);
     pad.prev = bits;
   }
   if (bits) active = true;
@@ -930,6 +953,7 @@ export function consumeLook() {
   integrateLook();
   if (enabledFlag) { lookOut.dx = lookX; lookOut.dy = lookY; } else { lookOut.dx = 0; lookOut.dy = 0; }
   lookX = 0; lookY = 0;
+  if (input.lookTo) { input.lookTo(lookOut.dx, lookOut.dy); lookOut.dx = 0; lookOut.dy = 0; }
   return lookOut;
 }
 

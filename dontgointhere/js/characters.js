@@ -25,6 +25,7 @@
 
 import { THREE, clamp, clamp01, lerp, damp } from './core.js';
 import { pumpDressing, undress, buildViewHands, dressPerson } from './people.js';
+import { castKey, setArmband } from './avatars.js';
 
 const PI = Math.PI, TAU = PI * 2;
 const sin = Math.sin, cos = Math.cos;
@@ -355,14 +356,27 @@ function footPath(phi, g) {
   fF = f; fY = y; fP = p;
 }
 
-function gaitPose(g, phase) {
+/** One leg's target and knee turned about the body's middle (gaitPose, side-steps). */
+function turnLeg(side, a, toeOut) {
+  const o = side < 0 ? FLP : FRP, c = cos(a), s = sin(a), x = W[o], z = W[o + 2], ko = side < 0 ? FLK : FRK;
+  W[o] = x * c + z * s; W[o + 2] = z * c - x * s;
+  qYXZ(W, o + 3, fP, a * 0.92 - side * toeOut, 0);
+  const kc = cos(a * 0.85), ks = sin(a * 0.85), kx = W[ko], kz = W[ko + 2];
+  W[ko] = kx * kc + kz * ks; W[ko + 2] = kz * kc - kx * ks;
+}
+/**
+ * way (Character.setWay): which way the ground really goes by. The legs walk along it, forwards or in reverse, the
+ * pelvis turns most of the way with them, and the back turns the shoulders to the front again.
+ */
+function gaitPose(g, phase, way = null) {
   stand();
   const k = C.k;
-  const ph = g.back ? -phase : phase;         // a backwards walk is a forwards walk played in reverse
+  const ph = way ? (way.rev ? way.off - phase : way.off + phase) : g.back ? -phase : phase;         // a backwards walk is a forwards walk played in reverse
+  const wy = way ? way.yaw : 0, lean = way && way.rev ? -g.lean * 0.4 : g.lean;
   const c2 = cos(TAU * ph), s2 = sin(TAU * ph), c4 = cos(2 * TAU * (ph - g.bobPhase));
-  hips(-g.sway * k * s2, -(g.drop + g.bob * c4) * k, g.hipZ * k, -g.lean * 0.4, -g.yaw * c2, -g.roll * s2);
-  spine(-g.lean * 0.35, g.yaw * 0.6 * c2, g.roll * 0.5 * s2);
-  chest(-g.lean * 0.25, g.yaw * c2, g.roll * 0.4 * s2);
+  hips(-g.sway * k * s2, -(g.drop + g.bob * c4) * k, g.hipZ * k, -lean * 0.4, -g.yaw * c2 + wy * 0.62, -g.roll * s2);
+  spine(-lean * 0.35, g.yaw * 0.6 * c2 - wy * 0.27, g.roll * 0.5 * s2);
+  chest(-lean * 0.25, g.yaw * c2 - wy * 0.27, g.roll * 0.4 * s2);
   const hb = g.headBob * cos(2 * TAU * ph + 1);
   neck(-0.07 + g.headUp * 0.4, -g.yaw * 0.3 * c2, -g.roll * 0.05 * s2);
   head(0.05 + g.headUp * 0.6 + hb, -g.yaw * 0.3 * c2, 0);
@@ -370,6 +384,7 @@ function gaitPose(g, phase) {
     footPath(frac(ph + (side < 0 ? 0 : 0.5)), g);
     foot(side, g.width * k * C.wS, fY, -fF + g.hipZ * k * 0.5, fP, g.toeOut);
     pole(side, side * (0.06 + g.toeOut * 0.6), 0, -1);
+    if (wy) turnLeg(side, wy, g.toeOut);
   }
   if (g.arms === 'swing') {
     const a = cos(TAU * (ph - 0.04));
@@ -853,6 +868,23 @@ const ANIMS = {
 };
 /** Every animation name setAnim() accepts. */
 export const ANIM_NAMES = Object.keys(ANIMS);
+
+/** The pose writers for animations written elsewhere (emotes.js): make(P) → { em_name: { fn(t, ch) }, … }. */
+export function registerAnims(make) {
+  const defs = make({
+    stand, hips, hipsAbs, hipsLie, spine, chest, neck, head, arm, armIK, armIKRoot, aimHand, foot, legFK, pole,
+    get C() { return C; },
+    get W() { return W; },                       // the pose being written; offsets below
+    at: { HP, HQ, SP, CH, NK, HD, SHL, SHR, FLP, FLQ, FLK, FRP, FRQ, FRK, LOOK, BREATH },
+    /** The chest frame of the pose so far: { q: Float32Array(4), p: Float32Array(3) } in root space (live arrays). */
+    frame() { chestFrame(); return FRAME; },
+    qMul, qRot(q, i, x, y, z, out) { qRot(q, i, x, y, z); out[0] = _x; out[1] = _y; out[2] = _z; return out; },
+    qRotInv(q, i, x, y, z, out) { qRotInv(q, i, x, y, z); out[0] = _x; out[1] = _y; out[2] = _z; return out; },
+    qYXZ, touch() { frameDirty = true; },        // after hips, spine or chest have been changed by hand
+  });
+  for (const n in defs) if (!ANIMS[n]) { ANIMS[n] = defs[n]; ANIM_NAMES.push(n); }
+}
+const FRAME = { q: CFQ, p: CFP };
 
 /* =========================================================================================== geometry */
 
@@ -1566,6 +1598,32 @@ class Character {
     return this;
   }
 
+  /**
+   * Which way a gait carries this body, radians from where it faces (0 = ahead, + = to its left, ±PI = back; null = ahead
+   * again). For whoever is moved by a player, who may back away or side-step; everybody else walks where they look.
+   */
+  setWay(a) {
+    let w = this._way;
+    if (a == null) { this._way = null; return this; }
+    if (!w) w = this._way = { yaw: 0, to: 0, rev: false, off: 0 };
+    const h = Math.abs(a), rev = w.rev ? h > 1.7 : h > 1.95;                  // (a pure side-step is walked forwards, whichever side)
+    if (rev !== w.rev) { const at = w.rev ? w.off - this.phase : w.off + this.phase; w.rev = rev; w.off = rev ? at + this.phase : at - this.phase; }      // the feet stay where they are in the stride
+    w.to = rev ? a - Math.sign(a) * PI : a;
+    if (!this._def.gait) w.yaw = w.to;
+    return this;
+  }
+
+  /** Put the running animation at time t (s) and pose it at once, without a restart: whatever hangs on the bones sees the same instant. */
+  setAnimTime(t) {
+    this.t = t;
+    if (!this.group.visible) return this;
+    this._evaluate();
+    if (this._fade > 0) blendPose(this._cur, this._snap, this._tgt, ease(clamp01(this._fadeT / this._fade)), this._sgn);
+    else this._cur.set(this._tgt);
+    this._apply(0);
+    return this;
+  }
+
   /** Head (and a little torso) tracks a world point. Pass a Vector3 (copied), an Object3D (followed live) or null. */
   lookAt(target, opts) {
     if (!target) { this._look = null; this._lookObj = null; return this; }
@@ -1614,10 +1672,27 @@ class Character {
     return this._look && this._cur[LOOK] > 0.15 ? this._look : null;
   }
   /** Co-op avatars (remote.js): the look of a ward slot, 0..3. Loads that person's file the first time. */
-  wearSlot(slot) {
-    if (slot === this._slot) return;
-    this._slot = slot;
-    dressPerson(this, slot > 0 ? 'casey_' + slot : 'casey', {}, null, true);
+  wearSlot(slot, ch = 'casey') {
+    const key = castKey(ch, slot);
+    if (slot === this._slot && key === this._key) return;
+    const same = key === this._key;
+    this._slot = slot; this._key = key;
+    setArmband(this, key === ch && ch !== 'casey' ? slot : null);
+    if (!same) dressPerson(this, key, {}, null, true);
+  }
+  /** Another person's size (before their body is put on): the same skeleton, other lengths. */
+  refit(height, build = 1) {
+    if (!height || (Math.abs(height - this.height) < 1e-4 && Math.abs(build - this.spec.build) < 1e-4)) return;
+    this.spec.height = this.height = height; this.spec.build = build;
+    const m = Object.assign(this.m, buildMetrics(this.spec)), b = this.bones, sk = this.sockets;
+    this._shoulders = false; m.abd = undefined;
+    b.hips.position.y = m.hipY; b.spine.position.y = m.spineOff; b.chest.position.y = m.chestOff; b.neck.position.set(0, m.neckOff, -0.004 * m.k); b.head.position.set(0, m.headOff, 0.004 * m.k);
+    for (const [S, side] of [['L', -1], ['R', 1]]) {
+      b['shoulder' + S].position.set(side * m.shX, m.shY, 0); b['elbow' + S].position.y = -m.upper; b['hand' + S].position.y = -m.fore;
+      b['thigh' + S].position.x = side * m.hipX; b['knee' + S].position.y = -m.thigh; b['foot' + S].position.y = -m.shin;
+      sk['hand' + S].position.set(-side * 0.012 * m.k, -0.052 * m.k * this.spec.armScale, -0.004 * m.k);
+    }
+    sk.back.position.set(0, 0.03 * m.k, 0.078 * m.k * m.dz); sk.head.position.set(0, 0.28 * m.headH, -0.03 * m.headH);
   }
   /** Fingers of one hand: null = by what the hand is doing, or a name of people.js's CURL table. */
   setHand(side, name) { if (this.body) this.body.handSet[side] = name || null; return this; }
@@ -1662,7 +1737,7 @@ class Character {
   _evaluate() {
     W = this._tgt; C = this.m; frameDirty = true;
     const def = this._def;
-    if (def.gait) gaitPose(def.gait, this.phase);
+    if (def.gait) gaitPose(def.gait, this.phase, this._way);
     else def.fn(this.t, this);
     // keep every quaternion on the same hemisphere as last frame (IK results can flip sign) so fades stay continuous
     const T = this._tgt, Pv = this._prev;
@@ -1681,7 +1756,7 @@ class Character {
     pumpDressing();
     const def = this._def;
     this.t += dt * this.speed;
-    if (def.gait) this.phase += dt * this.speed * def.gait.v / (def.gait.CL * this.m.k);
+    if (def.gait) { this.phase += dt * this.speed * def.gait.v / (def.gait.CL * this.m.k); if (this._way) this._way.yaw = damp(this._way.yaw, this._way.to, 10, dt); }
     if (!this.group.visible) { if (this._fade > 0) this._fadeT += dt; return; }
     this._evaluate();
     if (this._fade > 0) {

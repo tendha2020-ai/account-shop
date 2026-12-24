@@ -65,6 +65,7 @@ import { getInteractable, listInteractables, trigger } from './interact.js';
 import * as audio from './audio.js';
 import { F as NF } from './net.js';
 import * as NETM from './net.js';
+import { EMOTES } from './emotedata.js';
 
 const NAME_DIST = 12;
 const NAME_NEAR = 2.2;          // m: closer than this the partner is plainly there — no label (fades in to NAME_NEAR + 0.8)
@@ -278,6 +279,8 @@ export function initRemote() {
 
   /* ---------------------------------------------------------- the avatars */
 
+  let startEmote = null;                   // emotes.js, once it is in (main.js starts it after this file)
+  import('./emotes.js').then((m) => { startEmote = m.startEmote || null; }, () => { /* friends stand still, then */ });
   const avatars = [];                      // pooled, index = build order; av.id = the peer it shows ('' = free)
   const mergedMats = {};                   // the merged bodies' shared material, by class (one program)
   let warmDepth = null, depthWarmed = false;
@@ -469,7 +472,7 @@ export function initRemote() {
       i, id: '', slot, tunicHex: info.tunic, tunic, character, group, torchItem, detail, far: false, mg, merged: false, torchShown: true,
       tag: makeTag(i), tagName: null, tagColor: null, beam: makeBeam(i),
       // the smoothed state
-      has: false, x: 0, z: 0, yaw: 0, pitch: 0, speed: 0, lx: 0, lz: 0, cullT: i * 0.07, culled: false, stepIdx: null,
+      has: false, x: 0, z: 0, yaw: 0, pitch: 0, speed: 0, vx: 0, vz: 0, lampAt: null, lx: 0, lz: 0, cullT: i * 0.07, culled: false, stepIdx: null,
       torch: 0, lit: false, hide: true, beamW: 0, seen: false, used: false,
       lp: new THREE.Vector3(), ld: new THREE.Vector3(0, 0, -1),
     };
@@ -489,7 +492,23 @@ export function initRemote() {
     drawTag(av.tag.userData.canvas, name, color);
     av.tag.material.map.needsUpdate = true;
   }
+  /** A friend's emote (net.js: r.em, r.emT0), with its tune. Nothing of it is left when it ends, or when the friend is not drawn at all. */
+  const emTail = [];                       // runs that are over but still puff their props away
+  function stepEmote(av, r, dt) {
+    const e = r && r.em && !av.hide && av.character ? EMOTES[r.em - 1] : null;
+    if (av.run && (!e || av.run.id !== e.id || av.run.done)) { if (!av.run.done) { try { av.run.stop(r && !av.hide ? 0.25 : 0); if (!av.run.done) emTail.push(av.run); } catch (err) { console.warn('[remote] emote', err); } } av.run = null; }
+    if (!e) { av.emFail = 0; return; }
+    if (!av.run && startEmote && av.emFail !== r.em) {
+      try { av.run = startEmote(av.character, e.id, { t0: r.emT0, local: false }); } catch (err) { console.warn('[remote] emote', err); av.run = null; }
+      if (!av.run) av.emFail = r.em;
+    }
+    if (!av.run) return;
+    if (Math.abs(av.run.t0 - r.emT0) > 0.02 && av.emT !== r.emT0) { try { av.run.retime(r.emT0); } catch { /* it keeps its own time */ } }
+    av.emT = r.emT0;
+    try { av.run.update(dt); } catch (err) { console.warn('[remote] emote', err); try { av.run.stop(0); } catch { /* gone */ } av.run = null; av.emFail = r.em; }
+  }
   function freeAvatar(av) {
+    stepEmote(av, null, 0);
     av.id = ''; av.has = false; av.used = false;
     if (av.far) { av.far = false; if (!av.merged) for (const o of av.detail) o.visible = true; }
     av.group.visible = false; av.tag.visible = false; av.beam.grp.visible = false; av.beamW = 0; av.torch = 0; av.lit = false;
@@ -579,7 +598,7 @@ export function initRemote() {
     const character = av.character;
     av.hide = hide;
     // smooth once more (net already interpolates 120 ms behind): kills the last stutter of a jittery link
-    if (!av.has || Math.hypot(r.pos.x - av.x, r.pos.z - av.z) > 3) { av.x = r.pos.x; av.z = r.pos.z; av.yaw = r.yaw; av.lx = av.x; av.lz = av.z; av.speed = 0; av.has = true; }
+    if (!av.has || Math.hypot(r.pos.x - av.x, r.pos.z - av.z) > 3) { av.x = r.pos.x; av.z = r.pos.z; av.yaw = r.yaw; av.lx = av.x; av.lz = av.z; av.speed = 0; av.vx = av.vz = 0; av.has = true; }
     else {
       av.x = damp(av.x, r.pos.x, 14, dt); av.z = damp(av.z, r.pos.z, 14, dt);
       av.yaw += angleDelta(av.yaw, r.yaw) * Math.min(1, dt * 12);
@@ -587,10 +606,11 @@ export function initRemote() {
     av.pitch = r.pitch || 0;
     const inst = dt > 0 ? Math.hypot(av.x - av.lx, av.z - av.lz) / dt : 0;
     av.speed = damp(av.speed, Math.min(inst, 6), 8, dt);
+    if (dt > 0) { const k = Math.min(1, dt * 10); av.vx += (clamp((av.x - av.lx) / dt, -6, 6) - av.vx) * k; av.vz += (clamp((av.z - av.lz) / dt, -6, 6) - av.vz) * k; }
     av.lx = av.x; av.lz = av.z;
 
     const group = av.group;
-    group.visible = !hide && !av.culled && !!character;
+    group.visible = !hide && !av.culled && !!character && !(G.view && G.view.hides && G.view.hides(av.x, av.z));      // (your own camera is inside him: view.js)
     group.position.set(av.x, 0, av.z);
     group.rotation.set(0, av.yaw, 0);
 
@@ -601,12 +621,14 @@ export function initRemote() {
       if (want === 'fall') want = 'slump';
       if ((want === 'walk' || want === 'run') && av.speed < 0.15) want = 'idle';
       if (want === 'idle' && av.speed > 0.6) want = av.speed > 3.4 ? 'run' : 'walk';
-      if (want === 'walk' || want === 'run') {
+      stepEmote(av, r, dt);
+      if (av.run) { /* emotes.js has the body */ } else if (want === 'walk' || want === 'run') {
         const ss = (character.strideSpeed && character.strideSpeed[want]) || (want === 'run' ? 3.5 : 1.3);
+        if (character.setWay && Math.hypot(av.vx, av.vz) > 0.3) character.setWay(angleDelta(av.yaw, Math.atan2(-av.vx, -av.vz)));      // backing away and side-stepping are steps of their own
         character.setAnim(want, { speed: clamp(av.speed / ss, 0.35, 1.8), fade: 0.3 });
       } else if (character.anim !== want) character.setAnim(want, { fade: 0.35 });
       if (av.torchItem) {
-        const shown = !!r.torch || want === 'walk' || want === 'run' || want === 'idle';
+        const shown = !av.run && (!!r.torch || want === 'walk' || want === 'run' || want === 'idle');
         av.torchItem.visible = shown;
         // the merged body carries the torch too: its bone collapses to nothing while the torch is put away
         if (av.mg && av.mg.torchBone && shown !== av.torchShown) { av.torchShown = shown; av.mg.torchBone.scale.setScalar(shown ? 1 : 1e-4); }
@@ -614,7 +636,7 @@ export function initRemote() {
       if (group.visible) {
         character.update(Math.max(dt, 1e-3));
         // head follows the partner's pitch a little
-        if (character.bones && character.bones.head) character.bones.head.rotation.x += clamp(-(r.pitch || 0) * 0.6, -0.5, 0.5);
+        if (!av.run && character.bones && character.bones.head) character.bones.head.rotation.x += clamp(-(r.pitch || 0) * 0.6, -0.5, 0.5);
       }
       // footsteps (a partner is heard before seen in the dark), within 22 m
       const gait = character.anim === 'walk' || character.anim === 'run';
@@ -636,6 +658,11 @@ export function initRemote() {
     const cy = Math.cos(av.pitch), sy = Math.sin(av.pitch);
     av.ld.set(-Math.sin(av.yaw) * cy, sy, -Math.cos(av.yaw) * cy);
     av.lp.set(av.x - av.ld.x * 0.05 + Math.cos(av.yaw) * 0.2, 1.3, av.z - av.ld.z * 0.05 - Math.sin(av.yaw) * 0.2);
+    if (av.run) {                                   // the torch is put down in front and lights them (as view.js does with your own)
+      const L = av.lampAt && av.lampAt.run === av.run ? av.lampAt : (av.lampAt = { run: av.run, y: av.yaw + 0.62, r: 1.6, ...(G.view && G.view.lampSpot ? G.view.lampSpot(av.x, av.z, av.yaw) : null) });
+      av.lp.set(av.x - Math.sin(L.y) * L.r, 0.14, av.z - Math.cos(L.y) * L.r);
+      av.ld.set(av.x - av.lp.x, 0.9, av.z - av.lp.z).normalize();
+    }
 
     // the name: 2.2–12 m, a clear line, and the partner visible (lit, their torch on, or close); never over a scene
     const p = G.player;
@@ -746,6 +773,7 @@ export function initRemote() {
   function updateAvatars(dt) {
     const views = remoteViews();
     remoteCount = views.length;
+    for (let i = emTail.length; i--;) { try { emTail[i].update(dt); } catch { emTail[i].done = true; } if (emTail[i].done) emTail.splice(i, 1); }
     for (const av of avatars) av.used = false;
     if (views.length) {
       const inBed = (s) => s === 'bed9' || s === 'ride', bed9 = inBed(localSeatId()) || views.some((v) => inBed(v.seat));      // (everybody rides the same bed)
@@ -755,7 +783,7 @@ export function initRemote() {
         const av = avatarFor(r.id || ('peer' + i), slot);
         if (!av) continue;
         av.used = true;
-        if (av.character && av.character.wearSlot) av.character.wearSlot(slot);
+        if (av.character && av.character.wearSlot) av.character.wearSlot(slot, r.ch);
         setMerged(av, views.length >= MERGE_FROM);
         stepAvatar(av, r, shouldHide(r, slot, views, bed9), dt);
       }

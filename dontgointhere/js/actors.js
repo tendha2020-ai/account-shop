@@ -311,7 +311,8 @@ export function initActors() {
     player.x = p.pos.x; player.z = p.pos.z; player.yaw = p.yaw || 0;
     player.hidden = !!p.hidden; player.torch = !!p.flashlight;
     trackerUpdate(PT, player.x, player.z, dt);
-    if (G.camera && G.camera.isObject3D) G.camera.getWorldPosition(eyePoint);
+    if (G.view) G.view.eye(eyePoint, null);
+    else if (G.camera && G.camera.isObject3D) G.camera.getWorldPosition(eyePoint);
     else eyePoint.set(player.x, (p.pos.y || 0) + 1.62, player.z);
     readRemote(dt);
   }
@@ -491,7 +492,7 @@ export function initActors() {
     if (d > maxDist) return false;
     if (d > 1.2) {
       let yaw = player.yaw;
-      if (G.camera && G.camera.isObject3D) { G.camera.getWorldDirection(_v2); yaw = Math.atan2(-_v2.x, -_v2.z); }
+      if (G.camera && G.camera.isObject3D) { (G.view ? G.view.eye(null, _v2) : G.camera.getWorldDirection(_v2)); yaw = Math.atan2(-_v2.x, -_v2.z); }
       if (Math.abs(angleDelta(yaw, Math.atan2(-dx, -dz))) > 1.15) return false;
     }
     return wallClear(cx, cz, x, z);
@@ -896,7 +897,7 @@ export function initActors() {
     a.lookAt = (target) => {
       if (target === 'player') {
         a._lookMode = 'player';
-        if (G.camera && G.camera.isObject3D) character.lookAt(G.camera); else character.lookAt(eyePoint, { live: true });
+        if (G.camera && G.camera.isObject3D) character.lookAt(G.view ? G.view.head : G.camera); else character.lookAt(eyePoint, { live: true });
       } else if (!target) { a._lookMode = null; character.lookAt(null); }
       else { a._lookMode = 'point'; character.lookAt(target); }
       return a;
@@ -1858,7 +1859,7 @@ export function initActors() {
       const cst = a._chase && !(a._net && G.net && G.net.isGuest) ? a._chase.state : (a._net && a._net.state);
       if (d > 20 || (cst === 'hold' && !(a._chase && a._chase.done)) || cst === 'stagger') return out;
       let yaw = player.yaw;
-      if (G.camera && G.camera.isObject3D) { G.camera.getWorldDirection(_v2); yaw = Math.atan2(-_v2.x, -_v2.z); }
+      if (G.camera && G.camera.isObject3D) { (G.view ? G.view.eye(null, _v2) : G.camera.getWorldDirection(_v2)); yaw = Math.atan2(-_v2.x, -_v2.z); }
       const rel = angleDelta(yaw, Math.atan2(-dx, -dz));           // + = to the left
       out.dir = Math.abs(rel) < 0.6 ? 'ahead' : Math.abs(rel) > 2.2 ? 'behind' : rel > 0 ? 'left' : 'right';
       out.strength = clamp01(1 - d / 20);

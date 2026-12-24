@@ -1541,7 +1541,7 @@ export function initScares() {
 
   const S = {
     night: 0, budget: 0, fired: 0, tried: new Set(), firedIds: new Set(), lastFireT: -1e9, gap: FIRST_AT, nightT: 0,
-    open: true, running: null, evalT: 0, lineUntil: -1e9, lastNightIds: [], prevNightIds: [], firstNightDone: false, rng: makeRng((Date.now() ^ 0x5ca7e) >>> 0),
+    open: true, running: null, evalT: 0, lineUntil: -1e9, spokenUntil: -1e9, lastNightIds: [], prevNightIds: [], firstNightDone: false, rng: makeRng((Date.now() ^ 0x5ca7e) >>> 0),
     leftovers: [], log: [], blocked: null, scope: createScope(), duoOff: null,
     roll: 0, bonus: 0, mode: 'normal',
   };
@@ -1567,7 +1567,7 @@ export function initScares() {
       if (typeof raw !== 'function') continue;
       h[k] = function (...a) {
         try {
-          if (k === 'subtitle') note(a[2] && a[2].seconds);
+          if (k === 'subtitle') { const n = +(a[2] && a[2].seconds !== undefined ? a[2].seconds : a[2]); note(n); if (a[1]) S.spokenUntil = Math.max(S.spokenUntil, G.time + (n > 0 ? n : 4)); }
           else if (k === 'thought') note(a[1] && a[1].seconds);
           else note((a[0] && a[0].seconds) || 3);
         } catch (e) { /* never break the HUD */ }
@@ -1879,7 +1879,7 @@ export function initScares() {
     }
     const st = G.story;
     if (!st || !st.running) return;
-    if (G.state === 'playing' && !(st.ctx && st.ctx.skipping)) S.nightT += dt;
+    if (G.state === 'playing' && !(st.ctx && st.ctx.skipping) && !(G.emotes && G.emotes.self)) S.nightT += dt;      // (an emote is not calm time)
 
     const why = blockedWhy();
     S.blocked = why;
@@ -1895,7 +1895,7 @@ export function initScares() {
       return;
     }
     const mode = (G.settings && G.settings.jumpscares) || 'normal';
-    if (mode === 'off' || why) return;
+    if (mode === 'off' || why || (G.wheel && G.wheel.quietFor())) return;      // (nothing jumps at you in the first four seconds of an emote)
     if (S.fired >= S.budget) return;
     if (S.nightT < FIRST_AT || S.nightT - S.lastFireT < S.gap) return;
     S.evalT -= dt;
@@ -1925,6 +1925,10 @@ export function initScares() {
     get list() { return DEFS.map((d) => ({ id: d.id, tier: d.tier, nights: d.nights.slice(), where: d.where })); },
     budget(night = S.night) { return night === S.night && S.night ? S.budget : budgetFor(night, null); },
     cancel: cancelRunning,
+    /** Somebody is speaking, or was less than `after` seconds ago: asked of the line itself, so it holds while the window is closed, too. */
+    talking(after = 0) { return G.time < S.spokenUntil + after; },
+    /** The one that plays now (an id), or null. */
+    get runningId() { return S.running ? S.running.id : null; },
     get log() { return S.log; },
     state() {
       return {

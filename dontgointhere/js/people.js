@@ -13,6 +13,7 @@
 
 import { THREE, G, events, clamp, clamp01, lerp, damp } from './core.js';
 import { fx } from './render.js';
+import { castKey } from './avatars.js';
 
 const PI = Math.PI, HI = 0, FAR = 1;
 const sst = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -26,12 +27,15 @@ const WEAR = {
   pym: ['pym', ['legs']], edie: ['edie', ['legs']], okoro: ['okoro', ['legs']], aggie: ['aggie', ['legs']], aggie_coat: ['aggie_coat', []],
   unknown: ['unknown', ['legs']], new_starter: ['newstarter', []],
   casey: ['casey_0', []], casey_1: ['casey_1', []], casey_2: ['casey_2', []], casey_3: ['casey_3', []],
+  tendha: ['tendha', ['square']], lala: ['lala', ['phones']],
 };
 const GROUPS = {
   core: ['dani', 'gideon'], n1: ['pym', 'edie', 'okoro', 'aggie', 'unknown'], n2: ['edie', 'okoro', 'aggie', 'unknown'],
   n3: ['edie', 'okoro', 'aggie'], n4: ['okoro', 'aggie', 'aggie_coat'], n5: ['dani_n5', 'okoro'], f: ['newstarter'],
 };
-const BLOODY = /^(dani|dani_n5|gideon|casey_\d|hands)$/;
+const BLOODY = /^(dani|dani_n5|gideon|casey_\d|hands|hands_long|tendha|lala)$/;
+const CHOSEN = /^(casey|tendha|lala|hands_long)/;        // the players' own bodies: in no night's group, fetched when somebody has chosen them
+const HANDS = /^hands/;
 
 const files = new Map();          // file → { state: 'loading' | 'ready' | 'failed', data, users, promise }
 let started = false;
@@ -134,9 +138,9 @@ async function loadFile(file, load, priority = 1) {
     const get = (n, as) => load(p + n, { as, priority });
     const [bin, c, n, r, h, b] = await Promise.all([
       get(s + '.bin', 'buffer'), get('c.' + s + '.webp', 'image'), lo ? null : get('n.hi.webp', 'image'), lo ? null : get('r.hi.webp', 'image'),
-      file === 'hands' ? null : get('h.' + s + '.webp', 'image'), BLOODY.test(file) ? get('b.webp', 'image') : null,
+      HANDS.test(file) ? null : get('h.' + s + '.webp', 'image'), BLOODY.test(file) ? get('b.webp', 'image') : null,
     ]);
-    if (!bin || !c || (file !== 'hands' && !h)) { f.state = 'failed'; again(); return null; }
+    if (!bin || !c || (!HANDS.test(file) && !h)) { f.state = 'failed'; again(); return null; }
     const data = parse(await gunzip(bin));
     data.file = file; data.low = lo; data.bloodMask = b; data.colorImage = b ? c : null;
     data.map = texture(c, true, 'p:' + file);
@@ -179,7 +183,7 @@ const wanted = new Set(['core']);
 function sweep() {
   const need = new Set(['hands']);
   for (const g of wanted) for (const k of GROUPS[g] || []) need.add(k);
-  for (const [k] of files) if (!need.has(k) && !/^casey/.test(k)) freeFile(k);
+  for (const [k] of files) if (!need.has(k) && !CHOSEN.test(k)) freeFile(k);
 }
 
 function provideAll() {
@@ -200,9 +204,12 @@ events.on('assets', provideAll);
 events.on('net', () => {
   const net = G.net;
   if (!net || !G.assets) return;
-  if (net.mode === 'solo') { for (const k of [...files.keys()]) if (/^casey/.test(k)) freeFile(k); return; }
-  for (const p of net.peers || []) { const w = WEAR[p.slot > 0 ? 'casey_' + p.slot : 'casey']; if (w && !files.has(w[0])) loadFile(w[0], (q, o) => G.assets.load(q, o), 2); }
+  if (net.mode === 'solo') { const me = G.settings && G.settings.character; for (const k of [...files.keys()]) if (CHOSEN.test(k) && k !== me && !(k === 'hands_long' && /^(tendha|lala)$/.test(me))) freeFile(k); return; }
+  for (const p of net.peers || []) { const w = WEAR[castKey(p.ch, p.slot)]; if (w && !files.has(w[0])) loadFile(w[0], (q, o) => G.assets.load(q, o), 2); }
 });
+
+/** The makers' two (avatars.js): their files on request. → Promise<boolean> */
+export function loadPerson(file, priority = 2) { return G.assets ? loadFile(WEAR[file] ? WEAR[file][0] : file, (p, o) => G.assets.load(p, o), priority).then((d) => !!d) : Promise.resolve(false); }
 
 export function personReady(key) { const w = WEAR[key], f = w && files.get(w[0]); return !!(f && f.state === 'ready'); }
 
@@ -309,6 +316,7 @@ function hairMaterial(map, low) {
 function materialsFor(data) {
   data.matBody = bodyMaterial(data.map, data.normalMap, data.roughnessMap, data.low);
   data.matHair = data.hairMap ? hairMaterial(data.hairMap, data.low) : null;
+  if (data.matHair && !data.low && /^(tendha|lala)$/.test(data.file)) data.matHair.roughness = 0.88;      // their dark hair went grey under the ceiling lamps
 }
 
 /** Tiny stand-ins with the same materials, so that their programs exist before the menu shows. */
@@ -716,7 +724,7 @@ function apply(attr, part, w, slack, side) {
       for (let c = 0; c < 3; c++) { const j = i * 3 + c; a[j] += q * ((sd ? sd.d[j] * sd.k * 1.15 : 0) + (bl ? bl.d[j] * bl.k * 0.42 : 0) + (br ? br.d[j] * br.k * 0.55 : 0)); }
     }
   }
-  attr.clearUpdateRanges(); attr.addUpdateRange(0, n); attr.needsUpdate = true;
+  attr.clearUpdateRanges(); if (!attr.whole) attr.addUpdateRange(0, n); attr.needsUpdate = true;          // (whole: emoteprops.js has just moved the rest of it as well)
 }
 
 /** How far a thigh points forward (+) or back (-), seen from the pelvis; and which way down is for the cloth on it. */
@@ -763,7 +771,7 @@ function unseen(ch) {
   if (!g.visible || G.state === 'menu' || G.state === 'boot' || G.state === 'loading' || (fx.fade ?? 0) > 0.98) return true;
   let o = g; while (o.parent) { if (!o.visible) return true; o = o.parent; }
   if (o !== G.scene || !G.camera) return true;
-  if (!ch._seen) return true;                     // never drawn yet
+  if (!ch._seen || ch.mine) return true;          // never drawn yet; or your own body (view.js): better a change in the middle of an emote than the plain figure to its end
   const now = G.time ?? performance.now();
   if (frAt !== now) { frAt = now; G.camera.updateMatrixWorld(); _fr.setFromProjectionMatrix(_m.multiplyMatrices(G.camera.projectionMatrix, _m2.copy(G.camera.matrixWorld).invert())); }
   _sp.center.setFromMatrixPosition(g.matrixWorld); _sp.center.y += 0.9; _sp.radius = 1.5;
@@ -785,7 +793,7 @@ export function dressPerson(ch, key, items = {}, onDone = null, now = false) {
 /** The co-op people are in no night's group: their files come when one of them is really there. */
 function askFor(job) {
   const f = files.get(job.file);
-  if (/^casey/.test(job.file) && G.assets && (!f || (f.state === 'failed' && !job.asked))) { job.asked = true; loadFile(job.file, (p, o) => G.assets.load(p, o), 2); }
+  if (CHOSEN.test(job.file) && G.assets && (!f || (f.state === 'failed' && !job.asked))) { job.asked = true; loadFile(job.file, (p, o) => G.assets.load(p, o), 2); }
 }
 /** Undo (another body follows, or the person leaves). */
 export function undress(ch) {
@@ -800,6 +808,7 @@ function finish(job) {
   waiting.delete(job);
   if (ch._dressJob !== job || !f || !f.data) return;
   let body;
+  if (ch.refit && CHOSEN.test(job.file)) ch.refit(f.data.head.H, f.data.head.build);          // (a pooled avatar may have been somebody of another size)
   try { body = new Body(ch, f.data, job.wear); } catch (err) { console.warn('[people] dress ' + job.key, err); return; }
   f.users++;
   if (ch.body) ch.body.dispose();
@@ -858,6 +867,7 @@ export function pumpDressing() {
   lastPump = now;
   if (!waiting.size) return;
   for (const job of waiting) {
+    if (job.ch._dressJob !== job) { waiting.delete(job); continue; }          // (they have been given somebody else's body since: nobody needs this file)
     const f = files.get(job.file);
     if (!f || f.state !== 'ready') { if (!f && job.ch._seen) askFor(job); continue; }
     if (!unseen(job.ch)) continue;
@@ -956,7 +966,7 @@ export function stepContacts(list) {
       contacts.put(e[12], e[14], Math.min(0.55, h * 0.72), h * 1.15, Math.atan2(e[8], e[10]), 0.8, 0.012);
     }
   }
-  for (const ch of worn) if (!done.has(ch)) one(ch);
+  for (const ch of worn) if (!done.has(ch) && !ch.isShade) one(ch);
   contacts.end();
 }
 const _q3 = new THREE.Vector3(), worn = new Set();
@@ -982,6 +992,8 @@ const VIEW = {
 };
 
 /** The rig exists at once and is empty; the arms come into it when their file has. */
+let lastRig = null;
+export const lastViewHands = () => lastRig;
 export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } = {}) {
   const group = new THREE.Group(); group.name = 'viewhands';
   const sockets = { L: new THREE.Object3D(), R: new THREE.Object3D() };
@@ -998,7 +1010,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
     s.q1.setFromEuler(new THREE.Euler(v.r[0], sg * v.r[1], sg * v.r[2], 'YXZ'));
     s.curl = CURL[v.c];
   }
-  let arms = null, sleeves = null, x = null, rest = null, own = null, blood = 0, bloodWas = -1, tremble = 0, time = 0, dataH = null, skel = null, disposed = false;
+  let want = 'hands', from = null, cuffs = null, cuffHex = null, extra = null, arms = null, sleeves = null, x = null, rest = null, own = null, blood = 0, bloodWas = -1, tremble = 0, time = 0, dataH = null, skel = null, disposed = false;
   let sleeveHex = sleeve, lamp = null;
   const rigApi = {
     group, sockets, empty: true,
@@ -1012,25 +1024,43 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       return rigApi;
     },
     get pose() { return { L: st.L.name, R: st.R.name }; },
+    /** Whose arms (avatars.js dressHands): the file, the colours, and what is on the fingers ('ring' | 'plaster' | null). The arms worn now stay until the new ones are in. */
+    look(o = {}) {
+      want = o.file || 'hands'; if (o.skin != null) { skin = o.skin; if (arms) arms.material.color.setHex(skin); }
+      if (o.cuff !== undefined) cuffHex = o.cuff;
+      if (o.extra !== undefined && o.extra !== extra) { extra = o.extra; if (from === want) strip(); }
+      if (cuffs && cuffHex != null) cuffs.material.color.setHex(cuffHex);
+      if (want !== 'hands') loadPerson(want);
+      return o.sleeve !== undefined ? rigApi.setSleeve(o.sleeve) : rigApi;
+    },
     setSleeve(hex) { sleeveHex = hex; if (sleeves) { sleeves.visible = hex != null; if (hex != null) sleeves.material.color.setHex(hex); } return rigApi; },
     setBlood(k) { blood = clamp01(k || 0); return rigApi; },
     setTremble(k) { tremble = clamp01(k || 0); return rigApi; },
     update,
-    dispose() { disposed = true; group.removeFromParent(); if (arms) { dropGeometry(arms.geometry, dataH.body); dropGeometry(sleeves.geometry, dataH.body); skel.dispose(); arms.material.dispose(); sleeves.material.dispose(); } },
+    dispose() { disposed = true; group.removeFromParent(); strip(); },
   };
-  function build(data) {
+  lastRig = rigApi;
+  function strip() {
+    if (!arms) return;
+    for (const m of [arms, sleeves, cuffs]) if (m) { m.removeFromParent(); dropGeometry(m.geometry, dataH.body); m.material.dispose(); }
+    skel.dispose(); for (const b of loose) b.removeFromParent();
+    const f = files.get(from); if (f) f.users--;
+    arms = sleeves = cuffs = from = null; loose = []; bloodWas = -1; rigApi.empty = true;
+  }
+  let loose = [];
+  function build(data, file) {
     if (disposed || arms) return;
-    dataH = data;
+    dataH = data; from = file; files.get(file).users++;
     own = {};
-    for (const n of ['elbowL', 'elbowR', 'handL', 'handR']) { own[n] = new THREE.Object3D(); own[n].name = 'v' + n; group.add(own[n]); }
+    for (const n of ['elbowL', 'elbowR', 'handL', 'handR']) { own[n] = new THREE.Object3D(); own[n].name = 'v' + n; group.add(own[n]); loose.push(own[n]); }
     // bones that these arms do not use sit on a dummy
-    const idle = new THREE.Object3D(); group.add(idle);
+    const idle = new THREE.Object3D(); group.add(idle); loose.push(idle);
     x = {}; rest = {};
     const bones = [], inv = [];
     data.bones.forEach((n, i) => {
       restMatrix(data, i, _m); inv.push(new THREE.Matrix4().copy(_m).invert());
       let b = own[n];
-      if (!b && n.startsWith('foreTw')) { b = new THREE.Object3D(); group.add(b); x[n] = b; }
+      if (!b && n.startsWith('foreTw')) { b = new THREE.Object3D(); group.add(b); loose.push(b); x[n] = b; }
       if (!b && /^(th|in|mi|ri|pi)[AB]/.test(n)) {
         const pn = HELPER_PARENT(n);
         b = new THREE.Object3D(); b.name = 'v' + n;
@@ -1043,7 +1073,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
     });
     skel = new THREE.Skeleton(bones, inv);
     const mk = (g, col) => {
-      const geo = geometryFor(data.body); geo.setIndex(indexFor(data.body, HI, new Set([g])));
+      const geo = geometryFor(data.body); geo.setIndex(indexFor(data.body, HI, new Set(g === 'cuff' ? [g, extra] : [g])));
       const mat = data.matBody.clone(); mat.color.setHex(col);
       const m = new THREE.SkinnedMesh(geo, mat);
       m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; m.raycast = () => {}; m.name = 'viewhands:' + g;
@@ -1052,14 +1082,19 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       return m;
     };
     arms = mk('arms', skin); sleeves = mk('sleeve', sleeveHex ?? 0xffffff); sleeves.visible = sleeveHex != null;
+    if (data.body.lods[0].groups.cuff) cuffs = mk('cuff', cuffHex ?? 0xffffff);
     const L = (n) => { const i = data.bones.indexOf(n); return new THREE.Vector3(data.pos[i * 3], data.pos[i * 3 + 1], data.pos[i * 3 + 2]); };
     own.fore = L('handR').distanceTo(L('elbowR'));
-    if (torch) { lamp = torch(); lamp.traverse((o) => { o.castShadow = false; o.raycast = () => {}; }); lamp.rotation.x = -46 * D; lamp.position.set(-0.004, 0.012, 0.004); sockets.R.add(lamp); }
+    if (torch && !lamp) { lamp = torch(); lamp.traverse((o) => { o.castShadow = false; o.raycast = () => {}; }); lamp.rotation.x = -46 * D; lamp.position.set(-0.004, 0.012, 0.004); sockets.R.add(lamp); }
     rigApi.empty = false;
     update(1e-3);
   }
   function update(dt) {
-    if (rigApi.empty) { const f = files.get('hands'); if (f && f.state === 'ready') build(f.data); if (rigApi.empty) return; }
+    if (from !== want) {
+      const f = files.get(want), h = files.get('hands');
+      if (f && f.state === 'ready') { strip(); build(f.data, want); } else if (rigApi.empty && h && h.state === 'ready') build(h.data, 'hands');
+    }
+    if (rigApi.empty) return;
     time += dt;
     if (lamp) lamp.visible = st.R.name === 'torch' && st.R.k > 0.35;
     const lv = Math.ceil(blood * 5 - 1e-6);

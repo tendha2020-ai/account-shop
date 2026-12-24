@@ -3678,6 +3678,7 @@ export function setListener(pos, yaw = 0) {
     updateVoice(A, v, now, false);
   }
   for (const h of loops) if (h.v && h.v.spatial) updateVoice(A, h.v, now, false);
+  for (const v of guests) if (v.spatial) updateVoice(A, v, now, false);
   if (realNow() - lastTickReal > 0.015) tick();
 }
 
@@ -3987,6 +3988,41 @@ function refreshLoops(now) {
   }
 }
 
+/* ---- a loop from outside the bank (tunes.js) ---- */
+
+const guests = new Set();
+/** buffer: a file laid out like our own loops. it: { gain, takes }. phase(moment on the performance clock, in s, when it is first heard) → where in the loop to begin. */
+export function playLoopBuffer(buffer, it, { pos = null, phase = () => 0, volume = 1, fade = 0.08, wait = 0, wet = 0.12, maxDist = 40, engine = A } = {}) {
+  if (!buffer || !engine || dead || (engine === A && (softSuspended || A.ctx.state !== 'running'))) return null;
+  const E = engine, late = (E.ctx.baseLatency || 0) + (E.ctx.outputLatency || 0), lead = Math.max(0.012, wait - late), from = E.ctx.currentTime;
+  const p = new Patch(E, from + lead), at = phase(realNow() + lead + late);
+  const { s } = bed(p, { takes: it.takes, buf: buffer, gain: 1, shift: clickShift(buffer), on: 0 }, { phase: at });
+  const v = routeVoice(E, p, { gain: it.gain, wet, maxDist }, { pos, volume, maxDist, wet }, true), g = v.vg.gain, score = E.moods && E.moods.real;
+  p.extra.push(...v.nodes); g.value = 0; g.setTargetAtTime(volume * it.gain, p.t0, fade / 4);
+  let on = false;
+  const heed = (x) => { if (score && x !== on) { on = x; score.cues += x ? 1 : -1; } };       // the score steps back, as for a cue
+  heed(volume > 0); guests.add(v);
+  p.onDone = () => { heed(false); guests.delete(v); };
+  return {
+    t0: p.t0, phase: at, dead: () => p.dead, time: () => E.ctx.currentTime, heard: () => (E.ctx.state === 'running' ? E.ctx.currentTime - late : null),
+    level(x, ramp) { if (p.dead) return; const t = E.ctx.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(x * it.gain, t, Math.max(0.005, ramp / 4)); heed(x > 0); },
+    setRate(a, b, t, ramp) { const r = s.playbackRate; r.cancelScheduledValues(t); r.setValueAtTime(a, t); r.linearRampToValueAtTime(b, t + ramp); },
+    setPos(q) { if (v.pos) { v.pos.x = q.x; v.pos.z = q.z; if (typeof q.y === 'number') v.pos.y = q.y; } },
+    stop(f) { if (!p.dead) { heed(false); fadeKill(E, v, f); } },
+  };
+}
+/** His hum or his wheel, wherever it is, loud enough to be made out from here. */
+export function dangerAudible(list = null) {
+  let any = false;
+  for (const h of loops) {
+    if (!DANGER.has(h.name) || !h.v || h.raw === 0) continue;
+    const k = h.vol * (h.v.spatial ? Math.max(h.v.cl, h.v.cr) : 1);
+    if (list) list.push([h.name, +k.toFixed(3), +(h.raw ?? h.rate).toFixed(2), h.v.vol, h.v.muffled || h.v.occl]);
+    if (k > 0.05) any = true;
+  }
+  return any;
+}
+
 /* ---- ambience, heartbeat ---- */
 
 /** 'silence' | 'calm' | 'uneasy' | 'dread' | 'chase' | 'room' | 'ending' — crossfades over `seconds`. */
@@ -4156,6 +4192,7 @@ export function stopAll(fade = 0.5) {
   duck(0, fade);
   if (!A) return;
   for (const v of [...A.voices]) { A.voices.delete(v); fadeKill(A, v, fade); }
+  for (const v of guests) fadeKill(A, v, fade);
   A.moods.set('silence', fade);
   A.heart.set(0, 0);
 }

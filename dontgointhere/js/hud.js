@@ -32,6 +32,7 @@ const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];   // nigh
 const DEFAULTS = {
   quality: 'auto', sensitivity: 1, volume: 0.8, brightness: 1, invertY: false, headBob: true, leftHanded: false,
   subtitleSize: 1, reduceFlashes: false, vibration: true, waypoints: true, jumpscares: 'normal',
+  character: 'casey', characterAsked: false, thirdPerson: false,
 };
 
 /**
@@ -489,7 +490,7 @@ function closeScreen(s) {
   syncModal();
 }
 function isOpen(s) { return !!s && stack.includes(s); }
-const PANEL_SCREENS = new Set(['menu', 'pause', 'confirm', 'settings', 'how', 'duo']);
+const PANEL_SCREENS = new Set(['menu', 'pause', 'confirm', 'settings', 'how', 'duo', 'who']);
 /** A panel over the running night (pause, or settings / how to play / a confirm from it): tutorial cards hold their time. */
 function holdsTut() { return stack.some((x) => x.name === 'pause'); }
 function syncModal() {
@@ -824,10 +825,13 @@ function buildMenu() {
   D.miContinue.appendChild(D.miContinueNote);
   D.miNew = navItem('Clock in', onNewGame);
   D.miDuo = navItem('Clock in together', () => openDuo());
+  D.miWho = navItem('Who\u2019s on shift?', () => { if (G.who) G.who.open({ from: 'menu' }).then(paintWho); });
+  D.miWhoNote = h('span', 'dg-item__note');
+  D.miWho.appendChild(D.miWhoNote);
   D.miSettings = navItem('Settings', () => openSettings());
   D.miHow = navItem('How to play', () => openHowTo());
   D.miCredits = navItem('Credits', () => { hud.showCredits(); });
-  add(list, D.miContinue, D.miNew, D.miDuo, D.miSettings, D.miHow, D.miCredits);
+  add(list, D.miContinue, D.miNew, D.miDuo, D.miWho, D.miSettings, D.miHow, D.miCredits);
 
   const foot = h('div', 'dg-menu__foot');
   D.menuEndings = h('div', 'dg-menu__endings');
@@ -850,8 +854,12 @@ async function onNewGame() {
     const ok = await confirmBox({ title: 'Start the week again?', text: 'You will clock in on Monday night. The week so far will be lost.', yes: 'Clock in', no: 'Cancel' });
     if (!ok) return;
   }
+  // whose shift it is: asked once, the first time (whoscreen.js); Back is back to the title
+  if (G.who && G.settings.character === 'casey' && !G.settings.characterAsked && !(await G.who.open({ from: 'start' }))) return;
+  paintWho();
   menuGo('start');
 }
+function paintWho() { if (D.miWho) { D.miWho.hidden = !G.who; D.miWhoNote.textContent = G.who ? G.who.name(G.settings.character) : ''; } }
 
 function buildPause() {
   const p = D.pause = h('div', 'dg-pause');
@@ -1103,6 +1111,7 @@ function buildSettings() {
     sliderRow('subtitleSize', 'Subtitle size', 0.85, 1.5, 0.05, pct, 'Subtitles will be this size.'),
     sliderRow('sensitivity', 'Look sensitivity', 0.3, 2.5, 0.1, (v) => v.toFixed(1) + '\u00d7', 'How fast the view turns.'),
     toggleRow('invertY', 'Invert look', 'Push up to look down.'),
+    toggleRow('thirdPerson', 'See yourself', 'Third person: the camera stands behind you. V, VIEW or D-pad down does the same. Some moments are only seen from inside.'),
     toggleRow('headBob', 'Head bob', 'Camera sway while you walk. Turn it off if it makes you queasy.'),
     choiceRow('jumpscares', 'Jumpscares', [['off', 'Off'], ['normal', 'Normal'], ['more', 'More']],
       'Sudden scares that can come at any time between the story\u2019s own. Off leaves only the story. More: you were warned.'),
@@ -1121,7 +1130,7 @@ function buildSettings() {
   }
   for (const r of rows) p.body.appendChild(r.el);
   const reset = navItem('Restore defaults', () => {
-    for (const k of Object.keys(DEFAULTS)) if (k in G.settings) G.settings[k] = DEFAULTS[k];
+    for (const k of Object.keys(DEFAULTS)) if (k in G.settings && !/^character/.test(k)) G.settings[k] = DEFAULTS[k];      // (who you are is no setting of this page)
     queueSave(true);
     hud.toast('Settings restored.');
   }, 'dg-item--small');
@@ -1193,6 +1202,8 @@ function buildHowTo() {
     [['E', or, zone('Left click')], 'Use what you are looking at: doors, switches, papers.'],
     [['F'], 'Torch.'],
     [['Shift'], 'Hold to run. You tire quickly.'],
+    [['V'], 'See yourself, or look through your own eyes again.'],
+    [['G'], 'Emotes: then 1 to 5, or move the mouse and click. Any step ends one.'],
     [['Esc', or, 'P'], 'Pause.'],
   ], 'If the mouse cannot be captured, hold the mouse button and drag to look, or turn with the left and right arrows.');
 
@@ -1202,6 +1213,8 @@ function buildHowTo() {
     [[zone('Big button')], 'Use what you are looking at. It shows what it will do. Some things you hold.'],
     [[zone('Torch')], 'Light.'],
     [[zone('Run')], 'Hold to run. You tire quickly.'],
+    [[zone('View')], 'See yourself, or look through your own eyes again.'],
+    [[zone('Emote')], 'Tap one of the five. Any step ends it.'],
     [[zone('Top corner')], 'Pause.'],
   ], 'Left-handed? Swap the sides in Settings.');
 
@@ -1211,6 +1224,8 @@ function buildHowTo() {
     [['A'], 'Use.'],
     [['Y'], 'Torch.'],
     [['LT', or, 'L3'], 'Run.'],
+    [[zone('D-pad down')], 'See yourself, or look through your own eyes again.'],
+    [[zone('D-pad up')], 'Emotes: right stick to choose, A to start.'],
     [['Start'], 'Pause.'],
   ]);
 
@@ -1462,7 +1477,7 @@ function wardEntry(o, i) {
   if (!name) return null;
   const slot = Number.isInteger(e.slot) && e.slot >= 0 && e.slot < MAX_WARD ? e.slot : null;
   const id = e.id != null ? String(e.id) : '';
-  return { key: id || 'n:' + name + ':' + i, id, name, slot, color: e.color, host: !!e.host, you: !!(e.you || e.me === true || e.local === true) };
+  return { key: id || 'n:' + name + ':' + i, id, name, slot, color: e.color, ch: e.ch || 'casey', host: !!e.host, you: !!(e.you || e.me === true || e.local === true) };
 }
 /**
  * Who is on the ward, in slot order, as `DUO.max` places (null = free). From net.js's roster when it sends one, else
@@ -1570,7 +1585,9 @@ function duoRender() {
       li.style.setProperty('--pcg', rgba(color, 0.6));
       add(li, h('i', 'dg-duo__dot'), h('span', 'dg-duo__name', p ? p.name : 'Free'),
         p && p.you ? h('span', 'dg-duo__you', 'you') : null,
-        p && p.host ? h('span', 'dg-duo__role', 'host') : null);
+        p && p.host ? h('span', 'dg-duo__role', 'host') : null,
+        p && G.who ? h('span', 'dg-duo__ch', G.who.name(p.you ? G.settings.character : p.ch)) : null,
+        p && p.you && G.who ? D.duoChange || (D.duoChange = navItem('Change', () => G.who.open({ from: 'lobby', onPick: () => duoRender() }).then(() => { if (scr.duo && isOpen(scr.duo) && itemsOf(scr.duo).includes(D.duoChange)) select(scr.duo, D.duoChange, true); }), 'dg-duo__change')) : null);
       D.duoRoster.appendChild(li);
     }
     D.duoCount.textContent = count + ' / ' + max;
@@ -2171,6 +2188,8 @@ function showMenu({ canContinue = false, endings = [], night = 0 } = {}) {
   releasePointer();
   // anything modal or transient from the game goes away
   if (isOpen(scr.confirm)) confirmDone(false);
+  if (G.who) G.who.close();
+  paintWho();
   closeScreen(scr.settings);
   closeScreen(scr.how);
   closeDuo();
@@ -2216,6 +2235,7 @@ function hideMenu() {
   cancel(S.menuBusyTimer);
   if (isOpen(scr.menu)) {
     if (isOpen(scr.confirm)) confirmDone(false);
+    if (G.who) G.who.close();
     closeScreen(scr.settings);
     closeScreen(scr.how);
     closeDuo();
@@ -3500,6 +3520,8 @@ const TUTORIAL_KEYS = {
     mouse: [['Shift'], 'Hold to run. Running drains stamina.'],
     gamepad: [['LT'], 'Hold to run. Running drains stamina.'],
   },
+  'view: see yourself.': { mouse: [['V'], 'See yourself.'], gamepad: [['D-pad down'], 'See yourself.'] },
+  'emote: five moves, five tunes.': { mouse: [['G'], 'Emotes: five moves, five tunes.'], gamepad: [['D-pad up'], 'Emotes: five moves, five tunes.'] },
 };
 function renderTutorial(text) {
   const el = D.tutText;
@@ -3544,11 +3566,18 @@ function nextTutorial() {
   renderTutorial(item.text);
   void D.tut.offsetWidth;
   D.tut.classList.add('is-on');
-  item.timer = after(item.seconds, () => {
+  const over = () => {
     D.tut.classList.remove('is-on');
     item.timer = after(0.6, () => { item.resolve(); nextTutorial(); });
-  });
-  item.timer.hold = holdsTut;      // under a menu (duo pause: the night goes on) the card keeps its time for later
+  };
+  item.close = () => { if (!item.timer.hold) return; cancel(item.timer); over(); };
+  item.timer = after(item.seconds, over);
+  item.timer.hold = () => holdsTut() || /dg-(emoting|wheel-open)/.test(document.body.className);      // under a menu (duo pause: the night goes on) the card keeps its time for later
+}
+/** What this card says has just been done: away with it. */
+function tutorialDone(text) {
+  for (let i = S.tutQueue.length; i--;) if (S.tutQueue[i].text === text) S.tutQueue.splice(i, 1)[0].resolve();
+  if (S.tut && S.tut.text === text) S.tut.close();
 }
 function clearTutorials() {
   if (S.tut) cancel(S.tut.timer);
@@ -3899,7 +3928,7 @@ export const hud = {
   setHold,
   /** Alias of setHold (the wave-1 name). */
   setHoldProgress: setHold,
-  showTerminal, showClipping, showCallBell, setThreat, setSlats, tutorial, setSpeakers,
+  showTerminal, showClipping, showCallBell, setThreat, setSlats, tutorial, tutorialDone, setSpeakers,
 
   // --- contract addendum 4 (wave 3) ---
   /** "Clock in together" panel. Emits ui duo:host {name} / duo:join {code, name} / duo:start {cont} / duo:leave. */
@@ -3921,6 +3950,9 @@ export const hud = {
   // --- contract addendum 5 (co-op for 2-4) ---
   /** The others on the ward under the clock: [{ id, name, slot, color, connected, host }] or null. */
   setRoster,
+
+  /** For whoscreen.js: this file's own widgets and screen rules, so that its screen behaves like every other. */
+  kit: { h, add, navItem, makeScreen, openScreen, closeScreen, select, sfx: (n, v) => sfx(n, v), mount: (el) => R.insertBefore(el, D.confirm) },
 
   // --- extras ---
   /** Close the open document (resolves showNote's promise). */

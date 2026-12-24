@@ -102,6 +102,10 @@ async function boot() {
   try { initScares(); } catch (err) { console.warn('[scares]', err); }   // the Scare Director (scares.js)
   try { initNet(); } catch (err) { console.warn('[net]', err); }         // playing together (net.js); inert in solo
   try { initRemote(); } catch (err) { console.warn('[remote]', err); }   // the shared game + the partner (remote.js); before warmup: it reserves a light
+  // who you are, seeing yourself, the emotes (CONTRACT7). Each is an extra: the night runs without any of them.
+  for (const [load, fn] of [[() => import('./whoscreen.js'), 'initWho'], [() => import('./view.js'), 'initView'], [() => import('./wheel.js'), 'initWheel'], [() => import('./emotes.js'), 'initEmotes']]) {
+    try { (await load())[fn](); } catch (err) { console.warn('[' + fn + ']', err); }
+  }
   progress(0.8, 'Reading the board');
   await nextFrame();
 
@@ -285,8 +289,8 @@ function duoNotHost(e) {
     const o = { phase: 'lobby', me: n.me?.name, peer: host?.name || null, isHost: false, code: n.code || null, canContinue: false, continueNight: 0 };
     // co-op (CONTRACT5): everyone on the ward, me included, when net.js has a roster
     if (Array.isArray(n.peers) && n.me) {
-      o.roster = [{ id: n.me.id, name: n.me.name, slot: n.me.slot, color: n.me.color, host: false, you: true },
-        ...n.peers.map((q) => ({ id: q.id, name: q.name, slot: q.slot, color: q.color, host: !!q.host || q.id === n.hostId, you: false }))]
+      o.roster = [{ id: n.me.id, name: n.me.name, slot: n.me.slot, color: n.me.color, ch: n.me.ch, host: false, you: true },
+        ...n.peers.map((q) => ({ id: q.id, name: q.name, slot: q.slot, color: q.color, ch: q.ch, host: !!q.host || q.id === n.hostId, you: false }))]
         .sort((a, b) => (a.slot ?? 9) - (b.slot ?? 9));
     }
     hud.duo?.set?.(o);
@@ -426,6 +430,7 @@ function placeMenuCamera(dt) {
   menuT += dt;
   const cam = G.camera;
   if (!cam) return;
+  try { if (G.who?.camera(cam, dt)) return; } catch (err) { console.warn('[who]', err); }              // the chooser's stage
   try { if (G.legacy?.titleCamera?.(cam, menuT)) return; } catch { /* fall back to the old shot */ }   // legacy.js: down the hall at Room 9's door
   const x = 10.2 + Math.sin(menuT * 0.11) * 0.5;
   const z = 13.5 + Math.sin(menuT * 0.07) * 0.25;
@@ -435,7 +440,7 @@ function placeMenuCamera(dt) {
 
 /* -------------------------------------------------------------------- loop */
 
-const camDir = new THREE.Vector3();
+const camDir = new THREE.Vector3(), earPos = new THREE.Vector3();
 
 // Two-page duo tests (?debug&net=local): headless Chromium only gives animation frames to the front tab, so a page
 // in the background is stepped by a timer instead (simulation only, no drawing) and is not paused when hidden.
@@ -464,6 +469,7 @@ function step(now, draw) {
   input.updateInput?.();
   G.net?.update(rdt);              // duo: heartbeats, the 12 Hz avatar stream, G.players (real time: the ward never stops)
   G.remote?.update(rdt);           // duo: the partner's avatar, queued shared tasks, the host's clock
+  G.wheel?.update(rdt);            // the emote wheel (an overlay: the night goes on)
 
   if ((G.state === 'playing' || G.state === 'cutscene') && !duoPaused && input.pressed('pause')) pause();
 
@@ -478,6 +484,8 @@ function step(now, draw) {
       G.scares?.update(h);
       G.blood?.update(h);
       G.player.update(h);
+      G.emotes?.update?.(h);
+      G.view?.update(h);           // last on the camera; actors and level cull by it
       G.actors.update(h);
       G.level.update(h);
       // a press (E, F) belongs to one step only: below 20 fps there are two steps per frame, and the torch
@@ -491,8 +499,8 @@ function step(now, draw) {
   }
 
   const cam = G.camera;
-  cam.getWorldDirection(camDir);
-  audio.setListener(cam.position, Math.atan2(-camDir.x, -camDir.z));
+  if (G.view) G.view.ear(earPos, camDir); else { earPos.copy(cam.position); cam.getWorldDirection(camDir); }
+  audio.setListener(earPos, Math.atan2(-camDir.x, -camDir.z));
 
   assets.tick(rdt);
   hud.update?.(rdt);

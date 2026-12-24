@@ -28,6 +28,10 @@ The hums (`hum_waltz`, `hum_waltz_b`, `hum_close`, `hum_dani`, `hum_duet` in ass
 
 The package also credits, for its community pieces: Margaret Toigo, Elvaerwyn, culturalibre, RehmanPolanski, aethelraed, mindfront and wdg (CC0 1.0).
 
+TENDHA and LALA (`tendha.*`, `lala.*`) and their first-person arms (`hands_long.*`) are designs of our own, built on the same package (all CC0 1.0): MakeHuman's base body, shapes and
+rig weights, skins (middleage_caucasian_male, young_african_female, young_caucasian_male), eyebrow001 and 009, eyes, teeth, eyelashes01, male_casualsuit03 and 06, male_elegantsuit01, shoes02 and 03,
+and the community suit `outfit_toigo_suit_with_dinner_jacket` (Margaret Toigo, going by its file name). Hair, spectacles, watch chain, headphones, plasters, ring, armband, marble and paint are ours.
+
 ## Surfaces (assets/tex)
 
 All by Lennart Demes, ambientCG, CC0 1.0 (https://docs.ambientcg.com/license/).
@@ -729,3 +733,27 @@ https://github.com/sgossner/VSCO-2-CE · CC0 1.0
 - ViolinEnsTrem__VlnEns_Trem_D5_v2.wav -> chase_b, reveal, stinger_hard
 - ViolinEnsTrem__VlnEns_Trem_E4_v1.wav -> riser
 
+## Emotes and their music (assets/emotes)
+
+The ten emotes (moves, props, effects) and the ten tunes (notes, arrangement, mix) are our own. The tunes are played on single recorded notes and hits by these people, all CC0 1.0; the rest is synthesised by our own code.
+
+| Source | Author | Page | Heard in |
+|---|---|---|---|
+| VSCO 2 Community Edition | Versilian Studios (S. Gossner, S. Dalzell and players) | https://github.com/sgossner/VSCO-2-CE | watch, statue, throne, sharp, drip, boxing, quiet, shadow |
+| VCSL | Versilian Studios | https://github.com/sgossner/VCSL | watch, throne, sharp, drip, boxing, quiet, shadow |
+| Swirly Drums | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.swirly-drums | watch, quiet |
+| Big Rusty Drums | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.big-rusty-drums | sharp, surf, boxing, flip, shadow |
+| Black And Green Guitars | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.black-and-green-guitars | surf, flip |
+| Growlybass | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.growlybass | surf, flip |
+| Black And Blue Basses | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.black-and-blue-basses | throne |
+| Meatbass | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.meatbass | watch, sharp, quiet |
+| Double bass | D. Smolken | https://github.com/sfzinstruments/dsmolken.double-bass | drip |
+| Virtuosity Drums | Versilian Studios and contributors | https://github.com/sfzinstruments/virtuosity_drums | throne |
+| Brick Drop | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Ceramics | statue |
+| Valve Squeaks, Tin Metal Bell Drop | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Metal | surf, boxing |
+| Cloth Swoosh | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Swooshes | sharp |
+| Bathtub Dripping | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Water | drip |
+| 100 CC0 SFX (bell_01, dishes_02, key_open_01, key_open_02) | rubberduck | https://opengameart.org/content/100-cc0-sfx | sharp, quiet, watch |
+| Ticking clock | bart | https://opengameart.org/content/ticking-clock | watch |
+
+`hum_drip` and `hum_quiet` are computer-sung with Kokoro-82M (see Voices).

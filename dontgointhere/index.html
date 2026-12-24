@@ -64,9 +64,15 @@
   <link rel="modulepreload" href="js/voices.js" data-kb="4">
   <link rel="modulepreload" href="js/nights/cold.js" data-kb="3">
   <link rel="modulepreload" href="js/interact.js" data-kb="2">
+  <link rel="modulepreload" href="js/avatars.js" data-kb="5">
+  <link rel="modulepreload" href="js/whoscreen.js" data-kb="6">
+  <link rel="modulepreload" href="js/view.js" data-kb="7">
+  <link rel="modulepreload" href="js/wheel.js" data-kb="5">
+  <link rel="modulepreload" href="js/emotedata.js" data-kb="1">
   <!-- /boot files -->
   <link rel="stylesheet" href="css/hud.css">
   <link rel="stylesheet" href="css/touch.css">
+  <link rel="stylesheet" href="css/emotes.css">
 </head>
 <body>
   <canvas id="view"></canvas>
@@ -110,6 +116,6 @@
       if (t) { t.className = 'err'; t.textContent = 'The game could not start.\n' + (e && e.message ? e.message : ''); }
     });
   </script>
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js" onerror="clearInterval(window.__bootTimer);var t=document.getElementById('bootText');t.className='err';t.textContent='A part of the game did not arrive. Load the page again.'"></script>
 </body>
 </html>

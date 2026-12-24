@@ -72,8 +72,9 @@
 // closes the ward. At 1 player the game goes on solo.
 
 import { THREE, G, events, clamp } from './core.js';
+import { CHARACTERS, EMOTES, tuneSeconds } from './emotedata.js';
 
-export const VERSION = 'dgit-2';
+export const VERSION = 'dgit-3';
 export const MAX_PLAYERS = 4;
 export const SLOTS = [                          // index = slot; colour for UI, tunic for the avatar (cast key)
   { color: '#9fe0b4', tunic: 0x9fcdab, cast: 'casey' },     // 0 mint (the host at start; = the duo partner look)
@@ -167,6 +168,8 @@ const json = (v, depth = 0) => {
   }
   return fail();
 };
+/** Who somebody plays as (emotedata.js); anything unknown is Casey. */
+const chOf = (v) => (CHARACTERS.includes(v) ? v : 'casey');
 const strOrInt = (v) => (typeof v === 'number' ? int(-99, 999)(v) : str(24)(v));
 /** The roster list: 1-4 × { id, name, s: slot }, ids and slots unique. */
 const rosterList = (v) => {
@@ -174,7 +177,7 @@ const rosterList = (v) => {
   const ids = new Set(), slots = new Set();
   return v.map((x) => {
     if (!x || typeof x !== 'object' || Array.isArray(x)) fail();
-    const o = { id: id(x.id), name: name(x.name) || 'Birdie', s: int(0, MAX_PLAYERS - 1)(x.s) };
+    const o = { id: id(x.id), name: name(x.name) || 'Birdie', s: int(0, MAX_PLAYERS - 1)(x.s), ch: chOf(x.ch) };
     if (ids.has(o.id) || slots.has(o.s)) fail();
     ids.add(o.id); slots.add(o.s);
     return o;
@@ -193,7 +196,8 @@ export const F = { opt, num, int, bool, str, id, name, angle, x: coord('x'), z: 
 // (so a non-opt descriptor rejects a message missing that field). Fields not in the schema are dropped.
 const SCHEMA = {
   // lobby / link
-  hello:   { name, v: str(16), game: opt(str(16)) },
+  hello:   { name, v: str(16), game: opt(str(16)), ch: opt(str(6)) },
+  look:    { ch: str(6) },                                       // to the host, in the lobby: somebody else's body, please
   welcome: { name, v: str(16), started: opt(bool), slot: opt(int(0, MAX_PLAYERS - 1)), roster: opt(rosterObj) },
   bye:     { reason: opt(str(16)) },
   roster:  { e: epochOf, h: id, l: rosterList },
@@ -203,7 +207,8 @@ const SCHEMA = {
   start:   { night: int(1, 5), flags: opt(flags), k: int(0, 1e9), cont: opt(bool) },
   // the avatar, 12 Hz (false / null fields are left out on the wire)
   av:      { x: coord('x'), z: coord('z'), yaw: angle, pitch: num(-1.6, 1.6), torch: bool, anim: opt(str(12)),
-             room: opt(id), seat: opt(id), hidden: opt(bool) },
+             room: opt(id), seat: opt(id), hidden: opt(bool),
+             ch: opt(str(6)), em: opt(int(0, EMOTES.length)), et: opt(int(0, 999)) },      // who, which emote (index + 1), its age in tenths of a second
   // the shared game (CONTRACT3 table; js/remote.js may net.define() richer shapes)
   use:     { id, extra: opt(json) },
   door:    { id, action: str(12) },
@@ -436,14 +441,14 @@ export function initNet(opts = {}) {
   let askedName = '';           // the name this guest asked for (before the host's dedupe), for a rejoin
   let rejoining = false;        // a guest dropped from the lobby is knocking again
 
-  const localView = { local: true, id: myId, name: '', slot: 0, color: colorOf(0), host: false, pos: null, yaw: 0, pitch: 0, room: null, torch: false, hidden: false, seated: false, seat: null, anim: 'idle' };
+  const localView = { local: true, id: myId, name: '', slot: 0, color: colorOf(0), host: false, pos: null, yaw: 0, pitch: 0, room: null, torch: false, hidden: false, seated: false, seat: null, anim: 'idle', ch: 'casey', em: 0, emT0: 0 };
 
   const net = {
     __isNet: true,
     mode: 'solo',
     phase: 'idle',
     connected: false,
-    me: { id: myId, name: '', slot: 0, color: colorOf(0) },
+    me: { id: myId, name: '', slot: 0, color: colorOf(0), ch: 'casey' },
     peer: null,
     peers: [],
     hostId: null,
@@ -462,8 +467,8 @@ export function initNet(opts = {}) {
     get isGuest() { return net.duo && net.mode === 'guest'; },
     get size() { return net.mode === 'solo' ? 1 : 1 + members.size; },
     get roster() {
-      const l = [{ id: myId, name: net.me.name, slot: net.me.slot, color: colorOf(net.me.slot), host: net.hostId === myId, you: true }];
-      for (const p of net.peers) l.push({ id: p.id, name: p.name, slot: p.slot, color: p.color, host: p.host, you: false });
+      const l = [{ id: myId, name: net.me.name, slot: net.me.slot, color: colorOf(net.me.slot), ch: net.me.ch, host: net.hostId === myId, you: true }];
+      for (const p of net.peers) l.push({ id: p.id, name: p.name, slot: p.slot, color: p.color, ch: p.ch, host: p.host, you: false });
       return l.sort((a, b) => a.slot - b.slot);
     },
     peerById(pid) { return net.peers.find((p) => p.id === pid) || null; },
@@ -499,6 +504,7 @@ export function initNet(opts = {}) {
       return new Promise((resolve, reject) => {
         net.leave('restart');
         net.me.name = cleanName(nm) || 'Birdie';
+        net.me.ch = myCh();
         const code = cleanCode(o.code).length === 4 ? cleanCode(o.code) : newCode();
         net.code = code;
         net.mode = 'host';
@@ -521,13 +527,14 @@ export function initNet(opts = {}) {
         if (code.length !== 4) { reject(new Error('A ward code is four letters.')); return; }
         net.me.name = cleanName(nm) || 'Birdie';
         askedName = net.me.name;
+        net.me.ch = myCh();
         net.code = code;
         net.mode = 'guest';
         setPhase('opening');
         openTransport(code).then(() => {
           if (net.mode !== 'guest' || net.code !== code) { reject(new Error('cancelled')); return; }
           setPhase('joining');
-          const hello = () => raw('hello', { name: net.me.name, v: VERSION, game: G.version || '' }, null);
+          const hello = () => raw('hello', { name: net.me.name, v: VERSION, game: G.version || '', ch: net.me.ch }, null);
           hello();
           joinWait = {
             resolve, reject,
@@ -536,6 +543,13 @@ export function initNet(opts = {}) {
           };
         }, (err) => { reset(); reject(err); });
       });
+    },
+
+    /** The local player wants another body (whoscreen.js): the ward hears of it while it is still in the lobby. */
+    look(ch) {
+      net.me.ch = chOf(ch);
+      if (net.mode === 'solo' || net.started || !tr) return;
+      if (net.mode === 'host') { rosterChanged(); broadcastRoster(); } else if (net.hostId) raw('look', { ch: net.me.ch }, net.hostId);
     },
 
     leave(reason = 'leave') {
@@ -583,6 +597,7 @@ export function initNet(opts = {}) {
         localView.torch = !!p.flashlight;
         localView.hidden = !!p.hidden; localView.seated = !!p.seated; localView.seat = seatId(p.seat);
         localView.anim = animOf(p);
+        const em = myEmote(); localView.ch = myCh(); localView.em = em; localView.emT0 = em ? G.emotes.self.t0 : 0;
       }
       localView.name = net.me.name;
       localView.slot = net.me.slot; localView.color = net.me.color;
@@ -603,6 +618,7 @@ export function initNet(opts = {}) {
       // the avatar stream (time never stops in duo: sent in every live state, paused included)
       if (net.duo && dt >= 0) {
         avAcc += Math.max(dt, 0);
+        if (lastAvSent && (lastAvSent.em || 0) !== myEmote()) avAcc = Math.max(avAcc, 1 / AV_HZ);      // an emote starts or ends: now, not in 80 ms
         if (avAcc >= 1 / AV_HZ) {
           avAcc %= 1 / AV_HZ;
           let av = null;
@@ -747,14 +763,15 @@ export function initNet(opts = {}) {
     const t = nowS();
     return {
       id: mid, name: nm || 'Birdie', slot, lastHeard: t, latency: 0, avBuf: [], lastAvN: -1,
-      view: { local: false, id: mid, name: nm || 'Birdie', slot, color: colorOf(slot), host: false, pos: new THREE.Vector3(), yaw: 0, pitch: 0, room: null, torch: false, hidden: false, seated: false, seat: null, anim: 'idle', age: 0 },
+      view: { local: false, id: mid, name: nm || 'Birdie', slot, color: colorOf(slot), host: false, pos: new THREE.Vector3(), yaw: 0, pitch: 0, room: null, torch: false, hidden: false, seated: false, seat: null, anim: 'idle', age: 0, ch: 'casey', em: 0, emT0: 0 },
+      ch: 'casey', et: 0, off: 0,
     };
   }
   /** net.peers / net.peer / net.connected from the members (call after every change). */
   function rebuildPeers() {
     const list = [...members.values()].sort((a, b) => a.slot - b.slot).map((m) => {
       m.view.name = m.name; m.view.slot = m.slot; m.view.color = colorOf(m.slot); m.view.host = m.id === net.hostId;
-      return { id: m.id, name: m.name, slot: m.slot, color: colorOf(m.slot), host: m.id === net.hostId };
+      return { id: m.id, name: m.name, slot: m.slot, color: colorOf(m.slot), ch: m.ch, host: m.id === net.hostId };
     });
     net.peers = list;
     net.connected = list.length > 0 && net.mode !== 'solo';
@@ -764,8 +781,8 @@ export function initNet(opts = {}) {
     net.latency = pm ? pm.latency : 0;
   }
   function rosterPayload() {
-    const l = [{ id: myId, name: net.me.name, s: net.me.slot }];
-    for (const m of members.values()) l.push({ id: m.id, name: m.name, s: m.slot });
+    const l = [{ id: myId, name: net.me.name, s: net.me.slot, ch: net.me.ch }];
+    for (const m of members.values()) l.push({ id: m.id, name: m.name, s: m.slot, ch: m.ch });
     l.sort((a, b) => a.s - b.s);
     return { e: net.epoch, h: myId, l };
   }
@@ -872,6 +889,7 @@ export function initNet(opts = {}) {
       case 'pong': {
         const rtt = clamp(performance.now() - d.k, 0, 30000);
         mem.latency = mem.latency ? mem.latency * 0.7 + rtt * 0.3 : rtt;
+        mem.way = Math.min(rtt / 2, mem.way === undefined ? 1e9 : mem.way * 1.05 + 2);       // the shortest way lately: a busy moment on either side is not distance
         if (net.peer && net.peer.id === m.id) net.latency = mem.latency;
         emit('latency', { ms: mem.latency, id: m.id });
         return;
@@ -901,7 +919,12 @@ export function initNet(opts = {}) {
         if (mem.avBuf.length && meta.at - mem.avBuf[mem.avBuf.length - 1].at < 0.02) mem.avBuf[mem.avBuf.length - 1] = { at: meta.at, ...d };
         else mem.avBuf.push({ at: meta.at, ...d });
         if (mem.avBuf.length > 24) mem.avBuf.splice(0, mem.avBuf.length - 24);
+        heardEmote(mem, d, meta.at);
         emit('av', d, meta);
+        return;
+      case 'look':
+        if (net.mode !== 'host' || net.started) return;
+        mem.ch = chOf(d.ch); rosterChanged(); broadcastRoster();
         return;
       case 'mark':
         lastHostMark = d;
@@ -924,6 +947,7 @@ export function initNet(opts = {}) {
     const slot = members.size >= MAX_PLAYERS - 1 ? -1 : freeSlot();
     if (slot < 0) { note('refused ' + from + ' full'); raw('bye', { reason: 'full' }, from); return; }
     const m = newMember(from, uniqueName(d.name || 'Birdie', from), slot);
+    m.ch = chOf(d.ch);
     members.set(from, m);
     rebuildPeers();
     raw('welcome', { name: net.me.name, v: VERSION, started: net.started, slot, roster: rosterPayload() }, from);
@@ -954,12 +978,14 @@ export function initNet(opts = {}) {
   function applyList(l, initial) {
     const mine = l.find((x) => x.id === myId);
     if (mine) { setSlot(mine.s); if (mine.name) net.me.name = mine.name; }
+    if (mine && !net.started && net.mode === 'guest' && mine.ch !== net.me.ch) raw('look', { ch: net.me.ch }, net.hostId);      // the host has it otherwise: that message was lost
     const joined = [], left = [];
     for (const x of l) {
       if (x.id === myId) continue;
       const m = members.get(x.id);
       if (!m) { members.set(x.id, newMember(x.id, x.name, x.s)); joined.push(x.id); }
       else { m.name = x.name || m.name; m.slot = x.s; }
+      members.get(x.id).ch = chOf(x.ch);
     }
     for (const mid of [...members.keys()]) if (!l.some((x) => x.id === mid)) left.push(mid);
     net.connected = true;
@@ -979,7 +1005,7 @@ export function initNet(opts = {}) {
   }
   /** 'roster' only when something changed (the host repeats it every 5 s). */
   function rosterEvent(force) {
-    const sig = net.epoch + '|' + net.hostId + '|' + net.me.slot + ':' + net.me.name + '|' + net.peers.map((p) => p.id + ':' + p.slot + ':' + p.name).join();
+    const sig = net.epoch + '|' + net.hostId + '|' + net.me.slot + ':' + net.me.name + '|' + net.me.ch + net.peers.map((p) => p.id + ':' + p.slot + ':' + p.name + ':' + p.ch).join();
     if (!force && sig === rosterSig) return;
     rosterSig = sig;
     emitBoth('roster', { peers: net.peers, hostId: net.hostId, epoch: net.epoch });
@@ -1242,6 +1268,27 @@ export function initNet(opts = {}) {
     v.seat = near.seat; v.seated = !!near.seat; v.hidden = !!near.hidden;
     v.name = m.name; v.slot = m.slot; v.color = colorOf(m.slot); v.host = m.id === net.hostId;
     v.age = nowS() - last.at;
+    v.ch = chOf(last.ch);
+    if (v.age > 2) v.em = 0;                                         // no word for two seconds: nobody dances on alone
+  }
+
+  /**
+   * A friend's emote, on this machine's clock: t0 = when its first beat was. Set on a new emote (or the same one begun
+   * again); after that it follows the quickest messages, so a slow one moves nothing.
+   */
+  function heardEmote(m, d, t) {
+    const v = m.view, e = d.em ? EMOTES[d.em - 1] : null;
+    if (!e || e.who !== chOf(d.ch)) { v.em = 0; return; }
+    const L = tuneSeconds(e), raw = t - (d.et || 0) / 10, way = m.way === undefined ? 0.06 : Math.min(m.way, 400) / 1000;
+    const near = (x) => ((((x - v.emT0) % L) + L * 1.5) % L) - L / 2;                      // how far off, whole tunes left out
+    const again = (d.et || 0) < m.et - 2 && m.et / 10 < L - 1 && Math.abs(near(raw - way)) > 0.25;
+    m.et = d.et || 0;
+    if (v.em !== d.em || again) { v.em = d.em; v.emT0 = raw - way; m.heard = [{ t, raw }]; return; }
+    // a message can only come late, never early: the earliest of the last two seconds is the one to go by
+    const H = m.heard = (m.heard || []).filter((h) => t - h.t < 2); H.push({ t, raw });
+    let by = Infinity; for (const h of H) by = Math.min(by, near(h.raw - way));
+    by += 0.05 - 0.1 / (H.length + 1);                                                      // (the age comes in tenths, rounded: the earliest is a little too early)
+    if (by < -0.04 || (by > 0.1 && t - H[0].t > 1)) v.emT0 += by;
   }
 
   if (typeof window !== 'undefined' && window.addEventListener) {
@@ -1260,13 +1307,17 @@ function seatId(s) {
   const v = typeof s.id === 'string' ? s.id : typeof s.anchor === 'string' ? s.anchor : typeof s.name === 'string' ? s.name : 'seat';
   return ID_RE.test(v) ? v : 'seat';
 }
-function animOf(p) {
+export function animOf(p) {
   if (p.hidden) return 'hide';
   if (p.seated) return 'sit';
   if (p.fallen) return 'fall';
   const v = p.speed || 0;
   return v > 3.2 || (p.running && v > 1) ? 'run' : v > 0.25 ? 'walk' : 'idle';
 }
+const myCh = () => chOf(G.who ? G.who.current() : G.settings.character);
+/** The local player's emote as the wire has it: its place in EMOTES + 1, or 0. */
+function myEmote() { const s = G.emotes && G.emotes.self; return s ? EMOTES.findIndex((e) => e.id === s.id) + 1 : 0; }
+function emoteAge(em) { const e = EMOTES[em - 1]; return e ? Math.round(((Math.max(0, nowS() - G.emotes.self.t0)) % tuneSeconds(e)) * 10) : 0; }
 function r2(v) { return Math.round(v * 100) / 100; }
 /** The default avatar sample from the local player (1 cm / 0.01 rad is plenty after interpolation). */
 function defaultAv() {
@@ -1276,9 +1327,10 @@ function defaultAv() {
     x: r2(p.pos.x), z: r2(p.pos.z), yaw: r2(p.yaw), pitch: r2(p.pitch),
     torch: !!p.flashlight, anim: animOf(p), room: p.room || null,
     seat: seatId(p.seat), hidden: !!p.hidden,
+    ch: myCh() === 'casey' ? null : myCh(), em: myEmote() || null, et: myEmote() ? emoteAge(myEmote()) : null,
   };
 }
-const AV_KEYS = ['x', 'z', 'yaw', 'pitch', 'torch', 'anim', 'room', 'seat', 'hidden'];
+const AV_KEYS = ['x', 'z', 'yaw', 'pitch', 'torch', 'anim', 'room', 'seat', 'hidden', 'ch', 'em'];
 function avSame(a, b) { for (const k of AV_KEYS) if (a[k] !== b[k]) return false; return true; }
 /** On the wire: false / null / 'idle' fields left out (the receiver's schema fills them in). */
 function compactAv(a) {

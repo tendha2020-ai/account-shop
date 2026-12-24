@@ -654,7 +654,7 @@ export function initPlayer() {
     if (!vh) return;
     const real = !vh.empty;
     player.hands.real = real;
-    const show = real && G.state !== 'menu' && G.state !== 'ending';
+    const show = real && G.state !== 'menu' && G.state !== 'ending' && !(G.view && G.view.away);
     if (vh.group.visible !== show) vh.group.visible = show;
     if (!real) { try { vh.update(dt); } catch (err) { /* the arms put themselves on when their file is in */ } return; }
     for (const side of ['L', 'R']) {
@@ -706,7 +706,7 @@ export function initPlayer() {
     cameraKick(-0.04 * k * soft, 0.5);
     sfx('step_run', { volume: 0.9 });
     sfx('cloth', { volume: 0.5 });
-    poseSet.L = { name: 'wall_palm', until: clock + 0.55 };
+    poseSet.L = { name: 'wall_palm', until: clock + 0.55, own: true };
     buzz(25);
   }
 
@@ -718,7 +718,7 @@ export function initPlayer() {
     cameraKick(0.028 * soft, 0.35);
     sfx('thud', { volume: 0.32, rate: 1.25 });
     sfx('cloth', { volume: 0.45 });
-    poseSet.L = { name: 'wall_palm', until: clock + 0.7 };
+    poseSet.L = { name: 'wall_palm', until: clock + 0.7, own: true };
     buzz(20);
   }
 
@@ -1014,7 +1014,7 @@ export function initPlayer() {
   }
 
   function startGlide(seconds) {
-    glide.from.copy(cam.position);
+    glide.from.copy(G.view && G.view.away ? eye : cam.position);          // (the camera may be behind you: view.js)
     glide.t = 0;
     glide.dur = Math.max(0.05, seconds);
     glide.active = true;
@@ -1563,10 +1563,15 @@ export function initPlayer() {
       /** Where a thing in this hand sits (an Object3D that moves with it), or null while there are no real hands. */
       socket(side) { return vh && !vh.empty && vh.sockets ? vh.sockets[side === 'R' ? 'R' : 'L'] : null; },
       get poses() { return { ...poseNow }; },
+      /** The story has a hand of yours in a pose right now (view.js: that is seen from inside). */
+      get scripted() { for (const s in poseSet) { const o = poseSet[s]; if (o && !o.own && !(o.until > 0 && clock > o.until)) return true; } return false; },
       /** Where the palm of that hand is in the world, while there are hands to see (else null). */
       at(side, out = new THREE.Vector3()) { const so = vh && !vh.empty && vh.sockets && vh.sockets[side]; return so ? so.getWorldPosition(out) : null; },
     },
     get torch() { return torch; },
+    /** A prop is in your hands (the torch does not count); a prompt is on the screen. */
+    get carrying() { return !!item; },
+    get prompting() { return lastReticle === 'active'; },
 
     teleport,
     lookAt,
