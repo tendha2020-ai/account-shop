@@ -196,9 +196,9 @@ export async function run(ctx) {
    * drawer; the folder by the open fridge. Any two of them, in any order, or two and a half minutes of nothing at all.
    */
   ctx.light('BC2', true, { intensity: 0.6 });                        // the lamp over a stripped bed, left on
-  let looked = 0;
+  let looked = 0, over = false;                                      // over: from here the diamond is Dani's
   const targets = new Map();
-  const arrows = () => ctx.waypoints([...targets.values()]);
+  const arrows = () => { if (!over) ctx.waypoints([...targets.values()]); };
   const thing = (id, at, prompt, opts, see) => {
     targets.set(id, at);
     (async () => {
@@ -243,6 +243,7 @@ export async function run(ctx) {
   ctx.clock('22:40');
   ctx.mark('fridge', { at: 'h_treat' });
   if (!ctx.skipping) await ctx.until(() => looked >= 2, 150);
+  over = true;
   ctx.waypoint(null);
   ctx.clock('00:40');
   await ctx.wait(daniGoes, 1);

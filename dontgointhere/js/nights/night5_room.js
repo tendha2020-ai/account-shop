@@ -433,7 +433,7 @@ async function walk(ctx, S) {
     if (who && h && h.setPos) ctx.every(0.1, () => { if (duet.hers === h) h.setPos(pos.set(who.pos.x, 1.5, who.pos.z)); });
     return h;
   };
-  const quiet = (fade = 0.4) => { for (const k of ['hers', 'his']) if (duet[k]) { duet[k].stop(fade); duet[k] = null; } };
+  const quiet = (fade = 0.4) => { ctx.dreadSetup({ heart: 1 }); for (const k of ['hers', 'his']) if (duet[k]) { duet[k].stop(fade); duet[k] = null; } };
   const stopWatch = ctx.every(0, () => {
     const now = G.time, dt = Math.min(0.1, now - W8.t); W8.t = now;
     const x = leadX(ctx);
@@ -460,9 +460,10 @@ async function walk(ctx, S) {
     // she hums it behind you; from the ice machine on, he hums it ahead, behind that door, and they are in time
     if (!W8.hum && dani && x > 11) {
       W8.hum = true;
-      duet.hers = hum(dani, ['dani_hum', 'hum_dani', 'hum_waltz'], 0.55);
+      ctx.dreadSetup({ heart: 0 });                    // your heart keeps out of it until the humming is over
+      duet.hers = hum(dani, ['hum_duet', 'hum_waltz'], 2.6);
     }
-    if (!W8.his && x > 36) { W8.his = true; duet.his = hum(null, ['hum_waltz_muffled', 'gideon_hum_far', 'hum_waltz'], 0.5, duet.hers); }
+    if (!W8.his && x > 36) { W8.his = true; duet.his = hum(null, ['hum_waltz'], 3.4, duet.hers); }
     if (!W8.n17 && x > 44) {                          // the same note. She stops. He does not.
       W8.n17 = true;
       if (duet.hers) { duet.hers.stop(0.12); duet.hers = null; }
@@ -528,7 +529,7 @@ async function walk(ctx, S) {
   await ctx.say('N5-19');
   ctx.door('d_9_outer', { enabled: true, locked: false, prompt: null, canOpen: null, onUse: null, open: true, by: 'dani' });
   ctx.checkpoint('n5:airlock');
-  if (duet.his) { duet.his.stop(0.8); duet.his = null; }                // the door opens and he has stopped to listen
+  quiet(0.8);                                                           // the door opens and he has stopped to listen. Now you can hear your heart
   doorGlow(ctx, S);
 
   // E5-13: the airlock. She steps in behind you and the door closes.
@@ -927,7 +928,7 @@ async function inside(ctx, S) {
       const r = await holdBeat(ctx, { id: 'n5_dani_hand', at: () => (S.danisPalm ? S.danisPalm() : V(dani.pos.x, 1.0, dani.pos.z)), prompt: PROMPTS.takeHerHand, timeout: 60, radius: 1.7, angle: 0.7, enabled: () => !S.ended && !S.chaseOn, ref: offer });
       if (!r.ok || S.ended || S.chaseOn) return;
       gaveHand = true;
-      const them = r.mine ? null : people(ctx).filter((q) => q.local === false)
+      const them = r.mine ? null : people(ctx).find((q) => q.local === false && r.by && q.id === r.by) || people(ctx).filter((q) => q.local === false)
         .sort((a, b) => Math.hypot(a.pos.x - dani.pos.x, a.pos.z - dani.pos.z) - Math.hypot(b.pos.x - dani.pos.x, b.pos.z - dani.pos.z))[0];
       if (them) {                                    // a friend has it: she is theirs now, and this is what that looks like from here
         S.handOwner = them;
@@ -1367,7 +1368,29 @@ function wardDenied(ctx, S) {
   if (d && d.rattle) d.rattle('player');
   ctx.after(4.5, () => ctx.door('d_ward', { enabled: true }));             // (not across her face)
   ctx.door('d_ward', { enabled: false, prompt: 'ACCESS DENIED', onUse: (dd) => { dd.rattle && dd.rattle('player'); ctx.sound('reader_deny', { pos: WARD_AIM, volume: 0.7 }); return true; } });
+  heWaits(ctx, S);
   atTheGlass(ctx, S);
+}
+
+/** While she speaks through the glass he does not take you: he stops a few steps off and lets her finish. Walk away and he walks too. */
+function heWaits(ctx, S) {
+  if (ctx.skipping || !S.dani || !decidesChase(ctx)) return;
+  let held = false;
+  const t0 = G.time;
+  const stop = ctx.every(0.05, () => {
+    const g = S.gideon;
+    const there = people(ctx).filter((q) => !q.hidden && Math.hypot(q.pos.x - 8.7, q.pos.z - 21) < 3);
+    if (S.ended || S.glassSaid || S.capped || !there.length || G.time - t0 > 16) {
+      stop();
+      if (held && g && !S.ended && !S.capped && g.chaseState === 'hold') g.release();
+      return;
+    }
+    if (held || !g || g.chaseState === 'idle' || g.chaseState === 'hold') return;
+    const q = there.reduce((a, b) => (Math.hypot(b.pos.x - g.pos.x, b.pos.z - g.pos.z) < Math.hypot(a.pos.x - g.pos.x, a.pos.z - g.pos.z) ? b : a));
+    if (Math.hypot(q.pos.x - g.pos.x, q.pos.z - g.pos.z) > 3.4) return;
+    held = true;
+    g.hold({ x: g.pos.x, z: g.pos.z, yaw: Math.atan2(g.pos.x - q.pos.x, g.pos.z - q.pos.z) }, { teleport: false });
+  });
 }
 
 /**
@@ -1417,8 +1440,15 @@ async function atTheGlass(ctx, S) {
   ctx.say([], { wait: false, cut: true });
   await ctx.sleep(0.6);                                // (the reader's refusal and the shaken door ring out first: her first words are the ones that matter)
   if (S.ended) return;
+  const c0 = S.catches || 0;
   await ctx.say('N5-34', { cut: true });
-  if (S.ended || !dani) return;
+  if (!S.ended && (S.catches || 0) !== c0) {           // cut off all the same (a friend of yours was caught): she says it again
+    await ctx.until(() => S.ended || !p.frozen, 4);
+    await ctx.sleep(0.8);
+    if (!S.ended) await ctx.say('N5-34');
+  }
+  if (S.ended || !dani) { S.glassSaid = true; return; }
+  ctx.after(0.9, () => { S.glassSaid = true; });
   face(dani, 'sorry', 1);                              // "Sorry." No sound comes through the glass.
   await ctx.sleep(1.3);
   if (hand) hand.off(0.5);

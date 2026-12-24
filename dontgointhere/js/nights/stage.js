@@ -4,7 +4,8 @@
 //
 //   holdBeat(ctx, { id, at, prompt, hold = 1.2, timeout = 8, radius, y, angle, enabled, los, pose, side, ref })
 //        ref: an object that gets .cancel() (the offer is withdrawn: ok is false)
-//        → Promise<{ ok, mine }>   ok: somebody did it. mine: it was THIS player (co-op: only the owner's camera moves).
+//        → Promise<{ ok, mine, by }>   ok: somebody did it. mine: it was THIS player (co-op: only the owner's camera moves).
+//          by: the id of the friend whose hand it was (else null)
 //   act(actor, anim, fallback = 'idle', opts)     an animation that may not have been made yet
 //   face(actor, name, k, fade)   gaze(actor, target)
 //   key(ctx, id, opts) → { off(fade) }            one borrowed light on somebody's face (at most two at a time)
@@ -47,13 +48,13 @@ export function headOf(actor, dy = 0) {
 }
 
 export async function holdBeat(ctx, { id, at, prompt, hold = 1.2, timeout = 8, radius = 2.2, y, angle = 0.75, enabled = true, los = false, priority = 8, pose = 'hold_hand', side = 'L', remoteOk = null, ref = null } = {}) {
-  if (ctx.skipping) return { ok: true, mine: true };
-  let mine = true, follow = () => {};
+  if (ctx.skipping) return { ok: true, mine: true, by: null };
+  let mine = true, by = null, follow = () => {};
   if (typeof at === 'function') {                                  // a place that moves (a hand): the prompt goes with it
     const fn = at, o = new THREE.Object3D(), put = () => { const v = fn(); if (v) { o.position.copy(v); o.updateMatrixWorld(true); } };
     put(); follow = ctx.every(0.06, put); at = o;
   }
-  const off = ctx.on('interact', (e) => { if (e && e.id === id) mine = !e.remote; });
+  const off = ctx.on('interact', (e) => { if (e && e.id === id) { mine = !e.remote; by = e.from || null; } });
   const t = ctx.tap({ id, at, prompt, hold, timeout, radius, y, angle, enabled, los, priority, remoteOk });
   // the hand goes out as soon as the button is down
   if (ref) ref.cancel = () => t.cancel();                          // the moment can go by without anybody taking it
@@ -67,7 +68,7 @@ export async function holdBeat(ctx, { id, at, prompt, hold = 1.2, timeout = 8, r
   const ok = await t;
   stop(); off(); follow();
   if (hands && out) hands.pose(side, null);
-  return { ok: !!ok, mine: !!ok && mine };
+  return { ok: !!ok, mine: !!ok && mine, by: mine ? null : by };
 }
 
 const NONE = { set() {}, off() {} };
@@ -168,7 +169,7 @@ function aimBone(bone, tip, to, k) {
   bone.quaternion.copy(_q0).slerp(_q1, k);
   bone.updateMatrixWorld(true);
 }
-export function handTo(actor, side, target, { seconds = 0.6, elbow = 0.35 } = {}) {
+export function handTo(actor, side, target, { seconds = 0.6, elbow = 0.35, turn = null } = {}) {
   if (!actor || !actor.character || !actor.character.bones) return { to() {}, off() {} };
   const prev = actor.postPose;
   let aim = target, k = 0, want = 1, rate = 1 / Math.max(0.05, seconds), dead = false;
@@ -199,13 +200,37 @@ export function handTo(actor, side, target, { seconds = 0.6, elbow = 0.35 } = {}
     const e = k * k * (3 - 2 * k);
     aimBone(sh, el, E2, e);
     aimBone(el, ha, T2, e);
+    const w = turn && turn();
+    if (w) turnHand(side, el, ha, w.fingers, w.palm, e);
   };
   actor.postPose = mine2;
   return {
-    to(v) { aim = v; },
+    to(v, t) { aim = v; if (t !== undefined) turn = t; },
     off(s = 0.5) { want = 0; rate = 1 / Math.max(0.05, s); },
     get k() { return k; },
   };
+}
+/** The hand itself: which way its fingers point and which way its palm faces (world). The forearm takes most of the twist. */
+const _hx = new THREE.Vector3(), _hy = new THREE.Vector3(), _hz = new THREE.Vector3(), _hm = new THREE.Matrix4(), _hq = new THREE.Quaternion(), _hr = new THREE.Quaternion(), _ht = new THREE.Quaternion(), UPY = new THREE.Vector3(0, 1, 0);
+function turnHand(side, el, ha, fingers, palmDir, k) {
+  _hy.copy(fingers).normalize().negate();                         // the bone runs along -Y to the fingers; the right palm is -X, the left +X
+  _hx.copy(palmDir).multiplyScalar(side === 'R' ? -1 : 1);
+  _hx.addScaledVector(_hy, -_hx.dot(_hy)).normalize();
+  _hz.crossVectors(_hx, _hy);
+  _hq.setFromRotationMatrix(_hm.makeBasis(_hx, _hy, _hz));
+  _hr.copy(el.getWorldQuaternion(_ht).invert()).multiply(_hq);
+  let a = 2 * Math.atan2(_hr.y, _hr.w);
+  if (a > Math.PI) a -= 2 * Math.PI; else if (a < -Math.PI) a += 2 * Math.PI;
+  el.quaternion.multiply(_ht.setFromAxisAngle(UPY, a * 0.7 * k));
+  el.updateWorldMatrix(false, false);
+  _hr.copy(el.getWorldQuaternion(_ht).invert()).multiply(_hq);
+  ha.quaternion.slerp(_hr, k);
+  ha.updateMatrixWorld(true);
+}
+/** The end of one of somebody's fingers ('in' 'mi' 'ri' 'pi' 'th'), in the world; null while they have no hands to speak of. */
+export function fingertip(actor, side, finger, out = new THREE.Vector3()) {
+  const x = actor && actor.character && actor.character.body && actor.character.body.x, b = x && x[finger + 'B' + side];
+  return b ? b.localToWorld(out.set(0, -0.022, 0)) : null;
 }
 const _pp = new THREE.Vector3();
 export function palm(side = 'L', ahead = 0.42, down = 0.36, across = 0.1) {
@@ -247,7 +272,7 @@ export function before(actor, side, y, ahead, out = new THREE.Vector3()) {
  * The last thing you see through the porthole: she thinks you have gone. Out of her pocket comes something small; she
  * looks at it; it goes back.
  */
-export async function fromHerPocket(ctx, dani, types, { opts = {}, hold = 2.0, y = 1.4, pose = {} } = {}) {
+export async function fromHerPocket(ctx, dani, types, { opts = {}, hold = 2.0, y = 1.22, pose = {} } = {}) {
   if (!dani) return;
   dani.setAnim('still', { fade: 0.6 });
   dani.lookAt(null);
@@ -255,13 +280,18 @@ export async function fromHerPocket(ctx, dani, types, { opts = {}, hold = 2.0, y
   await ctx.sleep(0.7);
   const at = V(0, 0, 0);
   let high = 0;
-  const arm = handTo(dani, 'R', () => before(dani, 0.17 - 0.12 * high, 0.86 + (y - 0.86) * high, 0.14 + 0.14 * high, at), { seconds: 0.5 });
+  // up under her chin, never in front of her face: the glass shows her from the collar to the hair and nothing below that
+  const o0 = V(0, 0, 0), f0 = V(0, 0, 0), p0 = V(0, 0, 0);
+  const way = (x, dy, z, v) => { before(dani, x, dy, z, v); return v.sub(before(dani, 0, 0, 0, o0)); };
+  const arm = handTo(dani, 'R', () => before(dani, 0.17 - 0.03 * high, 0.86 + (y - 0.86) * high, 0.14 + 0.10 * high, at), {
+    seconds: 0.5, turn: () => (high > 0 ? { fingers: way(-0.75 * high, -1 + 1.18 * high, 0.30 * high, f0), palm: way(-0.4 * (1 - high), 0.5 * high, -0.85 * high - 0.1, p0) } : null),
+  });
   sound(ctx, ['sleeve', 'cloth'], { pos: V(dani.pos.x, 1, dani.pos.z), volume: 0.4 });
   await ctx.sleep(0.55);
   const obj = prop(ctx, types, { at: { x: dani.pos.x, z: dani.pos.z }, y: 1, opts });
   const away = inHand(ctx, dani, 'R', obj, pose);
   await over(ctx, 0.8, (k) => { high = k; });
-  dani.lookAt(before(dani, 0.05, y - 0.05, 0.28, _pp2));
+  dani.lookAt(before(dani, 0.05, y - 0.02, 0.30, _pp2));
   gaze(dani, null);
   face(dani, 'sad', 0.8, 0.8);
   await ctx.sleep(hold);

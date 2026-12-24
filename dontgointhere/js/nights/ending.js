@@ -29,7 +29,7 @@ import { makeProp2, PROP2_TYPES } from '../props2.js';
 import * as INPUT from '../input.js';
 import { screenShake, fx as FX, setFog } from '../render.js';
 import { signatureBadge, SIGNATURE_TEXT } from '../signature.js';
-import { act, face, holdBeat, holdView, key, cue, sound, handTo, palm, narrow, reduceFlashes, reduceMotion } from './stage.js';
+import { act, face, headOf, holdBeat, holdView, key, cue, sound, handTo, palm, narrow, reduceFlashes, reduceMotion } from './stage.js';
 
 const { ENDING_TEXT, CATCH_LINES, EARLY_LINES, TERMINAL, DAYS } = TEXT;
 const PI = Math.PI, W = PI / 2, E = -PI / 2, N = 0, S = PI;
@@ -59,6 +59,10 @@ const lineOf = (id) => TEXT.line(id);
 function propNew(type, opts = {}) {
   return safe(() => (PROP2_TYPES.includes(type) ? makeProp2(type, opts) : makeProp(type, opts)), null);
 }
+
+const HALL_EYES = new THREE.Vector3(47.2, 1.2, 13.4);
+/** Held upright, the picture is taller than it is wide. */
+const tall = () => !!G.camera && G.camera.aspect < 1;
 
 /** A tiny tween runner on game time, driven by ctx.scope (dies with the ending). */
 function perFrame(scope, fn) {
@@ -683,6 +687,13 @@ async function bed9Room(ctx, K) {
   safe(() => ctx.audio.setDread?.(0));
   safe(() => ctx.audio.setHeartbeat(64, 0.35));
   // Casey: in the bed, backrest up. Look only: ±40° yaw, ±20° pitch, slow
+  // (a phone held upright sees a strip of the room: there the eyes drift to whoever has the scene, and a finger still moves them)
+  const eyes = { on: null, was: null, at: new THREE.Vector3() };
+  K.offs.push(perFrame(K.sceneScope || ctx.scope, () => {
+    const w = p && tall() ? eyes.on : null;
+    if (w && w.pos) eyes.at.copy(headOf(w, -0.14)); else if (w) eyes.at.copy(w);
+    if (w !== eyes.was) { eyes.was = w; safe(() => p.lookTrack(w ? eyes.at : null, 0.2)); }
+  }));
   if (p) {
     p.frozen = false;
     p.canRun = false; p.canInteract = false;
@@ -690,7 +701,7 @@ async function bed9Room(ctx, K) {
     p.hasFlashlight = false;
     if (p.fallen || p.getUp) safe(() => p.teleport({ x: BED_EYE.x, z: BED_EYE.z }, SEAT_YAW));
     ctx.seat({ x: BED_EYE.x, z: BED_EYE.z, yaw: SEAT_YAW }, {
-      id: 'bed9', yaw: SEAT_YAW, pitch: -0.1, eyeY: 1.16, lookLimit: { yaw: 0.70, pitch: 0.35 },
+      id: 'bed9', yaw: SEAT_YAW, pitch: -0.1, eyeY: 1.16, lookLimit: { yaw: tall() ? 1.0 : 0.70, pitch: 0.35 },
       canExit: false, allowInteract: false, hides: false, exitPrompt: '',
     });
     p.pitch = -0.1;
@@ -732,16 +743,33 @@ async function bed9Room(ctx, K) {
   const near = (dx, dy, dist) => () => {                                // a point in front of your own face
     const c = G.camera; return _near.set(dx, dy, -dist).applyQuaternion(c.quaternion).add(c.position);
   };
+  const way = (x, y, z, v) => v.set(x, y, z).applyQuaternion(G.camera.quaternion), _wf = new THREE.Vector3(), _wp = new THREE.Vector3();
+  // from the edge of the bed your face is beside her and out of her reach: to bend over you she gets up and turns to you
+  let bend = 0, bendTo = 0;
+  const bendOver = (on) => { bendTo = on ? 1 : 0; };
+  if (dani) K.offs.push(perFrame(K.sceneScope || ctx.scope, (dt) => {
+    if (bend === bendTo) return;
+    bend = bendTo > bend ? Math.min(1, bend + dt / 0.7) : Math.max(0, bend - dt / 0.8);
+    const e = bend * bend * (3 - 2 * bend);
+    safe(() => dani.place({ x: lerp(DANI_SIT.x, 57.36, e), z: lerp(DANI_SIT.z, 12.50, e) }, { yaw: lerp(DANI_SIT.yaw, -1.95, e), y: lerp(DANI_SIT.y, 0, e) }));
+    if (lapCardigan.g) lapCardigan.g.position.set(lerp(lapCardigan.at.x, 56.98, e), lapCardigan.at.y, lerp(lapCardigan.at.z, 12.92, e));      // laid on the blanket meanwhile
+  }));
   if (dani) { safe(() => dani.lookAt('player')); face(dani, 'warm', 0.7); }
+  eyes.on = dani;
   const l4 = K.say('F-04');
   await K.sleep(1.6);
   // she tucks your hair behind your ear
   let hand1 = null;
-  if (dani) { act(dani, 'nurse_lean', 'sit', { fade: 0.5 }); hand1 = handTo(dani, 'L', near(0.2, 0.02, 0.24), { seconds: 0.8 }); sound(ctx, ['sleeve', 'cloth'], { volume: 0.3 }); }
+  if (dani) {
+    bendOver(true); act(dani, 'nurse_lean', 'sit', { fade: 0.6 });
+    hand1 = handTo(dani, 'R', near(0.03, 0.10, 0.30), { seconds: 0.9, turn: () => ({ fingers: way(-0.25, 0.35, 0.9, _wf), palm: way(0.8, -0.45, 0.1, _wp) }) });      // (the hand on your side of her: the other one came across her own chest, black against the lamp)
+    sound(ctx, ['sleeve', 'cloth'], { volume: 0.3 });
+  }
   await K.sleep(1.8);
-  if (hand1) { hand1.to(near(0.3, -0.06, 0.26)); await K.sleep(0.7); hand1.off(0.8); }
+  if (hand1) { hand1.to(near(-0.14, 0.02, 0.28)); await K.sleep(0.7); hand1.off(0.8); }
   await K.w(l4);
-  if (dani) { safe(() => dani.setAnim('sit', { fade: 0.5 })); face(dani, 'neutral'); }
+  bendOver(false);
+  if (dani) { safe(() => dani.setAnim('sit', { fade: 0.6 })); face(dani, 'neutral'); }
   await K.say('F-06');
   // she looks at him; he does not turn round
   if (dani && gideon) safe(() => dani.lookAt(gideon));
@@ -750,11 +778,12 @@ async function bed9Room(ctx, K) {
   await K.say('F-07');
   // and at your hand, which she takes
   let hand2 = null;
-  if (dani) { hand2 = handTo(dani, 'L', near(0.12, -0.34, 0.5), { seconds: 0.7 }); face(dani, 'cry', 0.8); }
+  if (dani) { hand2 = handTo(dani, 'R', near(0.12, -0.34, 0.5), { seconds: 0.7 }); face(dani, 'cry', 0.8); }
   await K.say('F-08');
-  if (gideon) { safe(() => gideon.hum(false)); work.pause = true; safe(() => gideon.lookAt('player')); face(gideon, 'warm', 0.7); }
+  if (gideon) { safe(() => gideon.hum(false)); work.pause = true; safe(() => gideon.lookAt('player')); face(gideon, 'warm', 0.7); eyes.on = gideon; }
   await K.sleep(0.2);
   await K.say('F-09');
+  eyes.on = dani;
   if (gideon) safe(() => gideon.lookAt(null));
   work.pause = false;
   if (dani) face(dani, 'stern', 0.6);
@@ -778,12 +807,13 @@ async function bed9Room(ctx, K) {
     });
     K.offs.push(stop);
     ctx.sound('paper', { volume: 0.35 });
-    if (dani) { act(dani, 'nurse_lean', 'sit', { fade: 0.4 }); safe(() => dani.lookAt(near(0, -0.03, 0.27)().clone())); }
+    if (dani) { bendOver(true); act(dani, 'nurse_lean', 'sit', { fade: 0.6 }); safe(() => dani.lookAt(near(0, -0.03, 0.27)().clone())); }
     await K.sleep(1.2);
     ctx.look(bandText, 4.2);
     await K.sleep(1.5);
     await K.say('F-12');
-    if (dani) safe(() => { dani.setAnim('sit', { fade: 0.4 }); dani.lookAt('player'); });
+    bendOver(false);
+    if (dani) safe(() => { dani.setAnim('sit', { fade: 0.6 }); dani.lookAt('player'); });
     stop();
     // fastened round the wrist: down out of view, click
     const t1 = { k: 0 };
@@ -895,7 +925,7 @@ async function bed9Room(ctx, K) {
   let daniEnd = dani;
   if (dani) {
     daniEnd = ctx.spawn('dani', 'end', { x: 56.95, z: 12.2 });
-    if (daniEnd) { safe(() => daniEnd.teleport({ x: 56.95, z: 12.2 }, -0.45)); safe(() => daniEnd.lookAt('player')); bell.setDani(daniEnd); }
+    if (daniEnd) { safe(() => daniEnd.teleport({ x: 56.95, z: 12.2 }, -0.45)); safe(() => daniEnd.lookAt('player')); bell.setDani(daniEnd); eyes.on = daniEnd; }
   }
   ctx.sound('cloth', { volume: 0.5 });
   await K.sleep(0.5);
@@ -909,6 +939,7 @@ async function bed9Room(ctx, K) {
   if (gideon) safe(() => gideon.hum(false));
   await K.say('F-18');
   if (gideon) safe(() => gideon.hum(true));
+  eyes.on = HALL_EYES;                                               // from here the doorway is what there is to look at
   if (daniEnd) {
     safe(() => daniEnd.lookAt(null));
     await K.w(ctx.walk(daniEnd, 'r9_inner_in', { speed: 1.3, timeout: 9 }));
@@ -1060,6 +1091,7 @@ async function bed9Room(ctx, K) {
   await K.sleep(1.2);
 
   // --- 11. Gideon ---
+  eyes.on = gideon;
   if (gideon) {
     safe(() => gideon.lookAt('player'));
     await K.w(ctx.walk(gideon, GIDEON_MINT, { speed: 0.9, timeout: 8 }));
@@ -1090,7 +1122,7 @@ async function bed9Room(ctx, K) {
     if (fxr) fxr.blur = 0.08 + 0.5 * fade.k;
   });
   K.offs.push(stopLook);
-  if (gideon && p) safe(() => p.lookTrack(gideon.character.group, 0.25));
+  if (gideon && p && !tall()) safe(() => p.lookTrack(gideon.character.group, 0.25));
   safe(() => ctx.audio.setMuffle(0.45, 6));
 
   // --- 12. the beeps slow. One long tone, 6 s. Click. Black. The waltz, then nothing. ---
@@ -1136,6 +1168,7 @@ function seatDani(ctx, dani, lapCardigan) {
   // the cardigan, loosely folded on her knees
   const fx = -Math.sin(DANI_SIT.yaw) * 0.32, fz = -Math.cos(DANI_SIT.yaw) * 0.32;
   lapCardigan.g = ctx.prop('cardigan', { at: { x: DANI_SIT.x + fx, z: DANI_SIT.z + fz }, y: 0.66, rot: DANI_SIT.yaw, opts: { pose: 'lap' } });
+  if (lapCardigan.g) lapCardigan.at = lapCardigan.g.position.clone();
 }
 
 /**

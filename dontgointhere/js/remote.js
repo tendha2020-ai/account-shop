@@ -68,6 +68,7 @@ import * as NETM from './net.js';
 
 const NAME_DIST = 12;
 const NAME_NEAR = 2.2;          // m: closer than this the partner is plainly there — no label (fades in to NAME_NEAR + 0.8)
+const NEAR_HIDE = 0.45;         // m from your camera: nearer than this a partner's body is not drawn
 const NAME_PX = 30;             // CSS px: the label's height on screen (the name itself is about half of it)
 const NAME_FRAC = 0.042;        // …or this share of the screen height when that is larger (big monitors)
 // rooms where the night is a scene, not a walk: the label would sit over the moment (Room 9 and its airlock)
@@ -590,7 +591,10 @@ export function initRemote() {
     av.lx = av.x; av.lz = av.z;
 
     const group = av.group;
-    group.visible = !hide && !av.culled && !!character;
+    // a friend standing where your own eyes are is not drawn: from in there a head is teeth and eyeballs
+    const cp = G.camera ? G.camera.getWorldPosition(_v) : null, dq = cp ? Math.hypot(cp.x - av.x, cp.z - av.z) : 9;
+    av.atEye = dq < (av.atEye ? NEAR_HIDE + 0.08 : NEAR_HIDE);
+    group.visible = !hide && !av.culled && !av.atEye && !!character;
     group.position.set(av.x, 0, av.z);
     group.rotation.set(0, av.yaw, 0);
 
@@ -776,12 +780,12 @@ export function initRemote() {
   // only shared story tasks (ctx.tap once → handle.share) are fired for a partner: doors, readables and standing
   // prompts are the local player's own (an honest peer never sends them; a desynced or stale one must not run them)
   function canFire(h) { return !!h && h.share === true && (h.canRemote ? !!h.canRemote() : false); }
-  function applyUse(id) {
+  function applyUse(id, from = null) {
     let h = getInteractable(id);
     if (!h || !canFire(h)) h = listInteractables().find((x) => x.id === id && canFire(x)) || null;
     if (!h) return false;
     stats.useApplied++;
-    return trigger(h, { remote: true });
+    return trigger(h, { remote: true, from });
   }
   function flushPending() {
     if (!pending.length) return;
@@ -789,7 +793,7 @@ export function initRemote() {
     for (let i = pending.length - 1; i >= 0; i--) {
       const q = pending[i];
       if (t - q.at > QUEUE_LIFE) { pending.splice(i, 1); stats.useExpired++; continue; }
-      if (applyUse(q.id)) pending.splice(i, 1);
+      if (applyUse(q.id, q.from)) pending.splice(i, 1);
     }
   }
   // a partner's doors: mirror only what the local player could do here — never open a door this machine's story
@@ -891,10 +895,11 @@ export function initRemote() {
       }
     } catch (err) { console.warn('[remote] define', err); }
 
-    net.on('use', (d) => {
+    net.on('use', (d, meta) => {
       stats.useRecv++;
       if (!d || !d.id) return;
-      if (!applyUse(d.id)) { pending.push({ id: d.id, at: nowS() }); stats.useQueued++; if (pending.length > 40) pending.shift(); }
+      const from = (meta && meta.from) || null;             // whose hand it was
+      if (!applyUse(d.id, from)) { pending.push({ id: d.id, at: nowS(), from }); stats.useQueued++; if (pending.length > 40) pending.shift(); }
     });
     net.on('door', (d, meta) => {
       stats.doorRecv++;

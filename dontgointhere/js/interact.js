@@ -117,7 +117,7 @@ export function trigger(handle, opts) {
   if (handle.onInteract) {
     try { handle.onInteract(handle); } catch (err) { console.error('[interact]', handle.id, err); }
   }
-  events.emit('interact', remote ? { id: handle.id, handle, remote: true } : { id: handle.id, handle });
+  events.emit('interact', remote ? { id: handle.id, handle, remote: true, from: opts.from || null } : { id: handle.id, handle });
   return true;
 }
 

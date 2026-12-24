@@ -53,7 +53,7 @@
 //   the N2–N4 window (two-step prompt, 1.5 s holds, the early ending).
 // ============================================================================================================
 
-import { cue, sound } from './stage.js';
+import { cue, key, sound } from './stage.js';
 import { THREE, G, events, clamp } from '../core.js';
 import * as TEXT from '../text.js';
 import { BEDS } from '../leveldata.js';
@@ -725,8 +725,7 @@ export async function mortuaryRun(ctx, hooks = {}, { holdSeconds = 2 } = {}) {
 
   const ride = async (toBasement) => {
     const from = toBasement ? 'd_lift' : 'd_lift_b', to = toBasement ? 'd_lift_b' : 'd_lift';
-    ctx.door(from, { open: false });
-    ctx.sound('elevator_door');
+    ctx.door(from, { open: false });                        // (the door makes its own sound)
     const inside = toBasement && hooks.insideRide && !ctx.skipping && !ctx.duo;       // (alone: you see the car all the way down)
     if (!inside) await ctx.fade(1, 0.9); else await ctx.sleep(1.4);
     const motor = ctx.loop('lift_motor', { volume: 0.7 });
@@ -926,6 +925,7 @@ export async function goHome(ctx, { wave = true, onShut = null, hold = 3.2 } = {
     await ctx.walk(dani, SPOTS.daniPorthole, { arriveYaw: W, timeout: 3 });
     if (wave) dani.setAnim('wave');
     dani.lookAt('player');
+    if (!ctx.skipping) key(ctx, 'home_face', { actor: dani, offset: { x: 0.24, y: 1.66, z: 0.52 }, color: 0xf4e4c8, intensity: 0.34, distance: 1.5, fade: 0.8 });      // her face, in the glass
   }
   ctx.door('d_ward', { open: false });
   if (!ctx.skipping) {
