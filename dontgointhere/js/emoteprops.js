@@ -8,6 +8,7 @@
 // Most of it is a pure function of the beat; only ribbons and hanging things remember a quarter of a second.
 
 import { THREE, G } from './core.js';
+import { emoteMats } from './avatars.js';
 import { J, ss, win, mix, c01, CHAIR, chairAt, dripAt, CART, cartAt, PLINTH, BELL, AIR, crutchAt } from './emotemoves.js';
 
 const PI = Math.PI, TAU = PI * 2, sin = Math.sin, cos = Math.cos;
@@ -15,40 +16,7 @@ const hash = (n) => { const s = sin(n * 127.1 + 311.7) * 43758.5453; return s - 
 
 /* ================================================================================================== materials */
 
-let M = null;
-function mats() {
-  if (M) return M;
-  const low = (G.assets && G.assets.tier === 'low') || (G.render?.getQuality?.() || G.settings?.quality) === 'low';
-  const o = { color: 0xffffff, vertexColors: true };
-  const solid = low ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial({ ...o, roughness: 0.82, metalness: 0 });
-  const shiny = low ? solid : new THREE.MeshStandardMaterial({ ...o, roughness: 0.30, metalness: 0.35 });
-  const fx = new THREE.MeshBasicMaterial({ vertexColors: true, map: fxAtlas(), transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
-  solid.name = 'emote_solid'; shiny.name = 'emote_shiny'; fx.name = 'emote_fx';
-  return (M = { solid, shiny, fx });
-}
-/** Four soft white pictures in one 128 px square: a dot, a star, a ring, a streak. */
-function fxAtlas() {
-  const S = 128, H = 64, d = new Uint8Array(S * S * 4);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const u = ((x % H) + 0.5) / H * 2 - 1, v = ((y % H) + 0.5) / H * 2 - 1, r = Math.hypot(u, v), n = (x >= H ? 1 : 0) + (y >= H ? 2 : 0);
-    let a = 0;
-    if (n === 0) a = Math.max(0, 1 - r) ** 1.4;
-    else if (n === 1) a = Math.min(1, Math.max(0, 1 - r) ** 3 * 1.5 + Math.max(0, 1 - Math.abs(u) * 14 - Math.abs(v)) + Math.max(0, 1 - Math.abs(v) * 14 - Math.abs(u)));
-    else if (n === 2) a = Math.max(0, 1 - Math.abs(r - 0.80) / 0.14) ** 1.2;
-    else a = Math.max(0, 1 - v * v) * Math.max(0, 1 - u * u) ** 0.6;
-    const o = (y * S + x) * 4; d[o] = d[o + 1] = d[o + 2] = 255; d[o + 3] = Math.round(255 * Math.min(1, a));
-  }
-  const t = new THREE.DataTexture(d, S, S); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; t.name = 'emote_fx';
-  return t;
-}
-/** One of each, as they will be drawn, for render.warmup(). */
-export function warmProps(set) {
-  const m = mats(), g = new THREE.BufferGeometry(), z = (n, k) => new THREE.BufferAttribute(new Float32Array(n * k), k);
-  g.setAttribute('position', z(3, 3)); g.setAttribute('normal', z(3, 3)); g.setAttribute('color', z(3, 3));
-  for (const k of new Set([m.solid, m.shiny])) { const q = new THREE.Mesh(g, k); q.frustumCulled = false; q.receiveShadow = true; set.add(q); }
-  const f = new THREE.BufferGeometry(); f.setAttribute('position', z(3, 3)); f.setAttribute('color', z(3, 4)); f.setAttribute('uv', z(3, 2));
-  const q = new THREE.Mesh(f, m.fx); q.frustumCulled = false; set.add(q);
-}
+const mats = emoteMats;                            // (avatars.js: they are warmed up before the menu shows, this file comes later)
 
 /* ============================================================================================ painted shapes */
 
@@ -675,7 +643,7 @@ class Kit {
     KITS[id].build(this);
     if (!this.F) this.fx(8);
   }
-  _add(g, m, name) { const q = new THREE.Mesh(g, m); q.name = name; q.castShadow = false; q.receiveShadow = m !== M.fx; q.frustumCulled = false; q.raycast = () => {}; this.group.add(q); this.meshes.push(q); return q; }
+  _add(g, m, name) { const q = new THREE.Mesh(g, m); q.name = name; q.castShadow = false; q.receiveShadow = m !== mats().fx; q.frustumCulled = false; q.raycast = () => {}; this.group.add(q); this.meshes.push(q); return q; }
   mesh(list, shiny = false) { const m = mats(); return this._add(bake(list), shiny ? m.shiny : m.solid, 'emote:part'); }
   soft(n) { this.S = new Soft(n * 2); this.S.thin = /surf|flip|sharp|statue/.test(this.id); this._add(this.S.g, mats().solid, 'emote:soft'); }
   fx(n) { this.F = new Fx(n); const q = this._add(this.F.g, mats().fx, 'emote:fx'); q.renderOrder = 8; }

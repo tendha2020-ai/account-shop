@@ -1077,7 +1077,8 @@ export async function run(ctx) {
       try { ctx.audio.duck(0, 2.5); } catch (e) { /* no audio */ }
     } else {
       g2.lookAt('player');
-      await approach(ctx, g2, 1.5, 8);
+      // (co-op: he goes to each player on that player's own screen; the talk begins on all of them after the same five seconds)
+      if (ctx.duo && !ctx.skipping) await Promise.all([approach(ctx, g2, 1.5, 5), ctx.sleep(5)]); else await approach(ctx, g2, 1.5, 8);
       if (!ctx.skipping) ctx.wait(g2.face('player', 0.5), 1.5);
       await ctx.say('N4-37');
       const hand = handTo(g2, 'R', V(MUG_AT.x - 0.14, 0.85, MUG_AT.z + 0.04), { seconds: 0.5 });

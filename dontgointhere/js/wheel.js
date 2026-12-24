@@ -97,7 +97,7 @@ export function initWheel() {
     if (isOpen || !mayOpen()) return false;
     who = G.who ? G.who.current() : G.settings.character;
     if (emotesOf(who).length) {
-      if (!G.emotes) { toast('The emotes did not load.'); return false; }
+      if (!G.emotes) { if (G.wantEmotes) G.wantEmotes(); toast('Not yet. In a moment.'); return false; }
       if (why(0) === 'busy') { toast(G.emotes.whyText(0)); return false; }
       try { if (G.view) G.view.ensureBody(); if (G.emotes.preload) G.emotes.preload(who); } catch (err) { console.warn('[wheel]', err); }
     }
@@ -178,7 +178,7 @@ export function initWheel() {
   // twice, never within a minute of a scare or where G.emotes.why() says no. The tune sags and dies; a breath and a bit of
   // nothing; then somebody behind you hums four bars, once, and is not there. Only you hear it. It is no cue of a chase.
   let night = 0, done = 0, rolled = null, sag = null, crack = -1, lastScare = -1e9, tunes = null;
-  import('./tunes.js').then((m) => { tunes = m; }, () => { /* hum_close by hand, then */ });
+  events.on('emotes', () => { import('./tunes.js').then((m) => { tunes = m; }, () => { /* hum_close by hand, then */ }); });
   const place = new THREE.Vector3();
   for (const ev of ['scare', 'scare:fired', 'scare:start']) events.on(ev, () => { lastScare = G.time; });
   events.on('night:start', () => { night = 0; done = 0; rolled = null; sag = null; crack = -1; });

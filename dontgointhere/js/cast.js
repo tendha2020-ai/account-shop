@@ -804,6 +804,10 @@ events.on('warmup', ({ set } = {}) => {
     const m = linen.clone(); m.side = side; m.emissive.set(0x000000); m.emissiveMap = m.map;
     const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; set.add(mesh);
   }
+  // the old painted covers (EXTRAS.bedding): they show for as long as a patient's own file is not in
+  const v = g.clone(); v.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12), 3));
+  const covers = new THREE.Mesh(v, colorMat(low ? { _skin: { isMeshLambertMaterial: true } } : null, 0xffffff, { rough: 0.95, vertexColors: true, side: THREE.DoubleSide }));
+  covers.receiveShadow = true; set.add(covers);
 });
 
 const NX = 27, NZ = 40, HALF = 0.455;

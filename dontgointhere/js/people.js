@@ -33,6 +33,7 @@ const GROUPS = {
   core: ['dani', 'gideon'], n1: ['pym', 'edie', 'okoro', 'aggie', 'unknown'], n2: ['edie', 'okoro', 'aggie', 'unknown'],
   n3: ['edie', 'okoro', 'aggie'], n4: ['okoro', 'aggie', 'aggie_coat'], n5: ['dani_n5', 'okoro'], f: ['newstarter'],
 };
+const LATER = new Set(['unknown']);                       // bed 8, behind a door of his own: the night does not wait for him
 const BLOODY = /^(dani|dani_n5|gideon|casey_\d|hands|hands_long|tendha|lala)$/;
 const CHOSEN = /^(casey|tendha|lala|hands_long)/;        // the players' own bodies: in no night's group, fetched when somebody has chosen them
 const HANDS = /^hands/;
@@ -192,14 +193,27 @@ function provideAll() {
   for (const g in GROUPS) {
     G.assets.provide(g, 'people', async (load) => {
       wanted.add(g);
-      const jobs = GROUPS[g].map((k) => loadFile(k, load, k === 'dani' ? 3 : 2));
-      if (g === 'core') jobs.push(loadFile('hands', load, 2));
-      await Promise.all(jobs);
+      await Promise.all(GROUPS[g].filter((k) => !LATER.has(k)).map((k) => loadFile(k, load, k === 'dani' ? 3 : 2)));
     }, { critical: true });
+    const later = GROUPS[g].filter((k) => LATER.has(k));
+    if (later.length) G.assets.provide(g, 'people round the corner', (load) => Promise.all(later.map((k) => loadFile(k, load, 1.5))));
   }
+  provideOwn();
   events.on('assets:release', (e) => { if (e && e.group) { wanted.delete(e.group); sweep(); } });
 }
 events.on('assets', provideAll);
+/** Your own arms, and in third person your own body: before the others, and the night waits for them like for them. One pair of arms, not two. */
+function provideOwn() {
+  if (!started) return;
+  G.assets.provide('core', 'yourself', async (load) => {
+    const ch = castKey(G.settings && G.settings.character);
+    if (ch === 'casey') return loadFile('hands', load, 2);
+    const body = G.settings.thirdPerson ? loadFile(ch, load, 2.9) : null;
+    if (!(await loadFile('hands_long', load, 2.9))) await loadFile('hands', load, 3);       // (theirs did not come: the usual ones, in their colours)
+    await body;
+  }, { critical: true });
+}
+events.on('character', provideOwn);
 /** Co-op: the others' files come while everybody waits in the lobby, so nobody has to change in front of you. */
 events.on('net', () => {
   const net = G.net;
@@ -323,7 +337,7 @@ function tuckCoat(g, part, on) {
 /* ============================================================================================== materials */
 
 /** The darkest skins get more of the light that comes back off the room (fill): away from a lamp their faces were black shapes. A class, for the clones. */
-const DARK_SKIN = { okoro: 0.6, casey_1: 1.1 };
+const DARK_SKIN = { okoro: 0.6, casey_1: 1.1, lala: 0.8 };
 const lifted = (Base) => class extends Base {
   copy(m) { super.copy(m); this.fill = m.fill; return this; }
   onBeforeCompile(sh) {
@@ -1087,7 +1101,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       if (o.cuff !== undefined) cuffHex = o.cuff;
       if (o.extra !== undefined && o.extra !== extra) { extra = o.extra; if (from === want) strip(); }
       if (cuffs && cuffHex != null) cuffs.material.color.setHex(cuffHex);
-      if (want !== 'hands') loadPerson(want);
+      loadPerson(want);
       return o.sleeve !== undefined ? rigApi.setSleeve(o.sleeve) : rigApi;
     },
     setSleeve(hex) { sleeveHex = hex; if (sleeves) { sleeves.visible = hex != null; if (hex != null) sleeves.material.color.setHex(hex); } return rigApi; },

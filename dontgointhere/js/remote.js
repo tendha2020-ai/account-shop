@@ -280,8 +280,9 @@ export function initRemote() {
 
   /* ---------------------------------------------------------- the avatars */
 
-  let startEmote = null;                   // emotes.js, once it is in (main.js starts it after this file)
-  import('./emotes.js').then((m) => { startEmote = m.startEmote || null; }, () => { /* friends stand still, then */ });
+  let startEmote = null, emAsked = -1e9;     // emotes.js, once it is in: asked for in the lobby (friends stand still until then)
+  const askEmotes = () => { const t = performance.now(); if (startEmote || !G.wantEmotes || t - emAsked < 5000) return; emAsked = t; G.wantEmotes().then((m) => { startEmote = (m && m.startEmote) || null; }); };
+  events.on('net', () => { if (G.net && G.net.duo) askEmotes(); });
   const avatars = [];                      // pooled, index = build order; av.id = the peer it shows ('' = free)
   const mergedMats = {};                   // the merged bodies' shared material, by class (one program)
   let warmDepth = null, depthWarmed = false;
@@ -499,6 +500,7 @@ export function initRemote() {
     const e = r && r.em && !av.hide && av.character ? EMOTES[r.em - 1] : null;
     if (av.run && (!e || av.run.id !== e.id || av.run.done)) { if (!av.run.done) { try { av.run.stop(r && !av.hide ? 0.25 : 0); if (!av.run.done) emTail.push(av.run); } catch (err) { console.warn('[remote] emote', err); } } av.run = null; }
     if (!e) { av.emFail = 0; return; }
+    if (!startEmote) askEmotes();
     if (!av.run && startEmote && av.emFail !== r.em) {
       try { av.run = startEmote(av.character, e.id, { t0: r.emT0, local: false }); } catch (err) { console.warn('[remote] emote', err); av.run = null; }
       if (!av.run) av.emFail = r.em;

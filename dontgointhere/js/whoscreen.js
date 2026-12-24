@@ -23,13 +23,16 @@ const CARD = {
 };
 const HEIGHT = { casey: 1.75, tendha: LOOKS.tendha.height, lala: LOOKS.lala.height };
 const TALL = 2.2;                                         // m of picture for the body: a hand over the tallest head
+const WIDE = 1.25;                                        // … and across, on a narrow card
+/** What the emotes need instead (measured, and a little more for what comes towards the camera). */
+const SPACE = { watch: [2.6, 1.9], statue: [2.5, 2.2], throne: [2.3, 2.7], sharp: [2.2, 1.6], drip: [2.2, 2.4], surf: [2.75, 3.2], boxing: [2.3, 2.1], quiet: [2.2, 1.3], flip: [2.5, 2.0], shadow: [2.2, 1.9] };
 const TURN = 0.35, IDLE = 4, WALK = 4, FILL = 0.16;
 const known = (ch) => (CHARACTERS.includes(ch) ? ch : 'casey');
 const now = () => performance.now() / 1000;
 
 export function initWho() {
   let el = null, scr = null, kit = null, cards = [], opened = null, at = 0, open_ = false, latched = null, dressed = false;
-  let stage = null, body = null, bodyKey = '', bodyAt = 0, act = null, actT = 0, yaw = 0, dragging = false, playing = null, startEmote, tapped = null;
+  let stage = null, body = null, bodyKey = '', bodyAt = 0, act = null, actT = 0, yaw = 0, dragging = false, playing = null, startEmote, tapped = null, space = 0;
   let shift = null;
 
   /* ------------------------------------------------------------ the choice */
@@ -87,7 +90,7 @@ export function initWho() {
     }
     if (bodyKey === key) return;
     stopAct(0); stepTail(0);
-    bodyKey = key; bodyAt = now(); body._slot = undefined; body.group.visible = false;
+    bodyKey = key; bodyAt = now(); space = 0; body._slot = undefined; body.group.visible = false;
     try { preloadAvatar(ch, 3); body.wearSlot(0, ch); if (body._armband) body._armband.visible = false; } catch (err) { console.warn('[who]', err); }
     act = null; tapped = null; yaw = -0.6;
   }
@@ -144,7 +147,11 @@ export function initWho() {
     const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight), r = cards[at].room.getBoundingClientRect();
     const h = Math.max(60, r.height), cx = r.left + r.width / 2, foot = r.bottom;
     const zoom = 2, half = Math.tan(((cam.fov || 68) * Math.PI) / 360) / zoom;
-    const need = Math.max(TALL, (1.25 * h) / Math.max(60, r.width));             // a narrow card: further off, so that arms fit
+    const [tall, wide] = (playing && SPACE[playing.id]) || [TALL, WIDE];
+    const goal = Math.max(tall, (wide * h) / Math.max(60, r.width));             // a narrow card: further off, so that arms fit
+    space = space ? space + (goal - space) * Math.min(1, dt * 6) : goal;         // (a step back when something big begins)
+    if (Math.abs(goal - space) < 0.004) space = goal;
+    const need = space;
     const D = (need / (2 * half)) * (H / h);
     const pxm = h / need;                                                   // pixels per metre at the body
     const eyeY = 1.2;

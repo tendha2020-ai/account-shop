@@ -1,6 +1,6 @@
 // emotes.js — the ten emotes: who does them, when they may be done, and how they end (CONTRACT7 §1, §6, §9.3).
 //
-//   initEmotes()                        makes G.emotes; puts the three prop materials into the warm-up; loads nothing
+//   initEmotes()                        makes G.emotes; loads no tune (main.js wantEmotes fetches this file when somebody can use it)
 //   G.emotes = { self, why(space), play(id), stop(reason), update(dt), preload(ch) }            the local player
 //   startEmote(character, id, { t0, local, preview, music }) → run                              anybody's body: friends, the chooser
 //     run = { id, character, t0, beat, tune, done, retime(t0), update(dt), stop(fade) }         the caller owns the body and its place
@@ -16,7 +16,7 @@ import { registerAnims } from './characters.js';
 import { CURL, FACES } from './people.js';
 import { emoteById, emotesOf, loopSeconds } from './emotedata.js';
 import { MOVES, makeMoves, beatOf, track, J, shrug, ss } from './emotemoves.js';
-import { takeProps, freeProps, warmProps } from './emoteprops.js';
+import { takeProps, freeProps } from './emoteprops.js';
 import * as avatars from './avatars.js';
 
 let clock = () => performance.now() / 1000;
@@ -38,6 +38,7 @@ for (const [n, f] of Object.entries({
 })) if (!FACES[n]) FACES[n] = f;
 
 let tunes = null;                                  // tunes.js, when it is in
+const tunesIn = import('./tunes.js').then((m) => { tunes = m; }, () => { /* silent, then */ });
 const quietly = (fn, d) => { try { return fn(); } catch (err) { if (!quietly.said) { quietly.said = true; console.warn('[emotes]', err); } return d; } };
 const runs = new Set(), _v = new THREE.Vector3(), _g = new THREE.Vector3();
 
@@ -63,7 +64,7 @@ class Run {
     runs.add(this);
   }
   playTune() {
-    if (!tunes || !tunes.playTune) return;
+    if (!tunes) { tunesIn.then(() => { if (tunes && !this.out && !this.done) this.playTune(); }); return; }
     this.tune = quietly(() => tunes.playTune(this.id, { pos: this.local || this.preview ? null : this.where(new THREE.Vector3()), t0: this.t0, volume: 1 }), null);
   }
   where(v) { const p = this.character.group.position; return v.set(p.x, p.y + 0.72 * this.character.height, p.z); }
@@ -193,9 +194,6 @@ export const emoteRuns = () => runs;
 
 const NO_ROOMS = new Set(['side_room_9', 'room9_lobby', 'lift_car', 'b_lift_car']);
 export function initEmotes() {
-  events.on('warmup', ({ set } = {}) => { if (set) quietly(() => warmProps(set)); });
-  import('./tunes.js').then((m) => { tunes = m; }, () => { /* silent, then */ });
-
   let run = null, tail = [], poll = 0, focus = null, focusT = 0, close = false, talk = false;
   const near = (d) => {
     const all = G.actors && G.actors.all ? quietly(() => G.actors.all(), []) : [], p = G.player.pos;

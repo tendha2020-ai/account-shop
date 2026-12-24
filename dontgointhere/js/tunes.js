@@ -1,7 +1,7 @@
 // tunes.js — the ten tunes that go with the ten emotes (CONTRACT7 §5, §6, §9.4). All composed for this game.
 //
 //   TUNES[id] = { file, gain, takes: [[start, length]] }    one file each, assets/emotes/, fetched when it is wanted and not before
-//   loadTune(id)                 → Promise<boolean>          at most 3 stay decoded (2 on phones), besides those that are playing
+//   loadTune(id)                 → Promise<boolean>          at most 3 stay decoded (2 on phones, none when the night's own sound needs the room), besides those that are playing
 //   playTune(id, { pos = null, t0, volume = 1, fade = 0.08 })
 //        → { stop(fade = 0.35), setPos(v), setVolume(v, ramp), setRate(r, ramp), phase(), ended }
 //        pos null: your own, at your ears; else it comes from there. t0: when beat 1 is (performance.now() / 1000).
@@ -60,13 +60,16 @@ async function fetchTune(def) {
     return buf && buf.duration > def.takes[0][0] + def.takes[0][1] ? buf : null;
   } catch (err) { return null; }
 }
-/** About 3 MB each when decoded: put down the ones that were heard longest ago. */
-function tidy(keep) {
+/** About 3 MB each when decoded (2 on a phone): put down the ones that were heard longest ago; `all`: every one that is not in use (the night's own sound needs the room). */
+function tidy(keep, all) {
   const on = new Set([...playing].map((h) => h.id));
+  if (all) { for (const [id, e] of shelf) if (e.buf && !on.has(id) && now() - e.used > 2) e.buf = null; return; }
   const idle = [...shelf].filter(([id, e]) => e.buf && id !== keep && !on.has(id)).sort((a, b) => a[1].used - b[1].used);
   let have = 0; for (const e of shelf.values()) if (e.buf) have++;
   while (have > (small() ? 2 : 3) && idle.length) { idle.shift()[1].buf = null; have--; }
 }
+
+audio.countGuests(() => { let n = 0; for (const e of shelf.values()) if (e.buf) n += e.buf.length * e.buf.numberOfChannels * 4; return n; }, () => tidy(null, true));
 
 /* ---- playing ---- */
 
@@ -122,6 +125,7 @@ class Handle {
     if (this.out) return;
     this.out = true; playing.delete(this);
     if (this.voice) this.voice.stop(fade);
+    const e = shelf.get(this.id); if (e) e.used = now();
     if (focus === this) { focus = null; level(0.4); }
     if (!playing.size) { clearInterval(timer); timer = 0; }
     setTimeout(this.over, fade * 1000 + 40);

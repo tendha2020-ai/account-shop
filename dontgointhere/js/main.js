@@ -60,6 +60,16 @@ function sign(step) {
   try { signature[step]?.(); } catch (err) { console.warn('[signature] ' + step, err); }
 }
 
+/** The emotes (emotes.js and what it needs: 60 KB) come when somebody can do them, behind what a night starts with. → Promise<module | null> */
+let emotesIn = null;
+function wantEmotes() {
+  if (!emotesIn) emotesIn = import('./emotes.js').then((m) => { m.initEmotes(); events.emit('emotes', {}); return m; }).catch((err) => { emotesIn = null; console.warn('[initEmotes]', err); return null; });
+  return emotesIn;
+}
+
+/** … a few seconds after you can walk: until then nobody can dance and the line has better things to do. */
+function soon() { if (!emotesIn) setTimeout(G.state === 'playing' && !G.player.frozen ? wantEmotes : soon, 4000); }
+
 async function boot() {
   loadSettings();
   sign('signBootScreen');
@@ -103,9 +113,11 @@ async function boot() {
   try { initNet(); } catch (err) { console.warn('[net]', err); }         // playing together (net.js); inert in solo
   try { initRemote(); } catch (err) { console.warn('[remote]', err); }   // the shared game + the partner (remote.js); before warmup: it reserves a light
   // who you are, seeing yourself, the emotes (CONTRACT7). Each is an extra: the night runs without any of them.
-  for (const [load, fn] of [[() => import('./whoscreen.js'), 'initWho'], [() => import('./view.js'), 'initView'], [() => import('./wheel.js'), 'initWheel'], [() => import('./emotes.js'), 'initEmotes']]) {
+  for (const [load, fn] of [[() => import('./whoscreen.js'), 'initWho'], [() => import('./view.js'), 'initView'], [() => import('./wheel.js'), 'initWheel']]) {
     try { (await load())[fn](); } catch (err) { console.warn('[' + fn + ']', err); }
   }
+  G.wantEmotes = wantEmotes;
+  events.on('night:start', ({ night } = {}) => { if (G.net?.duo || G.settings.character !== 'casey') G.assets.gate('n' + night, 60).then(soon); });
   progress(0.8, 'Reading the board');
   await nextFrame();
 

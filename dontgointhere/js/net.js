@@ -942,7 +942,7 @@ export function initNet(opts = {}) {
       raw('welcome', { name: net.me.name, v: VERSION, started: net.started, slot: known.slot, roster: rosterPayload() }, from);
       return;
     }
-    if (d.v !== VERSION) { note('refused ' + from + ' version'); raw('bye', { reason: 'version' }, from); return; }
+    if (d.v !== VERSION) { note('refused ' + from + ' version'); raw('bye', { reason: 'version' }, from); if (!net.started) ui('refused', { name: cleanName(d.name) }); return; }
     if (net.started) { note('refused ' + from + ' started'); raw('bye', { reason: 'started' }, from); return; }
     const slot = members.size >= MAX_PLAYERS - 1 ? -1 : freeSlot();
     if (slot < 0) { note('refused ' + from + ' full'); raw('bye', { reason: 'full' }, from); return; }
@@ -1487,6 +1487,9 @@ export function connectUi(hooks = {}) {
     switch (kind) {
       case 'joined':
         if (atMenu || !net.started) refreshLobby(nm(o.peer, 'Someone') + ' joined the ward.');
+        break;
+      case 'refused':
+        if (atMenu) refreshLobby(nm(o, 'Someone') + ' could not join: you have different versions of the game. Both reload the page and try again.');
         break;
       case 'left': {
         const who = nm(o.peer, 'Someone');

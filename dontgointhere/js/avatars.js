@@ -9,9 +9,11 @@
 //   setStone(character, k)             0 … 1: marble climbs from the shoes to the hair; that body's own, never shared
 //   makeShade(character)               a second, black body lying on the floor from the feet out: a shadow with a will of its own
 //
-// Nothing here is loaded until somebody has chosen it.
+//   emoteMats()                        { solid, shiny, fx }: what emoteprops.js paints with; their programs are made with all the others
+//
+// No body here is loaded until somebody has chosen it.
 
-import { THREE, G, clamp01 } from './core.js';
+import { THREE, G, events, clamp01 } from './core.js';
 import { loadPerson, dressPerson, lastViewHands } from './people.js';
 import { makeCharacter } from './characters.js';
 
@@ -204,3 +206,41 @@ export function makeShade(character) {
   sh.update = (dt) => { up(dt); place(); };
   return { character: sh, object: sh.group, lay(p = {}) { Object.assign(o, p); place(); return this; }, dispose() { sh.dispose(); } };
 }
+
+/* ------------------------------------------------------------------------------- the emotes' three materials */
+
+let M = null;
+export function emoteMats() {
+  if (M) return M;
+  const low = (G.assets && G.assets.tier === 'low') || (G.render?.getQuality?.() || G.settings?.quality) === 'low';
+  const o = { color: 0xffffff, vertexColors: true };
+  const solid = low ? new THREE.MeshLambertMaterial(o) : new THREE.MeshStandardMaterial({ ...o, roughness: 0.82, metalness: 0 });
+  const shiny = low ? solid : new THREE.MeshStandardMaterial({ ...o, roughness: 0.30, metalness: 0.35 });
+  const fx = new THREE.MeshBasicMaterial({ vertexColors: true, map: fxAtlas(), transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  solid.name = 'emote_solid'; shiny.name = 'emote_shiny'; fx.name = 'emote_fx';
+  return (M = { solid, shiny, fx });
+}
+/** Four soft white pictures in one 128 px square: a dot, a star, a ring, a streak. */
+function fxAtlas() {
+  const S = 128, H = 64, d = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = ((x % H) + 0.5) / H * 2 - 1, v = ((y % H) + 0.5) / H * 2 - 1, r = Math.hypot(u, v), n = (x >= H ? 1 : 0) + (y >= H ? 2 : 0);
+    let a = 0;
+    if (n === 0) a = Math.max(0, 1 - r) ** 1.4;
+    else if (n === 1) a = Math.min(1, Math.max(0, 1 - r) ** 3 * 1.5 + Math.max(0, 1 - Math.abs(u) * 14 - Math.abs(v)) + Math.max(0, 1 - Math.abs(v) * 14 - Math.abs(u)));
+    else if (n === 2) a = Math.max(0, 1 - Math.abs(r - 0.80) / 0.14) ** 1.2;
+    else a = Math.max(0, 1 - v * v) * Math.max(0, 1 - u * u) ** 0.6;
+    const o = (y * S + x) * 4; d[o] = d[o + 1] = d[o + 2] = 255; d[o + 3] = Math.round(255 * Math.min(1, a));
+  }
+  const t = new THREE.DataTexture(d, S, S); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; t.name = 'emote_fx';
+  return t;
+}
+/** One of each, as they will be drawn, for render.warmup(). */
+events.on('warmup', ({ set } = {}) => {
+  if (!set) return;
+  const m = emoteMats(), g = new THREE.BufferGeometry(), z = (n, k) => new THREE.BufferAttribute(new Float32Array(n * k), k);
+  g.setAttribute('position', z(3, 3)); g.setAttribute('normal', z(3, 3)); g.setAttribute('color', z(3, 3));
+  for (const k of new Set([m.solid, m.shiny])) { const q = new THREE.Mesh(g, k); q.frustumCulled = false; q.receiveShadow = true; set.add(q); }
+  const f = new THREE.BufferGeometry(); f.setAttribute('position', z(3, 3)); f.setAttribute('color', z(3, 4)); f.setAttribute('uv', z(3, 2));
+  const q = new THREE.Mesh(f, m.fx); q.frustumCulled = false; set.add(q);
+});

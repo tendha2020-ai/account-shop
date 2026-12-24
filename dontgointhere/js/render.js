@@ -1159,6 +1159,32 @@ export function setAmbient(mult = 1) {
 }
 
 /**
+ * What throws a shadow is drawn once more with programs of its own, and compile() above knows nothing of them: the first
+ * torch and the first emote (its lamp on the floor) used to stop the picture. One of each kind of caster is compiled here
+ * with the material the shadow pass will make for it (three.js getDepthMaterial): no fog, into a render target.
+ */
+const DEPTH_SIDE = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+function warmShadows() {
+  if (!tierInfo.shadows) return;
+  const kinds = new Map(), fog = scene.fog;
+  scene.traverse((o) => {
+    if (!o.isMesh || !o.castShadow) return;
+    for (const m of [].concat(o.material)) {
+      const side = m.shadowSide ?? DEPTH_SIDE[m.side], cut = m.alphaTest > 0, k = [o.isBatchedMesh, o.isInstancedMesh, o.isSkinnedMesh, side, !!m.map, cut, !!m.alphaMap].join();
+      if (!kinds.has(k)) kinds.set(k, [o, { depthPacking: THREE.RGBADepthPacking, side, map: m.map, alphaMap: m.alphaMap, alphaTest: cut ? m.alphaTest : 0 }]);
+    }
+  });
+  try {
+    scene.fog = null;
+    for (const [o, p] of kinds.values()) {
+      const own = o.material;
+      o.material = new THREE.MeshDepthMaterial(p);
+      try { renderer.compile({ traverse: (f) => f(o), traverseVisible() {} }, camera, scene); } finally { o.material = own; }
+    }
+  } finally { scene.fog = fog; }
+}
+
+/**
  * Compile every material in the scene against the real pipeline so the first visible frame does not hitch.
  * Call after the level is built (while the screen is still black). Resolves when done.
  */
@@ -1172,6 +1198,7 @@ export async function warmup() {
   try {
     if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(scene, camera);
     else renderer.compile(scene, camera);
+    warmShadows();
   } catch (err) {
     if (G.debug) console.warn('[render] warmup', err);
   }

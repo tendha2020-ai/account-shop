@@ -2922,11 +2922,15 @@ function sweepBank() {
 }
 const putDown = (it) => { it.buf = null; it.state = 'here'; };
 const sizeOf = (it) => (it.buf ? it.buf.length * it.buf.numberOfChannels * 4 : 0);
-const bankBytes = () => { let n = 0; for (const it of bank.values()) n += sizeOf(it); return n; };
+let guestBytes = () => 0, dropGuests = () => {};
+/** tunes.js: what it holds decoded (bytes), and how to make it put down what nobody dances to. It counts like the bank's own. */
+export function countGuests(bytes, drop) { guestBytes = bytes; dropGuests = drop; }
+const bankBytes = () => { let n = guestBytes(); for (const it of bank.values()) n += sizeOf(it); return n; };
 /** Never more than the machine can spare (the spoken lines come on top: 5 MB on a phone, 10 elsewhere): what was heard longest ago goes first. */
 function trimBank() {
   const max = (isLow() ? 31 : 85) * 1048576, now = realNow();
   let n = bankBytes();
+  if (n > max && guestBytes()) { dropGuests(); n = bankBytes(); }
   if (n <= max) return;
   // (what was unpacked a moment ago is about to be played)
   const idle = [...bank.values()].filter((it) => it.buf && it.raw && !it.on && (isCold(it) || BIG.has(it.name)) && now - it.used > 0.3 && now - it.woke > 3);
@@ -3152,7 +3156,7 @@ function humChain(p, o) {
       const add = (it) => { if (it && !it.buf) fetchNow(it); if (it && it.buf) for (let i = 0; i < it.takes.length; i++) pool.push([it, i]); };
       const L = p.E.L, near = o && o.pos && Math.hypot(o.pos.x - L.x, o.pos.z - L.z) < 2.2;
       if (near) add(bank.get('hum_close'));
-      if (!pool.length) { add(bank.get('hum_waltz')); add(bank.get('hum_waltz_b')); }
+      if (!pool.length) { add(bank.get('hum_waltz')); const b = bank.get('hum_waltz_b'); if (b && (b.raw || isHeld(b) || G.time > 60)) add(b); }      // (on Night 1 the second one, 123 KB, waits until the ward is in)
       let c = pick(pool);
       if (pool.length > 1) while (last && c[0] === last[0] && c[1] === last[1]) c = pick(pool);
       last = c;
