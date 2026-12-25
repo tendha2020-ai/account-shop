@@ -522,7 +522,7 @@ export function initRemote() {
   }
   function freeAvatar(av) {
     stepEmote(av, null, 0);
-    av.id = ''; av.has = false; av.used = false;
+    av.id = ''; av.has = false; av.used = false; av.act = null;
     if (av.far) { av.far = false; if (!av.merged) for (const o of av.detail) o.visible = true; }
     av.group.visible = false; av.tag.visible = false; av.beam.grp.visible = false; av.beamW = 0; av.torch = 0; av.lit = false;
     for (const s of spots) { if (s.owner === av) s.owner = null; if (s.next === av) s.next = null; }
@@ -638,7 +638,7 @@ export function initRemote() {
       if ((want === 'walk' || want === 'run') && av.speed < 0.15) want = 'idle';
       if (want === 'idle' && av.speed > 0.6) want = av.speed > 3.4 ? 'run' : 'walk';
       stepEmote(av, r, dt);
-      if (av.run) { /* emotes.js has the body */ } else if (want === 'walk' || want === 'run') {
+      if (av.run) { /* emotes.js has the body */ } else if (av.act) { if (character.anim !== av.act) character.setAnim(av.act, { fade: 0.15 }); } else if (want === 'walk' || want === 'run') {
         const ss = (character.strideSpeed && character.strideSpeed[want]) || (want === 'run' ? 3.5 : 1.3);
         if (character.setWay && Math.hypot(av.vx, av.vz) > 0.3) character.setWay(angleDelta(av.yaw, Math.atan2(-av.vx, -av.vz)));      // backing away and side-stepping are steps of their own
         character.setAnim(want, { speed: clamp(av.speed / ss, 0.35, 1.8), fade: 0.3 });
@@ -806,6 +806,17 @@ export function initRemote() {
     }
     for (const av of avatars) if (!av.used && (av.id || av.group.visible || av.tag.visible || av.beam.grp.visible)) freeAvatar(av);
     stepLights(dt);
+    if (views.length || glimpse) stepGlimpse(dt, views);
+  }
+  /** While ANGELINA is here, a few small things (glimpse.js); nobody else fetches it. */
+  let glimpse = null, glimpseT = 0;
+  function stepGlimpse(dt, views) {
+    if (glimpse) { glimpse.step(dt, avatars, G.players); return; }
+    if ((glimpseT -= dt) > 0) return;
+    glimpseT = 2;
+    const mine = G.who ? G.who.current() : 'casey';
+    if (!views.some((v) => v.ch === 'angelina' || (mine === 'angelina' && v.ch === 'lala'))) return;
+    glimpseT = 1e9; import('./glimpse.js').then((m) => { glimpse = m.makeGlimpse(); }, () => { glimpseT = 20; });
   }
 
   /* ------------------------------------------------------- shared events */
@@ -1018,6 +1029,7 @@ export function initRemote() {
       } else if (g && p && Math.hypot(g.pos.x - p.pos.x, g.pos.z - p.pos.z) < 25) {
         try { audio.play('grab', { pos: new THREE.Vector3(g.pos.x, 1.2, g.pos.z), volume: 0.9 }); } catch { /* ignore */ }
       }
+      if (!mine && !d.final) events.emit('caught:remote', { by: 'gideon', count: d.count || 1, final: false, who: d.who });      // (as on the host's screen: glimpse.js)
     });
     // a guest's Gideon asked for the PA flush of that guest's hiding place: the host's brain does it
     net.on('fx', (d, meta) => { if (d && d.k === 'flush' && net.isHost && G.actors && G.actors.flushRemote) G.actors.flushRemote(d.e || 'gideon', meta && meta.from); });

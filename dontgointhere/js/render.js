@@ -1391,6 +1391,7 @@ function updateFixture(f, dt) {
   }
 
   let level = f._env * mul;
+  if (f._pulse && sway.k < 1) level *= sway.k;
   // photosensitivity: lamps may dip as they like, but a room flashes up at most about three times a second (lamps
   // that come up within the same blink count as one flash)
   if (level > f.level + 0.16) {
@@ -1462,6 +1463,20 @@ function rankFixtures() {
   }
 }
 
+/* a room whose lamps keep time with a dance (CONTRACT9 8.4): they dip and come back, never above what they are */
+const sway = { room: null, every: 1, depth: 0, t0: 0, k: 1, beat: null, at: -9, asked: -9, lamps: [] };
+/** A lamp somebody else has in hand (it switches, flickers, was set anew, or a scene has a light of its own): not ours. */
+const untouched = (f) => f.on && f._env >= 1 && !f._seq.length && !(f._tmpT > 0) && !f.broken && !(f.flicker > 0.001) && f.intensity === f._pulse;
+function endPulse() { for (const f of sway.lamps) f._pulse = 0; sway.lamps.length = 0; sway.room = null; sway.k = 1; }
+function stepPulse() {
+  const t = performance.now() / 1000, p = sway;
+  if (t - p.asked > 0.3 || blackoutOn || keys.some((f) => f.on) || (G.settings && G.settings.reduceFlashes) || !p.lamps.every(untouched)) { endPulse(); return; }
+  const n = Math.floor((t - p.t0) / p.every);
+  if (n !== p.beat) { if (t - p.at < 0.4) { p.k = 1; return; } p.beat = n; p.at = t; }
+  const u = clamp01((t - p.t0 - n * p.every) / 0.18);
+  p.k = 1 - p.depth * Math.min(1, u * 5, (1 - u) * 2.5);
+}
+
 function updateLights(dt, realDt) {
   if (!camera) return;
   lightClock += dt;
@@ -1475,6 +1490,7 @@ function updateLights(dt, realDt) {
   _lastCam.copy(_camPos);
   hadCamPos = true;
 
+  if (sway.room !== null) stepPulse();
   // fixtures: envelopes + flicker
   for (let i = 0; i < fixtures.length; i++) {
     const f = fixtures[i];
@@ -1769,7 +1785,7 @@ function makeFixture({ pos, color = 0xdfffe8, intensity = 1, distance = 9, room 
     _brPhase: 0, _brT: 0, _brStep: 0, _brMul: 0,
     _tickT: -1,
     _eff: Infinity, _dist: 0, _hz: 0, _hzT: 0, _pool: null, _gone: false,
-    _saved: undefined, _warned: false,
+    _saved: undefined, _warned: false, _pulse: 0,
   };
   return f;
 }
@@ -1832,6 +1848,24 @@ export const lights = {
       f._tmpT = seconds * f._rng.range(0.85, 1.1);
       f._flT = f._rng.range(0, 0.12);
     }
+  },
+
+  /**
+   * The lamps of a room dip by `depth` for 0.18 s every `every` seconds, on the beat that began at t0 (performance.now() / 1000).
+   * Only what is on and steady; `start` once, then ask again on every frame: it ends by itself 0.3 s after the last call. → false
+   * when it may not be, or not any more: power cut, a scene's own light, "Reduce flashes", or somebody else has switched or set one of these lamps meanwhile.
+   */
+  pulseRoom(room, every, depth, t0, start = false) {
+    const p = sway, t = performance.now() / 1000;
+    if (p.room !== room || start) {
+      endPulse();
+      if (!start || room == null) return false;
+      for (const f of fixtures) if (f.room === room) { f._pulse = f.intensity; if (f.intensity > 0 && untouched(f)) p.lamps.push(f); else f._pulse = 0; }
+      p.room = room; p.beat = null; p.asked = t; stepPulse();
+      if (p.room === null || !p.lamps.length) { endPulse(); return false; }
+    }
+    p.every = Math.max(0.4, every); p.depth = clamp01(depth); p.t0 = t0; p.asked = t;
+    return true;
   },
 
   /** Power cut: every fixture off (state remembered) / power back with the tubes catching one by one. */

@@ -186,7 +186,21 @@ function sweep() {
   const need = new Set(['hands']);
   for (const g of wanted) for (const k of GROUPS[g] || []) need.add(k);
   for (const [k] of files) if (!need.has(k) && !CHOSEN.test(k)) freeFile(k);
+  if (looked) spare();
 }
+/** Of the players' own files stay: my choice, everybody's on the line, whoever is worn or waited for. While "Who's on shift?" is open the one looked at stands in for my choice: two bodies in memory, not four. */
+let looked = null, armsOf = 'hands';          // (armsOf: the file my first-person hands are made of)
+function spare() {
+  const ch = castKey(G.settings && G.settings.character), net = G.net, keep = new Set([looked || castKey(ch, (net && net.me && net.me.slot) || 0)]);
+  for (const p of (net && net.mode !== 'solo' && net.peers) || []) keep.add(castKey(p.ch, p.slot));
+  const stay = new Set([...keep].map((k) => (WEAR[k] || [k])[0]));
+  for (const k of [ch, looked]) if (LOOKS[k]) stay.add(LOOKS[k].hands.file);
+  stay.add(armsOf);
+  for (const j of waiting) if (j.ch._dressJob === j) stay.add(j.file);
+  for (const k of [...files.keys()]) if (CHOSEN.test(k) && !stay.has(k)) freeFile(k);
+}
+/** whoscreen.js: the cast.js key on the open card, or null when the chooser closes. */
+export function lookAt(key) { looked = key; spare(); }
 
 function provideAll() {
   if (started || !G.assets || !G.assets.provide) return;
@@ -219,7 +233,7 @@ events.on('character', provideOwn);
 events.on('net', () => {
   const net = G.net;
   if (!net || !G.assets) return;
-  if (net.mode === 'solo') { const me = G.settings && G.settings.character; for (const k of [...files.keys()]) if (CHOSEN.test(k) && k !== me && !(k === 'hands_long' && me === 'lala') && k !== 'hands_' + me) freeFile(k); return; }
+  if (net.mode === 'solo') { spare(); return; }
   for (const p of net.peers || []) { const w = WEAR[castKey(p.ch, p.slot)]; if (w && !files.has(w[0])) loadFile(w[0], (q, o) => G.assets.load(q, o), 2); }
 });
 
@@ -342,7 +356,12 @@ const DARK_SKIN = { okoro: 0.6, casey_1: 1.1 };
 /** Polished gold, and an eye that gives off light: for the files that have them (uGold), wherever their picture is that yellow or that white. The metal mirrors a dark room with two windows,
  *  drawn from the way the surface is turned, as bright as the light that falls on it and never quite black. In everybody's shader, so it is no program of its own. */
 const GOLD = `
-	if ( uGold > 1.5 ) {      // ANGELINA: her pale eye gives off a little light of its own (nothing else on her is that blue)
+	if ( uGold > 2.5 ) {      // her long gloves, right before your eyes: dark leather keeps a sheen along its edges and from above, or the hands are black holes with fingers
+		vec3 dgT = diffuseColor.rgb, dgE = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) / max( dgT, vec3( 0.002 ) );
+		float dgN = 1.0 - clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 ), dgL = dot( dgE, vec3( 0.3, 0.6, 0.1 ) ), dgS = clamp( max( dgT.g, dgT.r * 0.5 ) / 0.0065, 0.4, 3.0 );      // dgS: painted folds and seams
+		vec3 dgC = mix( mix( dgE, vec3( 0.92, 1.0, 1.10 ) * dgL, 0.6 ), vec3( 0.95, 0.07, 0.05 ) * dgL, smoothstep( 1.3, 2.4, dgT.r / max( dgT.g, 0.001 ) ) );      // (blood stays red)
+		reflectedLight.directDiffuse += dgC / ( 1.0 + 24.0 * dgL ) * min( ( 0.13 + 0.62 * dgN * dgN + 0.17 * smoothstep( -0.2, 1.0, normal.y ) ) * dgS, 0.7 ) * ( 1.0 - smoothstep( 0.06, 0.16, dgT.r ) );
+	} else if ( uGold > 1.5 ) {      // ANGELINA: her pale eye gives off a little light of its own (nothing else on her is that blue)
 		vec3 dgT = diffuseColor.rgb;
 		totalEmissiveRadiance += dgT * vec3( 0.55, 0.6, 0.6 ) * smoothstep( 0.03, 0.09, dgT.b ) * smoothstep( 3.0, 6.0, dgT.b / max( dgT.r, 0.003 ) );
 	} else if ( uGold > 0.5 ) {
@@ -407,7 +426,7 @@ function hairMaterial(map, low) {
 }
 function materialsFor(data) {
   data.matBody = bodyMaterial(data.map, data.normalMap, data.roughnessMap, data.low);
-  data.matBody.fill = DARK_SKIN[data.file]; data.matBody.gold = /^(hands_)?tendha$/.test(data.file) ? 1 : data.file === 'angelina' ? 2 : 0;
+  data.matBody.fill = DARK_SKIN[data.file]; data.matBody.gold = /^(hands_)?tendha$/.test(data.file) ? 1 : data.file === 'angelina' ? 2 : data.file === 'hands_angelina' ? 3 : 0;
   data.matHair = data.hairMap ? hairMaterial(data.hairMap, data.low) : null;
   if (data.matHair && !data.low && /^(tendha|lala|angelina)$/.test(data.file)) data.matHair.roughness = 0.88;      // their dark hair went grey under the ceiling lamps
 }
@@ -983,6 +1002,7 @@ export function pumpDressing() {
 }
 events.on('people:ready', (e) => {
   for (const job of [...waiting]) if (job.file === e.file && unseen(job.ch)) finish(job);
+  if (CHOSEN.test(e.file)) spare();                                           // (somebody turned the cards faster than the files came)
 });
 
 /* ======================================================================================== contact patches */
@@ -1133,7 +1153,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
     get pose() { return { L: st.L.name, R: st.R.name }; },
     /** Whose arms (avatars.js dressHands): the file, the colours, and an extra part of the file, if it has one. The arms worn now stay until the new ones are in. */
     look(o = {}) {
-      want = o.file || 'hands'; if (o.skin != null) { skin = o.skin; if (arms) arms.material.color.setHex(skin); }
+      want = armsOf = o.file || 'hands'; if (o.skin != null) { skin = o.skin; if (arms) arms.material.color.setHex(skin); }
       if (o.cuff !== undefined) cuffHex = o.cuff;
       if (o.extra !== undefined && o.extra !== extra) { extra = o.extra; if (from === want) strip(); }
       if (cuffs && cuffHex != null) cuffs.material.color.setHex(cuffHex);

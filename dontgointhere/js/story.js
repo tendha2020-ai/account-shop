@@ -1139,7 +1139,7 @@ export function initStory() {
       },
       /**
        * Walk an actor somewhere and wait for it. Never hangs: after the time the walk should take (× 2 + 6 s) the
-       * actor is put at the destination (spec I rule 11). Fast-forward teleports. opts as actor.goTo, plus { timeout }.
+       * actor is put at the destination (spec I rule 11); while somebody sees him or that place he gets as long again to walk it. Fast-forward teleports. opts as actor.goTo, plus { timeout }.
        */
       walk(actor, to, o = {}) {
         if (!actor) return Promise.resolve(false);
@@ -1155,7 +1155,11 @@ export function initStory() {
         if (actor.lookAt && o.keepLook !== true) safe(() => actor.lookAt(null));
         if (yaw != null && opts.arriveYaw == null) opts.arriveYaw = yaw;
         const tok = actor._walkTok = (actor._walkTok || 0) + 1;
-        return guard(actor.goTo(target, opts), limit).then((ok) => {
+        const way = actor.goTo(target, opts), seen = (x, z) => ctx.players.some((q) => safe(() => q.canSee(new THREE.Vector3(x, 1.2, z), 40), false));
+        return guard(way, limit).then((ok) => {
+          if (ok !== false || actor._walkTok !== tok || !actor._move || skipNow() || ((G.render && G.render.fx && G.render.fx.fade) || 0) > 0.9 || !(seen(actor.pos.x, actor.pos.z) || seen(p.x, p.z))) return ok;
+          return guard(way, clamp(Math.hypot(actor.pos.x - p.x, actor.pos.z - p.z) * 2 / speed, 6, 24));
+        }).then((ok) => {
           if (actor._walkTok !== tok) return false;                 // a newer walk took over: leave him be
           if (ok === false && (actor._follow || actor._chase)) return false;      // she goes with somebody now (you took her arm on the way), or he is after somebody: not put at the old goal
           if (ok === false && Math.hypot(actor.pos.x - p.x, actor.pos.z - p.z) > 0.6) { land(); return false; }

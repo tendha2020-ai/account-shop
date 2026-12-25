@@ -79,10 +79,11 @@ export function loadTune(id, wanted = null) {
     if (e.buf) return true;
     if (!bytes || (wanted && !wanted())) return false;
     if (e.coming) return e.coming;
+    audio.makeRoom((def.takes[0][1] + 0.5) * (small() ? 22050 : 32000) * 4);       // (else a dance every few seconds went 7 MB over what the night's sound may take)
     return (e.coming = decodeTune(def, bytes).then((buf) => {
       e.coming = null; e.buf = buf; e.used = now();
       if (!buf) { e.failed = now(); e.raw = null; }
-      tidy(id);
+      tidy(id); audio.makeRoom();
       return !!buf;
     }));
   });
@@ -90,7 +91,7 @@ export function loadTune(id, wanted = null) {
 /** About 3 MB each when decoded (2 on a phone): put down the ones that were heard longest ago; `all`: every one that is not in use (the night's own sound needs the room). */
 function tidy(keep, all) {
   const on = new Set([...playing].map((h) => h.id));
-  if (all) { for (const [id, e] of shelf) if (e.buf && !on.has(id) && now() - e.used > 2) e.buf = null; return; }
+  if (all) { for (const [id, e] of shelf) if (e.buf && !on.has(id) && now() - e.used > 0.5) e.buf = null; return; }
   const idle = [...shelf].filter(([id, e]) => e.buf && id !== keep && !on.has(id)).sort((a, b) => a[1].used - b[1].used);
   let have = 0; for (const e of shelf.values()) if (e.buf) have++;
   while (have > (small() ? 3 : 4) && idle.length) { idle.shift()[1].buf = null; have--; }

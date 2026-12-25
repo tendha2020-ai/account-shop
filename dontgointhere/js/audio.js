@@ -60,7 +60,7 @@
 //   weather   rain_drizzle(L) rain(L) rain_storm(L) thunder        (normally through setWeather / thunder())
 //   body      breath(L) breath_scared(L) breath_dread(L) slat_breath gasp heartbeat heart_stop tinnitus cough moan
 //             whisper(L) whisper_one scream_far
-//   hands     pickup paper page_turn cloth pills mop wrapper (mint) click grab hiss_inject chain_rattle metal_clatter
+//   hands     pickup paper page_turn cloth clap_tiny pills mop wrapper (mint) click grab hiss_inject chain_rattle metal_clatter
 //             gurney_roll(L) drag(L) stab thud saw(L) pipe_knock scrape
 //   score     stinger_soft stinger_hard stinger_reveal riser drone_low(L) hum_room(L) chime ui_click ui_hover
 //
@@ -1342,6 +1342,11 @@ def('cloth', { wet: 0.15, make(p) {
   chain(n, b, g, p.out);
   for (let i = 0; i < 3; i++) tik(p, rnd(0.02, d * 0.8), rnd(3800, 5200), 0.03, 0.008);    // curtain rings on the rail
   return d + 0.1;
+} });
+def('clap_tiny', { wet: 0.18, made: true, make(p) {                                 // fingertips on the back of a glove; there is no recording
+  thump(p, 0, 190, 130, 0.22, 0.03);
+  nburst(p, 0, 'pink', 'bandpass', 1250, 0.9, 0.9, 0.003, 0.045);
+  return 0.2;
 } });
 def('paper', { wet: 0.1, make(p) {
   const d = rnd(0.28, 0.4);
@@ -2931,8 +2936,8 @@ let guestBytes = () => 0, dropGuests = () => {};
 export function countGuests(bytes, drop) { guestBytes = bytes; dropGuests = drop; }
 const bankBytes = () => { let n = guestBytes(); for (const it of bank.values()) n += sizeOf(it); return n; };
 /** Never more than the machine can spare (the spoken lines come on top: 5 MB on a phone, 10 elsewhere): what was heard longest ago goes first. */
-function trimBank() {
-  const max = (isLow() ? 31 : 85) * 1048576, now = realNow();
+function trimBank(coming = 0) {
+  const max = (isLow() ? 31 : 85) * 1048576 - coming, now = realNow();
   let n = bankBytes();
   if (n > max && guestBytes()) { dropGuests(); n = bankBytes(); }
   if (n <= max) return;
@@ -2943,6 +2948,8 @@ function trimBank() {
     if (n <= max) return;
   }
 }
+/** tunes.js: so many bytes are about to be unpacked, or have been. */
+export const makeRoom = trimBank;
 async function plainLoad(path) {
   try { const r = await fetch(new URL('../assets/' + path, import.meta.url)); return r.ok ? await r.arrayBuffer() : null; } catch (err) { return null; }
 }
@@ -3928,7 +3935,7 @@ export function play(name, opts = {}) {
   const p = new Patch(E, E.ctx.currentTime + 0.004 + Math.max(0, +o.delay || 0), clamp(+o.rate || 1, 0.25, 4));
   let dur;
   try { dur = layers ? playLayers(p, layers, o) : d.make(p, o); } catch (err) { warnOnce(`"${name}" failed: ${err && err.message}`); p.dispose(); return NULL_HANDLE; }
-  if (!layers) countSynth(d.name);
+  if (!layers && !d.made) countSynth(d.name);
   if (HARD.has(d.name) && (o.volume ?? 1) > 0.5) dip(E);
   return launch(E, p, layers ? recDef(d) : d, o, dur);
 }

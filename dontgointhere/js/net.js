@@ -1507,7 +1507,7 @@ export function connectUi(hooks = {}) {
         if (atMenu || !net.started) refreshLobby(nm(o.peer, 'Someone') + ' joined the ward.');
         break;
       case 'refused':
-        if (atMenu) refreshLobby(nm(o, 'Someone') + ' could not join: you have different versions of the game. Both reload the page and try again.');
+        if (atMenu) refreshLobby(nm(o, 'Someone') + ' could not join: different versions of the game. Both reload the page.');
         break;
       case 'left': {
         const who = nm(o.peer, 'Someone');

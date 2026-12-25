@@ -2565,6 +2565,12 @@ body.dg-own-sig #sigDock { opacity: 0 !important; }
   .dg-duo__label { margin: 2px 0 6px; }
   .dg-duo__wardcode { margin-top: 6px !important; }
 }
+/* small phones on their side: what went wrong stands on top, not under the edge, and takes the place of 'Read it out' and 'Waiting' */
+@media (max-height: 380px) {
+  .dg-duo { display: flex; flex-direction: column; }
+  .dg-duo__notice { order: -1; margin: 0 0 6px !important; line-height: 1.35; }
+  .has-notice .dg-duo__msg--host { display: none; }
+}
 
 /* in game: the others, one row each under the clock, in their slot colours */
 .dg-roster { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }

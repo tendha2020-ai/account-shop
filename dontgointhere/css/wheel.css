@@ -9,11 +9,11 @@
 body {
   --vh: 100vh; --est: env(safe-area-inset-top, 0px); --esb: env(safe-area-inset-bottom, 0px); --esl: env(safe-area-inset-left, 0px); --esr: env(safe-area-inset-right, 0px);
   --etop: 30px; --efoot: 154px; --cell: 88px;
-  --disc: min(430px, 92vw, calc(var(--vh) - var(--est) - var(--esb) - var(--etop) - var(--efoot)));
+  --disc: min(430px, 92vw, calc(var(--vh) - var(--est) - var(--esb) - var(--etop) - var(--efoot) - 10px));
   --ew: var(--disc); --eh: var(--disc);
 }
 @supports (height: 1dvh) { body { --vh: 100dvh; } }
-body.dg-wheel-all { --ew: min(570px, 94vw); --eh: calc(3 * var(--cell) + 130px); }
+body.dg-wheel-all { --ew: min(570px, 94vw); --eh: min(calc(4 * var(--cell) + 147px), calc(var(--vh) - var(--est) - var(--esb) - var(--etop) - var(--efoot) - 10px)); }      /* four rows */
 body:has(#touch.is-on) { --etop: 64px; }
 .dg-wheel {
   position: fixed; inset: 0; z-index: 40;
@@ -80,9 +80,9 @@ body:has(#touch.is-on) { --etop: 64px; }
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 2px; min-width: 0; overflow: hidden;
   border: 1px solid rgba(196, 214, 198, .16); background: rgba(16, 24, 19, .6); color: #bcc5bc; text-align: center; cursor: pointer;
 }
-.dg-all__c b { flex: none; width: 28px; height: 28px; }
+.dg-all__c b { flex: 0 1 auto; min-height: 12px; width: 28px; height: 28px; }      /* where it is tight the picture gets smaller, not the name cut off */
 .dg-all__c i { position: absolute; left: 5px; top: 4px; font-style: normal; font-size: 11px; line-height: 1; color: #cfeedd; }
-.dg-all__c span { text-wrap: balance; font-size: 11px; line-height: 1.15; letter-spacing: 0; text-shadow: 0 1px 2px #000; }
+.dg-all__c span { flex: none; text-wrap: balance; font-size: 11px; line-height: 1.15; letter-spacing: 0; text-shadow: 0 1px 2px #000; }
 .dg-all__c.is-now::after { left: auto; right: 6px; top: 6px; }
 .dg-all__c.is-on, .dg-all__c.is-down, .dg-all__foot div.is-on, .dg-all__foot div.is-down { background: rgba(58, 82, 66, .95); border-color: rgba(234, 246, 230, .85); color: #f3fbef; }
 .dg-all__c.is-put { animation: dg-put 1s ease-out; }
@@ -94,7 +94,7 @@ body:has(#touch.is-on) { --etop: 64px; }
 /* a phone on its side, any low window: at the right edge */
 @media (orientation: landscape) and (max-height: 560px) {
   body, body:has(#touch.is-on) { --etop: 8px; --efoot: 8px; --cell: 68px; --disc: min(430px, 56vw, calc(var(--vh) - var(--est) - var(--esb) - 16px)); }
-  body.dg-wheel-all { --ew: min(530px, 58vw); --eh: min(calc(3 * var(--cell) + 128px), calc(var(--vh) - var(--est) - var(--esb) - 16px)); }
+  body.dg-wheel-all { --ew: min(530px, 58vw); --eh: min(calc(4 * var(--cell) + 145px), calc(var(--vh) - var(--est) - var(--esb) - 16px)); }
   .dg-wheel { justify-content: flex-end; padding-right: calc(var(--esr) + 8px); }
   .dg-all { padding: 2px 8px 6px; }
   .dg-all__foot div { height: 34px; }
@@ -110,12 +110,13 @@ body:has(#touch.is-on) { --etop: 64px; }
   body.dg-wheel-open #touch .tc-btn, body.dg-wheel-open #touch .tc-stick-rest, body.dg-wheel-open #touch .tc-prompt { opacity: 0; pointer-events: none; transition: opacity .1s ease; }
 }
 @media (orientation: landscape) and (max-height: 400px) { .dg-all__c { gap: 1px; } .dg-all__c b { width: 24px; height: 24px; } }
+@media (orientation: landscape) and (max-height: 370px) { .dg-all h4 { height: 13px; line-height: 13px; font-size: 9.5px; } .dg-all .dg-all__tip { margin: 2px 0; } .dg-all__foot div { height: 28px; } .dg-all__c { padding: 0 2px; gap: 0; } }
 /* a phone held upright: at the lower edge */
 @media (orientation: portrait) {
   body:has(#touch.is-on) { --efoot: 304px; }
   @media (max-width: 480px) {
     body, body:has(#touch.is-on) { --etop: 0px; --efoot: 8px; --cell: clamp(69px, calc(var(--vh) * .1), 86px); --disc: min(94vw, calc(var(--vh) - var(--est) - var(--esb) - 268px)); }
-    body.dg-wheel-all { --ew: calc(100vw - 12px); --eh: calc(3 * var(--cell) + 124px); }
+    body.dg-wheel-all { --ew: calc(100vw - 12px); --eh: calc(4 * var(--cell) + 141px); }
     .dg-wheel { align-items: flex-end; }
     .dg-all { padding: 4px 8px 6px; }
     body.dg-wheel-open .dg-subs { bottom: calc(var(--esb) + var(--eh) + 16px) !important; }
@@ -123,6 +124,8 @@ body:has(#touch.is-on) { --etop: 64px; }
     body.dg-wheel-open #touch .tc-btn:not(.tc-pause):not(.tc-view):not(.tc-emote), body.dg-wheel-open #touch .tc-stick-rest, body.dg-wheel-open #touch .tc-prompt { opacity: 0; pointer-events: none; transition: opacity .1s ease; }
   }
 }
+/* a small phone held upright: lower cells, so that three lines of words still fit above the board */
+@media (orientation: portrait) and (max-width: 480px) and (max-height: 600px) { body, body:has(#touch.is-on) { --cell: 52px; } .dg-all h4 { height: 14px; line-height: 14px; } .dg-all__c { gap: 1px; } }
 /* narrow cells: a narrower letter instead of a smaller one */
 @media (max-width: 860px) { .dg-all__c span { font-family: "Helvetica Neue", Arial, "Liberation Sans", system-ui, sans-serif; font-size: 10.5px; line-height: 1.12; } }
 @media (max-width: 380px) { .dg-all__c span { font-size: 10px; } .dg-all .dg-all__tip { font-size: 10.5px; } }

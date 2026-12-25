@@ -1100,7 +1100,10 @@ export async function run(ctx) {
   /* ------------------------------------------------------------------ E4-21: Dani comes in from the hall */
   ctx.mark('n4:goodnight', { at: { x: 5.2, z: 14.4, yaw: E } });
   if (dani) {
-    dani.teleport({ x: 12.4, z: 13.4 }, W);
+    // round a corner of the hall, if somebody sees the usual place: the picture of a dance may look out of the door
+    const inView = ([x, z]) => ctx.players.some((q) => q.canSee && q.canSee(V(x, 1.2, z), 40));
+    const [x, z] = [[12.4, 13.4], [12.3, 10.0], [9.6, 10.6], [17.8, 13.1]].find((s) => !inView(s)) || [17.8, 13.1];
+    dani.teleport({ x, z }, W);
     dani.setVisible(true);
     dani.autoLook = true;
     dani.solid = true;

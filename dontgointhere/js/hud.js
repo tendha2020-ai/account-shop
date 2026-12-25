@@ -1394,8 +1394,8 @@ function buildDuo() {
 
   // hosting: the code to read out
   D.duoCodeBig = h('div', 'dg-duo__code');
-  D.duoHostMsg = h('p', 'dg-duo__msg');
-  D.duoHostWait = h('p', 'dg-duo__msg dg-duo__msg--sub is-wait');
+  D.duoHostMsg = h('p', 'dg-duo__msg dg-duo__msg--host');
+  D.duoHostWait = h('p', 'dg-duo__msg dg-duo__msg--sub dg-duo__msg--host is-wait');
   D.duoHostCancel = navItem('Cancel', () => duoLeave(), 'dg-item--inline');
   view('hosting', h('div', 'dg-duo__label', 'Your ward code'), D.duoCodeBig, D.duoHostMsg, D.duoHostWait, btnRow(D.duoHostCancel));
 
@@ -1456,7 +1456,7 @@ function paintCode() {
 }
 function duoNotice(text) {
   DUO.notice = text || '';
-  if (D.duoNoticeEl) D.duoNoticeEl.textContent = DUO.notice;
+  if (D.duoNoticeEl) { D.duoNoticeEl.textContent = DUO.notice; D.duoNoticeEl.parentNode.classList.toggle('has-notice', !!DUO.notice); if (DUO.notice) D.duoNoticeEl.scrollIntoView({ block: 'nearest' }); }
 }
 function duoInitial() {
   switch (DUO.view) {

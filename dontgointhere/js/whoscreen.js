@@ -12,6 +12,7 @@
 
 import { THREE, G, events, saveSettings, clamp } from './core.js';
 import { makeCastCharacter } from './cast.js';
+import { lookAt } from './people.js';
 import { castKey, preloadAvatar, dressHands, LOOKS } from './avatars.js';
 import { CHARACTERS, emotesOf, emoteById, loopSeconds, tuneSeconds } from './emotedata.js';
 
@@ -97,7 +98,7 @@ export function initWho() {
     stopAct(0); stepTail(0); unpose();
     if (STILL[ch] && !stills[ch]) { stills[ch] = {}; STILL[ch]().then((m) => { stills[ch] = m.POSE; }, () => {}); }
     bodyKey = key; bodyAt = now(); space = 0; body._slot = undefined; body.group.visible = false;
-    try { preloadAvatar(ch, 3); body.wearSlot(0, ch); if (body._armband) body._armband.visible = false; } catch (err) { console.warn('[who]', err); }
+    try { lookAt(key); preloadAvatar(ch, 3); body.wearSlot(0, ch); if (body._armband) body._armband.visible = false; } catch (err) { console.warn('[who]', err); }
     act = null; tapped = null; yaw = -0.6;
   }
   function ready() {
@@ -299,7 +300,10 @@ export function initWho() {
     const o = opened; opened = null;
     leaveStage();
     kit.closeScreen(scr);
-    if (ch) { set(ch); if (o.onPick) try { o.onPick(ch); } catch (err) { console.warn('[who]', err); } }
+    if (ch) set(ch);
+    else if (G.settings.character !== 'casey') preloadAvatar(known(G.settings.character), 2);         // (Back: my own again, if the cards took it)
+    lookAt(null);
+    if (ch) { if (o.onPick) try { o.onPick(ch); } catch (err) { console.warn('[who]', err); } }
     o.resolve(ch);
   }
 

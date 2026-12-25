@@ -514,7 +514,7 @@ export function initActors() {
       doors: o.openDoors === false ? [] : collectDoors(path),
       best: Infinity, bestT: 0, repaths: 0, ghost: !!o.ghost, intent: 0,
       blockedT: 0, blockedSaid: 0, sideT: 0, failT: -1,
-      resolve: null, done: false, paused: false, arriving: false,
+      resolve: null, done: false, paused: false, arriving: false, past: 0, heldT: 0,
     };
   }
 
@@ -669,7 +669,7 @@ export function initActors() {
     }
 
     // the player in the way
-    if (player.has && !player.hidden && !o.ignorePlayer) {
+    if (player.has && !player.hidden && !o.ignorePlayer && !m.past) {
       const px = player.x - x, pz = player.z - z, dp = Math.hypot(px, pz);
       if (dp < 1.9) {
         const mvYaw = travelYaw;
@@ -679,7 +679,7 @@ export function initActors() {
           vT = Math.min(vT, Math.max(0, dp - 1.0) * 2.4);
           if (dp < 1.15) {
             waiting = true;
-            m.blockedT += dt;
+            m.blockedT += dt; m.heldT += dt;
             if (m.blockedT > 0.9 && m.sideT <= 0) trySidestep(a, m, mvYaw);
             if (m.blockedT > 2.5 && now - m.blockedSaid > 4) { m.blockedSaid = now; events.emit('actor:blocked', { id: a.id }); }
           }
@@ -710,7 +710,7 @@ export function initActors() {
       const w0 = G.world;
       if (w0 && w0.moveCircle && !m.ghost) { w0.moveCircle(x, z, mx, mz, R_MOVE, _mv); x = _mv.x; z = _mv.z; } else { x += mx; z += mz; }
       // never into the player
-      if (player.has && !player.hidden) {
+      if (player.has && !player.hidden && !m.past) {
         const px = x - player.x, pz = z - player.z, dp = Math.hypot(px, pz);
         const sep = o.ignorePlayer ? 0.5 : MIN_SEP;
         if (dp < sep && dp > 1e-4) {
@@ -765,10 +765,28 @@ export function initActors() {
     m.path = nm.path; m.cum = nm.cum; m.i = 1; m.doors = nm.doors; m.best = Infinity; m.bestT = 0;
   }
 
+  /** You stand (or dance) in the only way there is, and have for three seconds: he squeezes past you, as close to a wall as it takes. (He used to wait until the story put him at his goal, in plain view.) */
+  function squeeze(a, m, dt) {
+    if (m.past) {
+      a._ghostT = Math.max(a._ghostT, 0.3); m.past += dt;
+      if (Math.hypot(a.pos.x - player.x, a.pos.z - player.z) > 1.35 || m.past > 6) { m.past = 0; m.ghost = m.was; }
+      return;
+    }
+    if (a.speed > 0.4) m.heldT = 0;                                           // (heldT: all of it, whatever steps aside were tried and led nowhere)
+    if (m.heldT < 3.5) return;
+    const at = m.path[m.path.length - 1], T = m.path[m.i] || at, yaw = yawTo(a.pos.x, a.pos.z, T.x, T.z), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    for (const s of [0.6, -0.6, 0.45, -0.45, 0.3, -0.3, 0]) {
+      const x = player.x + rx * s, z = player.z + rz * s, rest = spotFree(x, z, 0.2) ? navPath(x, z, at.x, at.z, m.o.unlock) : null;
+      if (rest) { replacePath(a, m, [{ x: a.pos.x, z: a.pos.z }, { x, z }, ...rest]); break; }
+    }
+    m.was = m.ghost; m.ghost = true; m.past = 1e-3; m.blockedT = m.heldT = 0;
+  }
+
   /** Common driver for goTo / followPath. */
   function stepScripted(a, dt) {
     const m = a._move;
     const o = m.o;
+    squeeze(a, m, dt);
     const vmax = o.speed;
     const r = advance(a, m, dt, vmax);
     if (r === 'arrived') {

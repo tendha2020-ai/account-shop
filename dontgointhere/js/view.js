@@ -11,6 +11,7 @@
 //   G.view.body           your own Character (made when first asked for in a night), else null
 //   G.view.auto           why the view is in first person by itself just now, or null
 //   G.view.cameraSees(v)  is that point in the camera's picture while the camera is not in your head (player.canSee asks: nobody goes in plain view)
+//   G.view.mate           somebody { x, z } who belongs in the picture of your emote as well (glimpse.js: the other one of a dance-off), or null
 //   G.view.whyEyes()      why an emote is seen through your own eyes just now ('threat', 'scare', 'led', …), or null; whyFirst(): the same for third person
 //
 // Third person is a camera and nothing else. player.js composes its first-person camera every step exactly as before;
@@ -42,6 +43,7 @@ const AHEAD = { surf: 0.42, statue: 0.42 };                              // m: t
 const BLINK = 0.45, STAY = 0.9;                               // s: a boom that is too short for a moment is put up with; once in first person it is for a while
 const SIDES = [0, 0.32, -0.32];
 const TRY = [0, 20, -20, 35, -35, 52, -52, 70, -70, 105, -105, 140, -140, 180].map((d) => (d * Math.PI) / 180);
+const TRY2 = [40, -40, 60, -60, 80, -80, 100, -100, 120, -120, 138, -138, 152, -152, 164, -164].map((d) => (d * Math.PI) / 180);      // both of you: from the side, or past one of you
 const WAIT_BODY = 6;                                          // s: a body file that does not come: the plain figure will do
 const ROOMS = new Set(['lift_car', 'b_lift_car', 'side_room_9', 'room9_lobby']);
 
@@ -57,7 +59,8 @@ export function initView() {
   let boom = 0, side = SIDE, aimK = 0, aimD = 4, close = true;
   let blend = 1, blendT = BACKIN, polar = false;
   let wantEmote = false, body = null, item = null, bodyAt = 0, bodyKey = '';
-  const em = { id: '', a0: 0, a: 0, to: 0, r: FRONT, want: FRONT, t: 0, drift: 1, orbit: 0, lift: 0, free: 0, look: 0, bad: 0, high: false, none: false, zoom: 1, aim: CHEST };
+  const em = { id: '', a0: 0, a: 0, to: 0, r: FRONT, want: FRONT, t: 0, drift: 1, orbit: 0, lift: 0, free: 0, look: 0, bad: 0, high: false, none: false, zoom: 1, aim: CHEST, yaw: 0, side: 0 };
+  let mate = null, mated = false;
   let eyesWhy = null, eyesT = 0, zoomWas = 1, zoomNow = 1, lampOn = true, lampWas = false;
   const eyeP = new THREE.Vector3(), eyeQ = new THREE.Quaternion();          // the picture of your own eyes this step
   let floorLamp = null, cut = null, cutT = 0, auto = null;
@@ -117,7 +120,7 @@ export function initView() {
     }
     if (item) item.visible = !!p.hasFlashlight && !emoting;
     if (body.body) { plainShadows(); const k = emoting ? 0.075 : 0.045; for (const m of body.body.mats) if (m.emissiveMap && m.emissive.r !== k) m.emissive.setScalar(k); }      // a breath of light of your own: in the dark you are dim, not a hole
-    if (show && body.lookAt && !emoting) body.lookAt(null);
+    if (show && body.lookAt && !emoting && !body.glance) body.lookAt(null);
     body.update(Math.max(dt, 1e-3));
     if (show && !emoting && body.bones && body.bones.head) body.bones.head.rotation.x += clamp(-p.pitch * 0.6, -0.5, 0.5);
   }
@@ -226,7 +229,7 @@ export function initView() {
     // an emote's camera minds whoever stands about on the ward as well: never in somebody, never behind somebody
     if (everybody && G.actors && G.actors.all) for (const q of G.actors.all()) if (q && q.visible !== false && q.pos && !q.bedPose && !(q.character && q.character.anim === 'sit') && Math.hypot(q.pos.x - p.x, q.pos.z - p.z) < 6) mind(q.pos.x, q.pos.z, 0.34);
     if (!G.net || !G.net.duo) return;
-    for (const q of G.players || []) if (q && !q.local && q.pos && !q.hidden && !(q.age > 6) && Math.hypot(q.pos.x - p.x, q.pos.z - p.z) < 6) { const e = q.em ? EMOTES[q.em - 1] : null; mind(q.pos.x, q.pos.z, e ? Math.max(0.36, e.space * 0.6) : 0.36); }
+    for (const q of G.players || []) if (q && !q.local && q.pos && !q.hidden && !(q.age > 6) && Math.hypot(q.pos.x - p.x, q.pos.z - p.z) < 6) { const e = q.em ? EMOTES[q.em - 1] : null; mind(q.pos.x, q.pos.z, e && !(mate && Math.hypot(q.pos.x - mate.x, q.pos.z - mate.z) < 0.05) ? Math.max(0.36, e.space * 0.6) : 0.36); }
   }
   /** Free way along a ray, m: walls, doors and furniture; cloth, people in bed and friends as well. */
   function cast2(o, dir, max) {
@@ -375,15 +378,35 @@ export function initView() {
     let near = 0; const half = Math.atan(Math.tan((G.camera.fov * Math.PI) / 360) * G.camera.aspect);
     for (let i = -3; i <= 3; i++) { const t = y + Math.PI + (i / 3) * half * 0.9; a.set(-Math.sin(t), 0, -Math.cos(t)); if (cast2(eyeAt, a, 1.1) < 1.1) near += 1 / 7; }
     for (const q of folk) if (Math.hypot(q.x - eyeAt.x, q.z - eyeAt.z) < q.r + 0.12) near += 1;
-    return 4 * lost / all + 1.2 * near + 1.6 * Math.max(0, 1 - r / em.want) + 1.5 * Math.max(0, 0.95 - off(r, ang, (AHEAD[id] || 0) * sm)) + 0.4 * Math.abs(angleDelta(0, ang)) + (id === 'surf' && angleDelta(0, ang) < -0.3 ? 0.9 : 0);      // (the sail is on that side)
+    return (mate ? both(half) : 0) + 4 * lost / all + 1.2 * near + 1.6 * Math.max(0, 1 - r / em.want) + 1.5 * Math.max(0, 0.95 - off(r, ang, (AHEAD[id] || 0) * sm)) + (mate ? 0.2 : 0.4) * Math.abs(angleDelta(0, ang)) + (id === 'surf' && angleDelta(0, ang) < -0.3 ? 0.9 : 0);      // (the sail is on that side)
+  }
+  /** Seen from `from`: where the other one stands, counted from you, and how wide the two of you are. → [angle, half your width, half theirs] */
+  const two = [0, 0, 0];
+  function pairFrom(o) {
+    const p = G.player.pos, x = p.x - o.x, z = p.z - o.z, X = mate.x - o.x, Z = mate.z - o.z;
+    two[0] = angleDelta(Math.atan2(-x, -z), Math.atan2(-X, -Z)); two[1] = Math.atan(0.6 / Math.max(0.6, Math.hypot(x, z))); two[2] = Math.atan(0.5 / Math.max(0.6, Math.hypot(X, Z)));
+    return two;
+  }
+  /** cost(), the part of the other one: out of the picture, or behind you or something else. */
+  function both(half) {
+    const [by, me, him] = pairFrom(eyeAt), p = G.player.pos, wide = Math.abs(by) + me + him;
+    let hid = 0;
+    for (const h of [1.6, 1.05, 0.35]) {
+      a.set(mate.x, h, mate.z).sub(eyeAt); const L = a.length(); a.divideScalar(L);
+      const n = folk.findIndex((q) => Math.hypot(q.x - mate.x, q.z - mate.z) < 0.05), q = n < 0 ? null : folk[n]; if (q) q.x += 1e3;      // (not his own back)
+      if (cast2(eyeAt, a, L) < L - 0.12) hid += 0.5; if (q) q.x -= 1e3;
+    }
+    // you in front of him: your shoulders and his do not overlap by much
+    if (Math.hypot(mate.x - eyeAt.x, mate.z - eyeAt.z) > Math.hypot(p.x - eyeAt.x, p.z - eyeAt.z)) hid += 1.5 * clamp(1.15 - Math.abs(by) / (0.62 * (me + him)), 0, 1);
+    return hid + 2.5 * clamp(wide / (2 * half) - 1, 0, 1) + 0.5 * clamp(wide / 1.2 - 1, 0, 1);
   }
   /** The best place for the camera: straight ahead if that is any good, else round to a side, else nearer. */
   function bestView() {
     let best = 0, room = 0.5, least = 1e9;
-    for (const t of TRY) {
+    for (const t of mate ? TRY2 : TRY) {
       const f = Math.min(em.want, reach(t, em.want, FRONT_Y));
       if (f < CLOSEST) continue;
-      for (const k of [1, 0.8, 0.65]) { const r = f * k; if (k < 1 && r < 1.3) break; const v = cost(t, r); if (v < least - 0.01) { least = v; best = t; room = r; } if (v < 0.4 * Math.abs(t) + 0.1) break; }
+      for (const k of [1, 0.8, 0.65]) { const r = f * k; if (k < 1 && r < 1.3) break; const v = cost(t, r); if (v < least - 0.01) { least = v; best = t; room = r; } if (v < (mate ? 0.2 : 0.4) * Math.abs(t) + 0.1) break; }
       if (least < 0.12) break;
     }
     if (least < 2.6) return { a: best, r: room, v: least, high: false, none: false };
@@ -413,7 +436,8 @@ export function initView() {
     const lo = 1 - 2 * Math.max(0.05, stripTop() + 0.025), up = 0.94, foot = Math.atan2(y, r), head = Math.atan2(y - (HEADROOM[em.id] || 2.05), r);
     let wide = 0.55; if (W) for (const q of W) wide = Math.max(wide, q[0]);
     let a0 = 0.2, a1 = 3; for (let i = 0; i < 12; i++) { const t = (a0 + a1) / 2; if (Math.atan(t * lo) + Math.atan(t * up) < foot - head) a0 = t; else a1 = t; }
-    em.zoom = clamp(t0 / Math.max(a1, (wide * sm + 0.18) / (r * asp)), WIDEST, asp < 1 ? NARROWEST : 1);
+    let half = (wide * sm + 0.18) / (r * asp); if (mated) { const [by, me, him] = pairFrom(P1); half = Math.max(half, Math.tan(Math.min(1.2, (Math.abs(by) + me + him) / 2)) / asp); }
+    em.zoom = clamp(t0 / Math.max(a1, half), WIDEST, asp < 1 ? NARROWEST : 1);
     const t = t0 / em.zoom, down = Math.min(head + Math.atan(t * up), Math.max(foot - Math.atan(t * lo), Math.atan2(y - CHEST, r)));
     em.aim = y - r * Math.tan(clamp(down, -1.2, 1.4));
   }
@@ -426,7 +450,7 @@ export function initView() {
     const { a: best, r: room, high, none } = bestView();
     em.high = high; em.none = none; em.zoom = 1; em.aim = CHEST; lampOn = true; lampWas = p.flashlight;
     lamp = lampSpot(p.pos.x, p.pos.z, p.yaw, best);
-    em.a = em.to = best; em.r = room; em.t = 0; em.orbit = 0; em.lift = 0; em.drift = 1; em.free = room; em.look = 0; em.bad = 0;
+    em.a = em.to = best; em.r = room; em.t = 0; em.orbit = 0; em.lift = 0; em.drift = 1; em.free = room; em.look = 0; em.bad = 0; em.yaw = p.yaw; em.side = 0;
     // come round from where the picture is now
     const dx = last.x, dz = last.z, r = Math.hypot(dx, dz);
     polar = r > 0.6;
@@ -451,7 +475,7 @@ export function initView() {
     if (v.v < now - 0.2) { if (v.high !== em.high) { change('emote', 0.45, false, true); em.high = v.high; em.a = em.to = v.a; em.free = v.r; } else { em.a = ang; em.to = v.a; } em.orbit = 0; em.r = v.r; }
   }
   /** What the emote's camera looks at → P0. */
-  function aimAt(y) { const p = G.player, f = (AHEAD[em.id] || 0) * small(); P0.set(p.pos.x - Math.sin(p.yaw) * f, y, p.pos.z - Math.cos(p.yaw) * f); }
+  function aimAt(y) { const p = G.player, f = (AHEAD[em.id] || 0) * small(); P0.set(p.pos.x - Math.sin(p.yaw) * f, y, p.pos.z - Math.cos(p.yaw) * f); if (em.side) { const x = P0.x - P1.x, z = P0.z - P1.z, cs = Math.cos(em.side), sn = Math.sin(em.side); P0.x = P1.x + x * cs + z * sn; P0.z = P1.z + z * cs - x * sn; } }
   function orbit(dx, dy) {
     if (!dx && !dy) return;
     const s = 0.0024 * (G.settings.sensitivity || 1);
@@ -461,7 +485,11 @@ export function initView() {
   function emoteView(dt) {
     const p = G.player;
     em.t += dt;
-    if (em.drift && soft()) em.orbit += (6 * Math.PI / 180 / 8) * dt;
+    // a dance-off: you turn to the other one, the camera stays where it is, and then goes where both of you are seen
+    if (mate) { const by = angleDelta(em.yaw, p.yaw); em.a -= by; em.to -= by; em.a0 -= by; if (Math.abs(by) > 1e-5) em.look = 0.1; }
+    if (mated !== !!mate) { mated = !!mate; em.look = 0.1; em.bad = 1; }
+    em.yaw = p.yaw;
+    if (em.drift && soft() && !mate) em.orbit += (6 * Math.PI / 180 / 8) * dt;
     if (em.a !== em.to) { const by = angleDelta(em.a, em.to), s = 2.2 * dt; em.a = Math.abs(by) <= 0.002 ? em.to : em.a + clamp(by * Math.min(1, 4 * dt), -s, s); }
     let ang = em.a + em.orbit;
     if (polar && blend < 1) { const e = blend * blend * (3 - 2 * blend); ang = em.a0 + angleDelta(em.a0, ang) * e; }
@@ -477,6 +505,7 @@ export function initView() {
     P1.set(p.pos.x - Math.sin(y) * em.free, em.high ? h : FRONT_Y + (h - FRONT_Y) * (em.free / em.want), p.pos.z - Math.cos(y) * em.free);
     const z0 = em.zoom, a0 = em.aim; frame(em.free, P1.y, ang);
     if (em.t > 0.1) { em.zoom = damp(z0, em.zoom, 6, dt); em.aim = damp(a0, em.aim, 6, dt); }
+    if (mate && em.drift && !em.high) { const [by, me, him] = pairFrom(P1); em.side = damp(em.side, (by + Math.sign(by) * (him - me)) / 2, 5, dt); } else if (em.side) { em.side = damp(em.side, 0, 5, dt); if (Math.abs(em.side) < 1e-4) em.side = 0; }
     aimAt(em.aim); M.lookAt(P1, P0, UPV); Q1.setFromRotationMatrix(M);
   }
   /** Where on the floor a torch lights somebody standing at (x, z): on the free floor in front, nothing between it and them. → { y, r } */
@@ -596,7 +625,7 @@ export function initView() {
     if (input.lookTo === orbit) input.lookTo = null;
     if (floorLamp && floorLamp.visible) floorLamp.visible = false;
     if (body) body.group.visible = false;
-    away = false; blend = 1; polar = false; boom = 0; close = true; through = false; last.set(0, 0, 0);
+    away = false; blend = 1; polar = false; mate = null; boom = 0; close = true; through = false; last.set(0, 0, 0);
     if (G.camera) lastQ.copy(G.camera.quaternion);
   }
 
@@ -608,6 +637,7 @@ export function initView() {
     /** The camera is not in the player's head: view hands stay down (player.js). */
     get away() { return away; },
     get body() { return body || (G.state === 'playing' ? ensureBody() : null); },
+    get mate() { return mate; }, set mate(q) { mate = q || null; },
     get orbiting() { return input.lookTo === orbit; },
     ensureBody, bodyReady, whyFirst, whyEyes, cameraSees, lampSpot, hides,
     toggle() {

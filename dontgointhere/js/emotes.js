@@ -258,7 +258,7 @@ export const emoteRuns = () => runs;
 
 /* ================================================================================================== the player */
 
-const WAIT = 4, HOLD = 0.25, SLIDE = 0.35, ROOMY = 0.6, FAST = 0.125, MOVED = 0.04;
+const WAIT = 4, HOLD = 0.25, SLIDE = 0.35, ROOMY = 0.6, APART = 1.2, FAST = 0.125, MOVED = 0.04;
 const TEXT = { scene: 'Not now.', seat: 'Stand up first.', hide: 'Not in here.', read: 'Put that down first.', state: '' };
 export function initEmotes() {
   let run = null, tail = [], focus = null, focusT = 0, noisy = 0;
@@ -285,10 +285,12 @@ export function initEmotes() {
     const me = G.player && G.player.pos; for (const q of G.players || []) if (q && q.pos && q.pos !== me && q !== G.player && !q.local) look(q);
     return best;
   }
+  /** The nearest friend, up to APART metres. */
+  const friend = (x, z) => { let d = APART; for (const q of G.players || []) if (q && !q.local && q !== G.player && q.pos && !q.hidden) d = Math.min(d, Math.hypot(q.pos.x - x, q.pos.z - z)); return d; };
   const sameZones = (ax, az, bx, bz) => { const l = G.level, Z = l && l.zones; if (!Z || !l.zoneContains) return true; for (const id of Z.keys ? Z.keys() : Object.keys(Z)) if (l.zoneContains(id, ax, az) !== l.zoneContains(id, bx, bz)) return false; return true; };
   /** Where to dance: here, or up to half a metre from here if that gives more room → { x, z, room, arms } */
   function place(space) {
-    const p = G.player, w = G.world, x0 = p.pos.x, z0 = p.pos.z, o = { x: x0, z: z0, room: freeAt(x0, z0, space), arms: 0 }, d0 = person(x0, z0, ROOMY);
+    const p = G.player, w = G.world, x0 = p.pos.x, z0 = p.pos.z, o = { x: x0, z: z0, room: freeAt(x0, z0, space), arms: 0 }, d0 = person(x0, z0, ROOMY), f0 = friend(x0, z0);
     if (!w || !w.circleFree || (o.room >= space && d0 >= ROOMY)) return o;
     const room = G.level && G.level.roomAt ? G.level.roomAt(x0, z0) : p.room;
     let best = o.room - (d0 < ROOMY ? 0.35 : 0), kind = d0;
@@ -296,7 +298,7 @@ export function initEmotes() {
       const a = i * Math.PI / 4, x = x0 + Math.cos(a) * r, z = z0 + Math.sin(a) * r;
       if (!w.circleFree(x, z, 0.35) || !w.segmentClear(x0, z0, x, z, line)) continue;
       if (G.level && G.level.roomAt && G.level.roomAt(x, z) !== room) continue;
-      if (!sameZones(x0, z0, x, z)) continue;
+      if (!sameZones(x0, z0, x, z) || friend(x, z) < f0 - 0.01) continue;             // (never into a friend: two who danced on either side of a corridor ended up in each other)
       const f = freeAt(x, z, space), d = person(x, z, ROOMY), v = f - (d < ROOMY ? 0.35 : 0) - r * 0.02;
       if (v > best + 0.03) { best = v; o.x = x; o.z = z; o.room = f; kind = d; }
     }
