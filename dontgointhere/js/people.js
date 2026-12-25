@@ -11,6 +11,7 @@
 // come first in the buffer, only those are re-uploaded, and only when something in the face moved. So every person,
 // whatever they wear, uses the same two shader programs.
 
+import { behindCurtain } from './audio.js';
 import { THREE, G, events, clamp, clamp01, lerp, damp } from './core.js';
 import { fx } from './render.js';
 import { castKey, LOOKS } from './avatars.js';
@@ -196,7 +197,7 @@ function provideAll() {
       await Promise.all(GROUPS[g].filter((k) => !LATER.has(k)).map((k) => loadFile(k, load, k === 'dani' ? 3 : 2)));
     }, { critical: true });
     const later = GROUPS[g].filter((k) => LATER.has(k));
-    if (later.length) G.assets.provide(g, 'people round the corner', (load) => Promise.all(later.map((k) => loadFile(k, load, 1.5))));
+    if (later.length) G.assets.provide(g, 'people round the corner', (load) => behindCurtain(g, later, (k) => loadFile(k, load, 1.5)));
   }
   provideOwn();
   events.on('assets:release', (e) => { if (e && e.group) { wanted.delete(e.group); sweep(); } });
@@ -587,7 +588,7 @@ class Body {
     for (const S of ['L', 'R']) R.extra['shMid' + S].position.copy(ch.bones['shoulder' + S].position);
     this.x = R.extra; this.rest = R.rest;
     this.skeleton = new THREE.Skeleton(R.bones, R.inv);
-    this.blinked = 0; this.long = /^(gideon|aggie_coat|newstarter|edie|okoro|unknown)$/.test(data.file); this.lod = -1; this.face = new Float32Array(FACE_KEYS.length); this.faceTo = new Float32Array(FACE_KEYS.length); this.faceRate = 3;
+    this.blinked = 0; this.short = data.file.startsWith('casey'); this.long = /^(gideon|aggie_coat|newstarter|edie|okoro|unknown)$/.test(data.file); this.lod = -1; this.face = new Float32Array(FACE_KEYS.length); this.faceTo = new Float32Array(FACE_KEYS.length); this.faceRate = 3;
     this.w = new Float32Array(8); this.last = new Float32Array(9).fill(-9);
     this.blinkAt = 1 + Math.random() * 3; this.blinkT = -1; this.t = Math.random() * 100;
     this.eyeY = 0; this.eyeP = 0; this.sacY = 0; this.sacP = 0; this.sacAt = 0; this.mouth = 0; this.mouthTo = 0; this.oo = 0;
@@ -757,6 +758,8 @@ class Body {
       // seated: the back goes under them, not through the chair; and the front lies on the lap, not in it
       const under = this.long ? sst(0.9, 1.4, top) : 0, lap = 0.03 + (this.long ? 0.10 : 0.05) * sst(0.6, 1.3, top), seat = 0.10;
       x.skFL.rotation.x = clamp(Math.max(g, l, r * 0.5) + lap, 0, 1.8); x.skFR.rotation.x = clamp(Math.max(g, r, l * 0.5) + lap, 0, 1.8);
+      // a short tunic does not go up with a lifted knee (it would fold into the belly and tear): the thigh comes out under it. Walking stays as it is.
+      if (this.short) { const k = sst(0.45, 0.75, top), L = x.skFL.rotation, R = x.skFR.rotation; if (L.x > 0.3) L.x = lerp(L.x, 0.3, k); if (R.x > 0.3) R.x = lerp(R.x, 0.3, k); }
       x.skBL.rotation.x = clamp(lerp(Math.min(g, l, r * 0.5 + g * 0.5), l - seat, under), -1.3, 1.75);
       x.skBR.rotation.x = clamp(lerp(Math.min(g, r, l * 0.5 + g * 0.5), r - seat, under), -1.3, 1.75);
     }

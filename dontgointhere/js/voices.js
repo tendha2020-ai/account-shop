@@ -112,7 +112,7 @@ function register() {
   for (const [id, files] of groups) {
     const critical = id.endsWith('!'), g = critical ? id.slice(0, -1) : id;
     G.assets.provide(g, critical ? 'voices first' : 'voices',
-      (load) => Promise.all([...files].map((f) => fetchFile(f, load, critical ? 3 : 1))), { critical });
+      (load) => (critical ? Promise.all([...files].map((f) => fetchFile(f, load, 3))) : audio.behindCurtain(g === 'core' && G.assets.tier === 'low' ? 'any' : g, [...files], (f) => fetchFile(f, load, 1))), { critical });
   }
   return true;
 }

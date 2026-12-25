@@ -11,7 +11,7 @@
 
 import { THREE, G } from '../core.js';
 import * as TEXT from '../text.js';
-import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, refuse, approach, placeMint, trayWaits } from './common.js';
+import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, refuse, approach, placeMint, trayWaits, getUp, sitDown, walkOff } from './common.js';
 import { getInteractable, trigger } from '../interact.js';
 
 import { act, clasp, cue, face, sound, headOf, holdBeat, key, narrow, holdView, over, handTo, palm, prop, inHand, before, fromHerPocket, reduceFlashes, reduceMotion } from './stage.js';
@@ -370,8 +370,7 @@ export async function run(ctx) {
       await c.walk(g, { x: 44.3, z: 14.0 }, { anim: 'push', speed: 0.8 });
       await c.walk(g, { x: 46.7, z: 17.0 }, { anim: 'push', speed: 0.8 });
       await c.walk(g, 'sl_s', { anim: 'push', speed: 0.9 });
-      await c.until(() => !p.canSee(V(g.pos.x, 1.4, g.pos.z), 60), 25);
-      if (c.cast.gideon === g) c.despawn('gideon');      // outside scripted beats he is not on the ward
+      await walkOff(c, g, { anim: 'push', speed: 0.9 });      // outside scripted beats he is not on the ward
       c.removeProp(trolley);
     })();
   }
@@ -384,10 +383,8 @@ export async function run(ctx) {
     if (ctx.ward && ctx.ward.byBed) delete ctx.ward.byBed[2];          // she is out of bed: no re-posing tonight
     edie.repose = false;
     edie.headTurn = 0;
-    if (unseen || ctx.skipping) edie.outOfBed(seat);
-    else { edie.outOfBed('bed2_side'); await ctx.walk(edie, { x: 23.0, z: 8.35 }, { speed: 0.55, timeout: 20 }); }
-    edie.place(seat, { yaw: E, y: 0.14 });
-    edie.setAnim('sit', { fade: ctx.skipping ? 0 : 0.6 });
+    if (unseen || ctx.skipping) { edie.outOfBed(seat); edie.place(seat, { yaw: E, y: 0.14 }); edie.setAnim('sit', { fade: ctx.skipping ? 0 : 0.6 }); }
+    else { await getUp(ctx, edie, 2); await ctx.walk(edie, { x: 23.0, z: 8.35 }, { speed: 0.55, timeout: 20 }); await sitDown(ctx, edie, seat, { yaw: E, y: 0.14 }); }
     edie.solid = false;
     const b = ctx.api('bed2'); if (b && b.setState) b.setState('rumpled');
   }
@@ -689,9 +686,8 @@ export async function run(ctx) {
       await c.walk(g, { x: 46.5, z: 13.2 }, { speed: 1.15, timeout: 8 });
       const h2 = c.loop('hum_waltz', { pos: V(46.6, 1.5, 15.5), volume: 0.3 });
       await c.walk(g, { x: 46.7, z: 17.0 }, { speed: 1.15, timeout: 8 });
-      await c.until(() => !p.canSee(V(g.pos.x, 1.4, g.pos.z), 60), 14);
-      h2.stop(0.8);
-      if (c.cast.gideon === g) c.despawn('gideon');
+      h2.stop(3);
+      await walkOff(c, g, { speed: 1.15 });
     };
     if (!inRoom()) {                                         // you never came: he is going, and he says it to the hall
       combAway();

@@ -17,7 +17,7 @@ import { CHARACTERS, emotesOf, emoteById, loopSeconds, tuneSeconds } from './emo
 
 const STAGE = new THREE.Vector3(40, 0, -140);             // further off than any room is drawn
 const CARD = {
-  casey: { name: 'CASEY', line: 'Orderly. Tired. You, normally.', does: ['Walks', 'Runs', 'Carries on'] },
+  casey: { name: 'CASEY', line: 'Orderly. Tired. You, normally.' },
   tendha: { name: 'TENDHA', line: 'Runs the night like a hotel.' },
   lala: { name: 'LALA', line: 'Has never once walked to an emergency.' },
 };
@@ -25,7 +25,8 @@ const HEIGHT = { casey: 1.75, tendha: LOOKS.tendha.height, lala: LOOKS.lala.heig
 const TALL = 2.2;                                         // m of picture for the body: a hand over the tallest head
 const WIDE = 1.25;                                        // … and across, on a narrow card
 /** What the emotes need instead (measured, and a little more for what comes towards the camera). */
-const SPACE = { watch: [2.6, 1.9], statue: [2.5, 2.2], throne: [2.3, 2.7], sharp: [2.2, 1.6], drip: [2.2, 2.4], surf: [2.75, 3.2], boxing: [2.3, 2.1], quiet: [2.2, 1.3], flip: [2.5, 2.0], shadow: [2.2, 1.9] };
+const SPACE = { watch: [2.6, 1.9], statue: [2.5, 2.2], throne: [2.3, 2.7], sharp: [2.2, 1.6], drip: [2.2, 2.4], surf: [2.75, 3.2], boxing: [2.3, 2.1], quiet: [2.2, 1.3], flip: [2.5, 2.0], shadow: [2.2, 1.9],
+  roundup: [2.75, 2.1], reflex: [2.3, 2.0], sitcom: [2.35, 2.0], consult: [2.25, 1.7], visit: [2.65, 2.2] };
 const TURN = 0.35, IDLE = 4, WALK = 4, FILL = 0.16;
 /** How somebody stands for the first seconds after the card opens: a module with POSE { anim, face, yaw, hands }; view { top, tall, wide, eye, aside } (metres), if there is one: a portrait first, then the step back. */
 const STILL = { tendha: () => import('./pose_tendha.js'), lala: () => import('./pose_lala.js') }, stills = {}, HOLD = 5;
@@ -129,12 +130,11 @@ export function initWho() {
     if (act === null || actT <= 0) {
       if (act === 'emote') stopAct();
       unpose();
-      act = act === null || act === 'still' || act === 'emote' || (act === 'run' && !list.length) ? 'idle' : act === 'idle' ? 'walk' : list.length ? 'emote' : 'run';
+      act = act === null || act === 'still' || act === 'emote' ? 'idle' : act === 'idle' ? 'walk' : 'emote';
       tapped = null; paint();
       if (act === 'emote') { if (start(list[0].id, false)) { actT = loopSeconds(list[0]); } else { act = 'idle'; actT = IDLE; } }
       if (act === 'idle') { body.setAnim('idle', { fade: 0.35 }); actT = IDLE; }
       if (act === 'walk') { body.setAnim('walk', { fade: 0.35, speed: 1 }); actT = WALK; }
-      if (act === 'run') { body.setAnim('run', { fade: 0.35, speed: 1 }); actT = 3; }
     }
     if (playing) { try { playing.update(dt); if (playing.done) { playing = null; actT = 0; } } catch (err) { console.warn('[who]', err); playing = null; actT = 0; } }
   }
@@ -220,8 +220,8 @@ export function initWho() {
       const em = h('div', 'dg-who__emotes');
       const btn = {};
       const list = emotesOf(ch);
-      if (list.length) for (const e of list) { const b = navItem(e.name, () => tap(e.id), 'dg-who__emote'); btn[e.id] = b; em.appendChild(b); }
-      else em.appendChild(h('p', 'dg-who__none', 'No emotes. There is a job to do.'));
+      for (const e of list) { const b = navItem(e.name, () => tap(e.id), 'dg-who__emote'); btn[e.id] = b; em.appendChild(b); }
+      em.appendChild(h('p', 'dg-who__none', 'And everybody can do all the others.'));
       const take = navItem('Choose ' + c.name, () => done(ch), 'dg-item--inline dg-who__take');
       add(text, em, take);
       const small = h('div', 'dg-who__small');

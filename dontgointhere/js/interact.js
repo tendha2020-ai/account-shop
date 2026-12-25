@@ -7,6 +7,7 @@ import { THREE, G, events } from './core.js';
 const all = new Set();
 const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
+const NO_OPTS = {};
 
 /**
  * addInteractable(def) -> handle (the same object, mutable)
@@ -73,13 +74,14 @@ export function promptOf(h) {
 /**
  * Best interactable for a camera at camPos looking along camDir (unit vector).
  * Returns the handle or null.
+ * round: whichever way you look (during an emote): the highest priority, then the nearest. only: this one or none.
  */
-export function findBest(camPos, camDir) {
+export function findBest(camPos, camDir, { round = false, only = null } = NO_OPTS) {
   let best = null;
   let bestScore = -Infinity;
   const slack = G.isTouch ? 1.35 : 1;
   for (const h of all) {
-    if (!isEnabled(h)) continue;
+    if ((only && h !== only) || !isEnabled(h)) continue;
     interactablePos(h, tmp);
     tmp2.subVectors(tmp, camPos);
     const d = tmp2.length();
@@ -88,7 +90,7 @@ export function findBest(camPos, camDir) {
     if (d > 0.25) {
       tmp2.multiplyScalar(1 / d);
       ang = Math.acos(Math.min(1, Math.max(-1, tmp2.dot(camDir))));
-      if (ang > h.angle * slack) continue;
+      if (round || only) ang = 0; else if (ang > h.angle * slack) continue;
     }
     if (h.needsLOS && G.world && d > 0.3) {
       // walls and closed doors block; aim slightly short so a door's own slab doesn't block itself

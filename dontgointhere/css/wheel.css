@@ -1,0 +1,193 @@
+/* wheel.css — the emote wheel, its board, the strip, and where words, cards and prompts go while one dances (wheelui.js).
+   Comes after the title, with wheelui.js. */
+
+/* ------------------------------------------------------------------ the wheel */
+
+/* Where it lies: in the middle, above the subtitles; on a low screen (a phone on its side) at the right edge, with the words
+   on its left; on a phone held upright at the lower edge under the thumbs, with the words above it.
+   --ew: how wide the open thing is, --eh: how high (the wheel is round, the board is not). Subtitles, cards and toasts ask. */
+body {
+  --vh: 100vh; --est: env(safe-area-inset-top, 0px); --esb: env(safe-area-inset-bottom, 0px); --esl: env(safe-area-inset-left, 0px); --esr: env(safe-area-inset-right, 0px);
+  --etop: 30px; --efoot: 154px; --cell: 88px;
+  --disc: min(430px, 92vw, calc(var(--vh) - var(--est) - var(--esb) - var(--etop) - var(--efoot)));
+  --ew: var(--disc); --eh: var(--disc);
+}
+@supports (height: 1dvh) { body { --vh: 100dvh; } }
+body.dg-wheel-all { --ew: min(570px, 94vw); --eh: calc(3 * var(--cell) + 130px); }
+body:has(#touch.is-on) { --etop: 64px; }
+.dg-wheel {
+  position: fixed; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  padding: calc(var(--est) + var(--etop)) var(--esr) calc(var(--esb) + var(--efoot)) var(--esl); box-sizing: border-box;
+  pointer-events: none; opacity: 0; visibility: hidden;
+  transition: opacity .12s ease, visibility 0s linear .12s;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color: #c9cfc8;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.dg-wheel *, .dg-strip * { box-sizing: border-box; }
+.dg-wheel.is-open { opacity: 1; visibility: visible; transition: opacity .08s ease, visibility 0s; }
+.dg-wheel__disc { position: relative; flex: none; width: var(--disc); height: var(--disc); border-radius: 50%; transform: scale(.96); transition: transform .1s ease-out; }
+.dg-wheel.is-open .dg-wheel__disc { transform: none; pointer-events: auto; touch-action: none; }
+.dg-wheel.is-all .dg-wheel__disc { display: none; }
+.dg-wheel__ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 6px 22px rgba(0, 0, 0, .55)); }
+.dg-wheel__ring path, .dg-wheel__ring circle {
+  fill: rgba(6, 10, 8, .84); stroke: rgba(196, 214, 198, .24); stroke-width: 1.2;
+  cursor: pointer; transition: fill .08s ease, stroke .08s ease;
+}
+.dg-wheel__ring path.is-on { fill: rgba(58, 82, 66, .95); stroke: rgba(234, 246, 230, .9); stroke-width: 2; }
+.dg-wheel__s {
+  position: absolute; width: 27%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: calc(var(--disc) * .005);
+  pointer-events: none; text-align: center; color: #bcc5bc; transition: color .08s ease;
+}
+.dg-wheel__s.is-out { width: 32%; }
+.dg-wheel__s.is-west i { margin-right: calc(var(--disc) * -.022); }
+.dg-wheel__s.is-low { flex-direction: column-reverse; }                /* (below, a ring is widest at its upper side: that is where the name fits) */
+.dg-wheel__s em { position: relative; display: block; font-style: normal; }
+.dg-wheel__s i { position: absolute; right: calc(100% + 5px); top: 0; font-style: normal; font-size: max(11px, calc(var(--disc) * .03)); line-height: 1; color: rgba(196, 214, 198, .72); }
+.dg-wheel__s b { display: block; width: calc(var(--disc) * .08); height: calc(var(--disc) * .08); }
+.dg-wheel svg, .dg-strip svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.dg-wheel svg .is-fill, .dg-strip svg .is-fill { fill: currentColor; fill-opacity: .55; stroke: none; }
+.dg-wheel__s span { font-family: "Helvetica Neue", Arial, "Liberation Sans", system-ui, sans-serif; font-size: max(10px, calc(var(--disc) * .028)); line-height: 1.14; letter-spacing: -.015em; white-space: pre; text-shadow: 0 1px 2px #000; }
+.dg-wheel__s.is-on { color: #f3fbef; }
+/* the one that runs: a lit dot, as in the chooser */
+.dg-wheel__s.is-now, .dg-all__c.is-now { color: #cfeedd; }
+.dg-wheel__s.is-now em::after, .dg-all__c.is-now::after { content: ''; position: absolute; left: calc(100% + 6px); top: 2px; width: 6px; height: 6px; border-radius: 50%; background: #9fe0b4; box-shadow: 0 0 8px rgba(159, 224, 180, .9); }
+.dg-wheel__mid {
+  position: absolute; left: 50%; top: 50%; width: 24%; transform: translate(-50%, -50%); pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; color: #dfe6dc;
+}
+.dg-wheel__mid b { font-weight: 700; font-size: max(10px, calc(var(--disc) * .028)); letter-spacing: .12em; margin-right: -.12em; color: #aeb9ad; }
+.dg-wheel__mid i { width: calc(var(--disc) * .066); height: calc(var(--disc) * .066); }
+.dg-wheel__mid span { font-size: max(11px, calc(var(--disc) * .03)); font-weight: 700; letter-spacing: .14em; margin-right: -.14em; }
+.dg-wheel.is-keep .dg-wheel__ring circle { stroke: rgba(159, 224, 180, .8); }
+.dg-wheel.is-keep .dg-wheel__mid b, .dg-wheel.is-keep .dg-wheel__mid span { letter-spacing: 0; margin: 0; color: #cfeedd; font-weight: 400; }
+/* where the captured mouse points */
+.dg-wheel__dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #eaf6e6; box-shadow: 0 0 0 2px rgba(0, 0, 0, .6), 0 0 10px rgba(170, 255, 205, .7); opacity: 0; pointer-events: none; }
+
+/* all of them: a row for each owner, always in the same place */
+.dg-all {
+  position: relative; display: none; flex: none; width: var(--ew); height: var(--eh); padding: 6px 12px 8px;
+  flex-direction: column; border: 1px solid rgba(196, 214, 198, .22); background: rgba(5, 9, 7, .9); box-shadow: 0 10px 40px rgba(0, 0, 0, .6);
+}
+.dg-wheel.is-all .dg-all { display: flex; }
+.dg-wheel.is-open .dg-all { pointer-events: auto; touch-action: none; }
+.dg-all h4 { flex: none; margin: 0; height: 17px; font-weight: 400; font-size: 10px; line-height: 17px; letter-spacing: .24em; color: #8b968c; }
+.dg-all h4.is-own { color: #cfeedd; }
+.dg-all__row { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.dg-all__c {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 2px; min-width: 0; overflow: hidden;
+  border: 1px solid rgba(196, 214, 198, .16); background: rgba(16, 24, 19, .6); color: #bcc5bc; text-align: center; cursor: pointer;
+}
+.dg-all__c b { flex: none; width: 28px; height: 28px; }
+.dg-all__c i { position: absolute; left: 5px; top: 4px; font-style: normal; font-size: 11px; line-height: 1; color: #cfeedd; }
+.dg-all__c span { text-wrap: balance; font-size: 11px; line-height: 1.15; letter-spacing: 0; text-shadow: 0 1px 2px #000; }
+.dg-all__c.is-now::after { left: auto; right: 6px; top: 6px; }
+.dg-all__c.is-on, .dg-all__c.is-down, .dg-all__foot div.is-on, .dg-all__foot div.is-down { background: rgba(58, 82, 66, .95); border-color: rgba(234, 246, 230, .85); color: #f3fbef; }
+.dg-all__c.is-put { animation: dg-put 1s ease-out; }
+@keyframes dg-put { 0% { background: rgba(159, 224, 180, .7); } 100% { background: rgba(16, 24, 19, .6); } }
+.dg-all .dg-all__tip { flex: none; margin: 5px 0 5px; height: 15px; font-size: 11px; line-height: 15px; text-align: center; color: #a9b3a9; white-space: nowrap; }
+.dg-all__foot { flex: none; display: flex; gap: 6px; }
+.dg-all__foot div { flex: 1 1 0; display: flex; align-items: center; justify-content: center; height: 40px; border: 1px solid rgba(196, 214, 198, .28); font-size: 12px; letter-spacing: .04em; cursor: pointer; white-space: nowrap; }
+
+/* a phone on its side, any low window: at the right edge */
+@media (orientation: landscape) and (max-height: 560px) {
+  body, body:has(#touch.is-on) { --etop: 8px; --efoot: 8px; --cell: 68px; --disc: min(430px, 56vw, calc(var(--vh) - var(--est) - var(--esb) - 16px)); }
+  body.dg-wheel-all { --ew: min(530px, 58vw); --eh: min(calc(3 * var(--cell) + 128px), calc(var(--vh) - var(--est) - var(--esb) - 16px)); }
+  .dg-wheel { justify-content: flex-end; padding-right: calc(var(--esr) + 8px); }
+  .dg-all { padding: 2px 8px 6px; }
+  .dg-all__foot div { height: 34px; }
+  /* what it lies on steps aside; the words keep to the left of it */
+  body.dg-wheel-open .dg-tr, body.dg-wheel-open .dg-items { opacity: 0; }
+  body.dg-wheel-open .dg-tl { width: calc(100vw - var(--esl) - var(--esr) - var(--ew) - 40px) !important; }
+  body.dg-wheel-open .dg-check { display: none; }
+  body.dg-wheel-open .dg-tl { top: calc(var(--est) + 36px) !important; }
+  body.dg-wheel-open .dg-subs { left: calc(var(--esl) + 12px) !important; right: calc(var(--esr) + var(--ew) + 20px) !important; width: auto !important; max-width: none !important; margin: 0 !important; transform: none !important; }
+  body.dg-wheel-open .dg-toasts { left: calc(var(--esl) + 12px) !important; right: calc(var(--esr) + var(--ew) + 20px) !important; transform: none !important; }
+  body.dg-wheel-open .dg-toast { max-width: 100% !important; white-space: normal; }
+  body.dg-wheel-open #sigDock.mode-play { left: calc((100vw - var(--esr) - var(--ew)) / 2); }
+  body.dg-wheel-open #touch .tc-btn, body.dg-wheel-open #touch .tc-stick-rest, body.dg-wheel-open #touch .tc-prompt { opacity: 0; pointer-events: none; transition: opacity .1s ease; }
+}
+@media (orientation: landscape) and (max-height: 400px) { .dg-all__c { gap: 1px; } .dg-all__c b { width: 24px; height: 24px; } }
+/* a phone held upright: at the lower edge */
+@media (orientation: portrait) {
+  body:has(#touch.is-on) { --efoot: 304px; }
+  @media (max-width: 480px) {
+    body, body:has(#touch.is-on) { --etop: 0px; --efoot: 8px; --cell: clamp(69px, calc(var(--vh) * .1), 86px); --disc: min(94vw, calc(var(--vh) - var(--est) - var(--esb) - 268px)); }
+    body.dg-wheel-all { --ew: calc(100vw - 12px); --eh: calc(3 * var(--cell) + 124px); }
+    .dg-wheel { align-items: flex-end; }
+    .dg-all { padding: 4px 8px 6px; }
+    body.dg-wheel-open .dg-subs { bottom: calc(var(--esb) + var(--eh) + 16px) !important; }
+    body.dg-wheel-open .dg-toasts { top: calc(var(--est) + 118px) !important; }
+    body.dg-wheel-open #touch .tc-btn:not(.tc-pause):not(.tc-view):not(.tc-emote), body.dg-wheel-open #touch .tc-stick-rest, body.dg-wheel-open #touch .tc-prompt { opacity: 0; pointer-events: none; transition: opacity .1s ease; }
+  }
+}
+/* narrow cells: a narrower letter instead of a smaller one */
+@media (max-width: 860px) { .dg-all__c span { font-family: "Helvetica Neue", Arial, "Liberation Sans", system-ui, sans-serif; font-size: 10.5px; line-height: 1.12; } }
+@media (max-width: 380px) { .dg-all__c span { font-size: 10px; } .dg-all .dg-all__tip { font-size: 10.5px; } }
+@media (max-width: 350px) { body.dg-wheel-all { --ew: calc(100vw - 4px) !important; } .dg-all { padding: 3px !important; } .dg-all__row { gap: 3px; } .dg-all__c { padding: 0; gap: 0; } .dg-all__c b { width: 22px; height: 22px; } .dg-all__c span { letter-spacing: -.025em; } .dg-all .dg-all__tip { letter-spacing: -.02em; } }
+@media (max-width: 620px) and (orientation: landscape) { .dg-all .dg-all__tip { font-size: 10px; } .dg-all__c span { font-size: 10px; letter-spacing: -.025em; } .dg-all__c { padding: 1px 0; } }
+
+/* while it is open: no dot, no prompt behind the names; nor a first-time card */
+body.dg-wheel-open .dg-reticle, body.dg-wheel-open .dg-prompt, body.dg-wheel-open .dg-way, body.dg-wheel-open .dg-stamina { opacity: 0 !important; }
+body.dg-wheel-open .dg-tut, .dg-tut.is-waiting { opacity: 0 !important; transition: opacity .12s ease; }
+/* while you dance: no dot either, but what can be used says so (E, and the same press already counts), beside the dancer; on a screen held upright under him */
+body.dg-emoting .dg-reticle, body.dg-emoting .dg-way { opacity: 0 !important; }
+body.dg-emoting .dg-prompt { top: auto; bottom: max(24vh, calc(var(--esb) + 158px)); padding: 5px 12px; background: rgba(5, 9, 7, .55); }
+@media (orientation: landscape) {
+  body.dg-emoting .dg-prompt { left: calc(var(--esl) + 14px); bottom: 24vh; max-width: 34vw; transform: translate(0, 6px); }
+  body.dg-emoting .dg-prompt.is-on { transform: none; }
+}
+/* a first-time card then stands under the objective, not over the dancer (hud.js says where that ends: --tut-y) */
+body.dg-emoting .dg-hud .dg-tut { left: calc(var(--esl) + 14px); top: var(--tut-y, 120px); max-width: min(20em, 42vw); transform: translate(0, 0); }
+body.dg-emoting .dg-hud .dg-tut__text { justify-content: flex-start; text-align: left; }
+@media (orientation: portrait) { body.dg-emoting .dg-hud .dg-tut { max-width: 39vw; padding: 7px 8px 7px 12px; } body.dg-emoting .dg-hud .dg-tut__text { font-size: 12px; } }
+
+/* ------------------------------------------------------------------ the strip: switch by a tap while you dance (touch) */
+
+.dg-strip {
+  --u: 1px; --b: 48px;
+  position: fixed; z-index: 25; bottom: calc(var(--esb) + 4px); left: calc(var(--esl) + 150px); right: calc(var(--esr) + 202px);
+  display: flex; gap: 8px; padding: 4px 0; box-sizing: content-box; height: var(--b);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none; touch-action: pan-x;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .2s ease, visibility 0s linear .2s;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent);
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+.dg-strip::-webkit-scrollbar { display: none; }
+.dg-strip.is-on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .15s ease, visibility 0s; }
+.dg-strip__b {
+  position: relative; flex: none; width: var(--b); height: var(--b); padding: calc(var(--b) * .22); border-radius: 50%; scroll-snap-align: start; touch-action: pan-x;
+  color: rgba(212, 224, 211, .86); background: rgba(5, 9, 7, .62); box-shadow: inset 0 0 0 1px rgba(212, 224, 211, .36);
+  transition: transform .09s ease-out, background-color .1s ease, color .1s ease, box-shadow .1s ease;
+}
+.dg-strip__b:last-child { margin-right: 26px; }
+.dg-strip__b svg { pointer-events: none; }
+.dg-strip__b.is-down { transform: scale(.92); background: rgba(58, 82, 66, .95); }
+.dg-strip__b.is-now { color: #eafff2; background: rgba(46, 74, 58, .95); box-shadow: inset 0 0 0 2px rgba(159, 224, 180, .95), inset 0 0 12px rgba(159, 224, 180, .35); }
+.dg-strip__b.is-all { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; }
+.dg-strip__b.is-all svg { width: 36%; height: 36%; }
+.dg-strip__b.is-all span { font: 700 9px/1 ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; letter-spacing: .1em; margin-right: -.1em; }
+body:has(#touch.tc--left) .dg-strip { left: calc(var(--esl) + 202px); right: calc(var(--esr) + 150px); }
+@media (min-width: 900px) and (min-height: 600px) {
+  .dg-strip { --u: 1.22px; --b: 56px; bottom: calc(var(--esb) + 6px); left: calc(var(--esl) + 182px); right: calc(var(--esr) + 246px); }
+  body:has(#touch.tc--left) .dg-strip { left: calc(var(--esl) + 246px); right: calc(var(--esr) + 182px); }
+}
+@media (orientation: portrait) {
+  .dg-strip, body:has(#touch.tc--left) .dg-strip { left: calc(var(--esl) + 8px); right: calc(var(--esr) + 8px); bottom: calc(var(--esb) + 202 * var(--u)); }
+}
+body.dg-wheel-open .dg-strip { opacity: 0; pointer-events: none; transition: opacity .08s ease; }
+/* the words go over it */
+body.dg-strip-on:not(.dg-wheel-open) .dg-subs { bottom: calc(var(--esb) + 64px) !important; }
+body.dg-strip-on .dg-stamina { opacity: 0 !important; }
+@media (min-width: 900px) and (min-height: 600px) { body.dg-strip-on:not(.dg-wheel-open) .dg-subs { bottom: calc(var(--esb) + 76px) !important; } }
+@media (orientation: portrait) { body.dg-strip-on:not(.dg-wheel-open) .dg-subs { bottom: calc(var(--esb) + 264px) !important; } }
+@media (orientation: portrait) and (min-width: 900px) { body.dg-strip-on:not(.dg-wheel-open) .dg-subs { bottom: calc(var(--esb) + 318px) !important; } }
+body.dg-emoting.dg-strip-on .dg-hud .dg-tut__text { flex-wrap: nowrap; line-height: 1.35; }
+/* on a phone held upright the dancer fills the picture: a first-time card goes under the strip, above the thumbs */
+@media (orientation: portrait) {
+  body.dg-emoting.dg-strip-on .dg-hud .dg-tut { left: calc(var(--esl) + 8px); top: calc(100% - var(--esb) - 200 * var(--u, 1px)); max-width: calc(100vw - var(--esl) - var(--esr) - 16px); padding: 5px 10px 5px 13px; }
+}
+@media (prefers-reduced-motion: reduce) { .dg-wheel__disc, .dg-strip__b { transition: none; } .dg-all__c.is-put { animation: none; } }

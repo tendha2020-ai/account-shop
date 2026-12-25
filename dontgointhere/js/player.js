@@ -16,7 +16,9 @@
 //   walkTo(anchorName | Vector3, speed = 1.3 | { speed, yaw }) → Promise<bool>   scripted walk along the nav path
 //   setFlashlight(on, { silent }) → bool   flickerFlashlight(seconds)   killFlashlight(seconds)
 //   isLookingAt(vec3 | Object3D, maxAngle = 0.35, maxDist = 30, needLOS = true) → bool
-//   canSee(vec3 | Object3D, maxDist = 40) → bool
+//   canSee(vec3 | Object3D, maxDist = 40) → bool   is it in the picture: the eyes', or the camera's while that is somewhere else (view.js)
+//   led → '' | 'turn' | 'track'                    a script has hold of your head right now (lookAt / lookTrack)
+//   hideCarried(on)                                what you carry is out of sight, and stays where it is (an emote does this by itself)
 //   enterHide(spot) / exitHide()   sit(spot) / stand()      hideTaken({x, z}, r = 0.8) (co-op: someone else hides there)
 //        spot { id, pos (feet), yaw, eyeY = 1.2, lookLimit: { yaw: 1.2, pitch: 0.6 } | number, exitTo?, canExit = true,
 //               slats?, exitPrompt?, allowInteract?, hides?, roll?, pitch? }  — read live: the story may flip canExit later
@@ -47,7 +49,7 @@
 
 import { THREE, G, events, clamp, clamp01, lerp, damp, smoothstep, angleDelta, dampAngle } from './core.js';
 import { input, consumeLook, pressed, held, setInteractLabel, vibrate } from './input.js';
-import { findBest, trigger, holdTick, promptOf } from './interact.js';
+import { findBest, trigger, holdTick, promptOf, interactablePos } from './interact.js';
 import { fx, lights, screenShake, getQuality } from './render.js';
 import { play, loop, step as footstep, setMuffle, SOUND_NAMES } from './audio.js';
 import { makeViewHands } from './characters.js';
@@ -98,7 +100,7 @@ export function initPlayer() {
   if (scene && !cam.parent) scene.add(cam);
 
   /* ------------------------------------------------------------- scratch */
-  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
+  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
   const eye = new THREE.Vector3(0, PLAYER.eye, 0);
   const dir = new THREE.Vector3(0, 0, -1);
   const stepPos = new THREE.Vector3();
@@ -581,9 +583,15 @@ export function initPlayer() {
     }
   }
 
+  /** What is carried is not to be seen: somebody asked for it, or you are dancing. Only our own holder goes dark; the story's group is not touched. */
+  let carryOff = false;
+  const dancing = () => !!(G.emotes && G.emotes.self);
+  const handsFree = () => carryOff || dancing();
   function updateHand(dt, lookDX, lookDY) {
     if (!hand || !item) return;
     if (item.group.parent !== hand) { item = null; hand.visible = false; return; }   // taken out of our hand
+    if (handsFree()) { hand.visible = false; handRaise = 0; return; }
+    hand.visible = true;
     if (handRaise < 1) handRaise = Math.min(1, handRaise + dt / 0.32);
 
     // keep it out of walls: when something is right in front, the hands come down and in
@@ -643,8 +651,9 @@ export function initPlayer() {
     if (fallen) return 'none';
     // whatever is carried is in the right hand; the torch is in the right too, unless that one is taken
     const lit = player.flashlight && player.hasFlashlight && !(spot && spot.slats);
-    if (side === 'R') return item ? CARRY[item.group.userData && item.group.userData.type] || 'cup' : lit ? 'torch' : 'none';
-    if (lit && item) return 'torch';
+    const has = item && !handsFree();
+    if (side === 'R') return has ? CARRY[item.group.userData && item.group.userData.type] || 'cup' : lit ? 'torch' : 'none';
+    if (lit && has) return 'torch';
     if (lastHold != null && lastHold > 0) return 'reach';
     if (pressT > 0) return 'press';
     return 'none';
@@ -810,7 +819,7 @@ export function initPlayer() {
   function updateMove(dt) {
     let mx = 0, my = 0, wantRun = false;
     const free = !player.frozen && !spot && !fallen && !fall && !glide.active;
-    if (free) { mx = input.moveX || 0; my = input.moveY || 0; wantRun = !!input.run; }
+    if (free && !dancing()) { mx = input.moveX || 0; my = input.moveY || 0; wantRun = !!input.run; }      // (a key still held from before stops you; emotes.js says when it counts again)
     let mag = Math.hypot(mx, my);
     if (mag > 1) { mx /= mag; my /= mag; mag = 1; }
 
@@ -1356,6 +1365,7 @@ export function initPlayer() {
     else if (h.setHoldProgress) h.setHoldProgress(v);
   }
 
+  const reach = { h: null, t: 0 };
   function updateInteract(dt) {
     const can = player.canInteract !== false && !player.frozen && !fallen && !fall && !walk && !glide.active;
     const down = can && held('interact');
@@ -1364,7 +1374,14 @@ export function initPlayer() {
     if (!can) { showPrompt(null, false, player.frozen || fallen || !!fall); showHold(null); return; }
 
     let best = null, text = null, exit = false;
-    if (!spot || spot.allowInteract) best = findBest(eye, dir);
+    // out of a dance everything within reach can be used, wherever it is: the press ends the dance, turns you to it, and counts
+    const dance = dancing();
+    if (!spot || spot.allowInteract) best = dance ? findBest(eye, dir, { round: true }) : findBest(eye, dir);
+    if (dance && press && best && !(best.hideAt && hideTaken(best.hideAt, best.hideR))) {
+      G.emotes.stop('use');
+      if (!dancing()) { lookAt(interactablePos(best, v4), 0.2); reach.h = best; reach.t = clock + 0.45; }
+    }
+    if (reach.h) { if (clock > reach.t || !down) reach.h = null; else if (best !== reach.h && findBest(eye, dir, { only: reach.h })) best = reach.h; }
     if (best) text = promptOf(best);
     if (best && best.hideAt && hideTaken(best.hideAt, best.hideR)) {
       // co-op: that hide spot is someone else's right now
@@ -1408,8 +1425,13 @@ export function initPlayer() {
     return !W.raycast(eye, v2, len, sightRayOpts);
   }
 
+  /** Is this point in the picture the camera makes, while the camera is not in your head? */
+  const onScreen = (p, maxDist) => !!(G.view && G.view.away && G.view.cameraSees && G.view.cameraSees(p, maxDist));
+
   function isLookingAt(target, maxAngle = 0.35, maxDist = 30, needLOS = true) {
     if (!target) return false;
+    // asked this wide it means "would you see it": somebody is about to be moved there or away. The camera's picture counts, too
+    if (maxAngle >= 0.8 && needLOS && aimPoint(target, v3) && onScreen(v3, maxDist)) return true;
     let slack = 0.3;
     if (target.isObject3D) {
       target.getWorldPosition(v3);
@@ -1438,6 +1460,7 @@ export function initPlayer() {
     if (!p) return false;
     const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
     const dist = Math.hypot(dx, dy, dz);
+    if (onScreen(p, maxDist)) return true;
     if (dist > maxDist) return false;
     if (dist > 0.3 && (dx * dir.x + dy * dir.y + dz * dir.z) / dist < 0.52) return false;   // ≈ ±59°: the edge of the frame
     return losTo(p, dist, 0.3);
@@ -1485,7 +1508,7 @@ export function initPlayer() {
     flickerT = deadT = deadIn = reviveT = 0; flickerMul = 1;
     player.focus = 0; focusNow = 0; holdingBreath = false;
     poseSet.L = poseSet.R = null; trembleSet = 0; bloodSet = 0; sleeveHex = null;
-    holdItem(null);
+    holdItem(null); carryOff = false; reach.h = null;
     if (breathLoop) { try { breathLoop.stop(0.2); } catch (err) { /* gone */ } breathLoop = null; }
     player.vel.set(0, 0, 0);
     lastPrompt = lastReticle = lastHold = undefined;
@@ -1572,6 +1595,8 @@ export function initPlayer() {
     /** A prop is in your hands (the torch does not count); a prompt is on the screen. */
     get carrying() { return !!item; },
     get prompting() { return lastReticle === 'active'; },
+    get led() { return forced ? 'turn' : track ? 'track' : ''; },
+    hideCarried(on) { carryOff = !!on; },
 
     teleport,
     lookAt,

@@ -32,6 +32,21 @@ export const LOOKS = {
 const CASEY_SLEEVE = [0x9fcdab, 0xd9963a, 0x6a9cd8, 0xd273a5];          // = cast.js casey, casey_1 … casey_3
 const SLOT_COLOR = [0x9fe0b4, 0xf2c46d, 0x8fc3ff, 0xf29bc0];              // = net.js
 
+/**
+ * Where things touch these bodies, measured on the fine meshes (metres): crown [y, z], brow [y, z], side x, back z and lips z
+ * from the head joint, hair and all; belt [y, x, z] from the hips; chest z from the chest joint; knee z in front of its joint; thigh and sleeve
+ * (forearm): radius; stroke: how far his golden hand has to stay off somebody else's hair in `sharp`. unit = the body without its head.
+ */
+const caseyFit = { unit: 1.720, crown: [0.200, -0.033], brow: [0.130, -0.134], side: 0.086, back: 0.072, lips: -0.105, belt: [0.040, 0.188, -0.154], chest: -0.163, knee: -0.103, thigh: 0.084, sleeve: 0.032, ears: [0.050, 0.086], stroke: 0.010 };
+export const FIT = {
+  casey: caseyFit,
+  casey_1: { ...caseyFit, crown: [0.202, -0.032], back: 0.075 },
+  casey_2: { ...caseyFit, crown: [0.204, -0.039], side: 0.092, back: 0.078 },
+  casey_3: { ...caseyFit, crown: [0.196, -0.036], side: 0.108, back: 0.088, ears: [0.050, 0.108] },
+  tendha: { unit: 1.848, crown: [0.204, -0.066], brow: [0.130, -0.155], side: 0.093, back: 0.061, lips: -0.124, belt: [0.040, 0.170, -0.158], chest: -0.172, knee: -0.103, thigh: 0.082, sleeve: 0.030, ears: [0.050, 0.093], stroke: 0 },
+  lala: { unit: 1.709, crown: [0.272, -0.047], brow: [0.130, -0.170], side: 0.125, back: 0.088, lips: -0.137, belt: [0.040, 0.165, -0.156], chest: -0.155, knee: -0.100, thigh: 0.077, sleeve: 0.032, ears: [0.050, 0.098], stroke: 0.030 },
+};
+
 /** The one place that turns a choice into a person of cast.js. Anything unknown is Casey. */
 export function castKey(ch, slot = 0) { return ch === 'tendha' || ch === 'lala' ? ch : slot > 0 ? 'casey_' + slot : 'casey'; }
 
@@ -199,7 +214,7 @@ const _F = new THREE.Matrix4();
  *   lay({ yaw, length = 1, floor, sink = 0, wide = 1 })   yaw: which way it falls (world, 0 = towards −Z); sink 0 … 1: it goes into the floor
  */
 export function makeShade(character) {
-  const src = character.body, sh = makeCharacter({ ...character.spec }), key = src ? src.data.file : character.spec.id;
+  const src = character.body, sh = makeCharacter({ ...character.spec }), key = (src && character._dressJob && character._dressJob.key) || character.spec.id;      // (the person, not the file: CASEY's is called casey_0)
   const o = { yaw: 0, length: 1, floor: null, sink: 0, wide: 1 };
   sh.isShade = true;                                                       // (no contact patches for it: people.js)
   dressPerson(sh, key, {}, () => { if (sh.body) blacken(sh.body); }, true);
@@ -255,12 +270,16 @@ function fxAtlas() {
   const t = new THREE.DataTexture(d, S, S); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; t.name = 'emote_fx';
   return t;
 }
-/** One of each, as they will be drawn, for render.warmup(). */
+/** One of each, as they will be drawn, for render.warmup() (userData.draw: not only compiled but really drawn there, once: the first emote must not stop a friend's picture). */
 events.on('warmup', ({ set } = {}) => {
   if (!set) return;
   const m = emoteMats(), g = new THREE.BufferGeometry(), z = (n, k) => new THREE.BufferAttribute(new Float32Array(n * k), k);
   g.setAttribute('position', z(3, 3)); g.setAttribute('normal', z(3, 3)); g.setAttribute('color', z(3, 3));
-  for (const k of new Set([m.solid, m.shiny])) { const q = new THREE.Mesh(g, k); q.frustumCulled = false; q.receiveShadow = true; set.add(q); }
+  for (const k of new Set([m.solid, m.shiny])) { const q = new THREE.Mesh(g, k); q.frustumCulled = false; q.receiveShadow = q.userData.draw = true; set.add(q); }
+  for (const b of set.children.filter((o) => o.isSkinnedMesh)) {              // the second shadow: the same skin, laid down black
+    const k = b.material.clone(), q = new THREE.SkinnedMesh(b.geometry, k); k.onBeforeCompile = b.material.onBeforeCompile; k.customProgramCacheKey = b.material.customProgramCacheKey;
+    k.polygonOffset = true; k.polygonOffsetFactor = k.polygonOffsetUnits = -3; q.bind(b.skeleton, b.bindMatrix); q.frustumCulled = false; q.userData.draw = true; set.add(q);
+  }
   const f = new THREE.BufferGeometry(); f.setAttribute('position', z(3, 3)); f.setAttribute('color', z(3, 4)); f.setAttribute('uv', z(3, 2));
-  const q = new THREE.Mesh(f, m.fx); q.frustumCulled = false; set.add(q);
+  const q = new THREE.Mesh(f, m.fx); q.frustumCulled = false; q.userData.draw = true; set.add(q);
 });

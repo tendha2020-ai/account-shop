@@ -1,61 +1,5 @@
-/* emotes.css — the emote wheel (wheel.js), "Who's on shift?" (whoscreen.js), the view's fade-cut (view.js), and what the
+/* emotes.css — "Who's on shift?" (whoscreen.js), the view's fade-cut (view.js), and what the
    two new touch buttons ask of the objective text. Colours and type are hud.css's. */
-
-/* ------------------------------------------------------------------ the wheel */
-
-.dg-wheel {
-  --w: min(430px, 92vw, calc(100vh - 40px));
-  position: fixed; inset: 0; z-index: 40;
-  display: flex; align-items: center; justify-content: center;
-  pointer-events: none; opacity: 0; visibility: hidden;
-  transition: opacity .12s ease, visibility 0s linear .12s;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  color: #c9cfc8;
-  -webkit-user-select: none; user-select: none;
-}
-.dg-wheel.is-open { opacity: 1; visibility: visible; transition: opacity .1s ease, visibility 0s; }
-.dg-wheel__disc { position: relative; width: var(--w); height: var(--w); transform: scale(.96); transition: transform .14s ease-out; }
-.dg-wheel.is-open .dg-wheel__disc { transform: none; }
-.dg-wheel__ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 6px 22px rgba(0, 0, 0, .55)); }
-.dg-wheel__ring path {
-  fill: rgba(6, 10, 8, .8); stroke: rgba(196, 214, 198, .22); stroke-width: 1.2;
-  cursor: pointer; transition: fill .1s ease, stroke .1s ease;
-}
-.dg-wheel.is-open .dg-wheel__ring path { pointer-events: auto; touch-action: none; }
-.dg-wheel__ring path.is-on { fill: rgba(52, 72, 58, .9); stroke: rgba(234, 246, 230, .85); }
-.dg-wheel__s {
-  position: absolute; width: 27%; transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; align-items: center; gap: calc(var(--w) * .008);
-  pointer-events: none; text-align: center; color: #b7c0b7; transition: color .1s ease;
-}
-.dg-wheel__s i { position: absolute; left: 6%; top: -2%; font-style: normal; font-size: max(10px, calc(var(--w) * .027)); color: rgba(196, 214, 198, .6); }
-.dg-wheel__s b { display: block; width: calc(var(--w) * .092); height: calc(var(--w) * .092); }
-.dg-wheel__s svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
-.dg-wheel__s svg .is-fill { fill: currentColor; fill-opacity: .55; stroke: none; }
-.dg-wheel__s span { font-size: max(10px, calc(var(--w) * .0295)); line-height: 1.22; letter-spacing: .02em; text-shadow: 0 1px 2px #000; text-wrap: balance; }
-.dg-wheel__s.is-on { color: #f3fbef; }
-.dg-wheel__mid {
-  position: absolute; left: 50%; top: 50%; width: 32%; transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center;
-}
-.dg-wheel__mid b { font-weight: 700; font-size: max(12px, calc(var(--w) * .036)); letter-spacing: .2em; margin-right: -.2em; color: #dfe6dc; text-shadow: 0 0 6px #000; }
-.dg-wheel__mid span { font-size: max(10px, calc(var(--w) * .026)); letter-spacing: .08em; color: #9aa59b; text-shadow: 0 0 5px #000, 0 1px 2px #000; }
-.dg-wheel__line { display: none; }
-/* Casey: one line, no wheel */
-.dg-wheel.is-empty .dg-wheel__disc { display: none; }
-.dg-wheel.is-empty .dg-wheel__line {
-  display: block; max-width: min(30em, 84vw); margin: 0; padding: 14px 20px;
-  border: 1px solid rgba(196, 214, 198, .24); background: rgba(6, 10, 8, .86);
-  font-size: 14px; line-height: 1.5; letter-spacing: .03em; text-align: center; color: #dfe6dc;
-}
-/* touch: under the row of buttons at the top, over everything else */
-body:has(#touch.is-on) .dg-wheel { --w: min(430px, 94vw, calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 74px)); padding-top: calc(env(safe-area-inset-top, 0px) + 62px); }
-/* while it is open: no dot, no prompt behind the names */
-body.dg-wheel-open .dg-reticle, body.dg-wheel-open .dg-prompt, body.dg-wheel-open .dg-way { opacity: 0 !important; }
-body.dg-emoting .dg-reticle, body.dg-emoting .dg-prompt, body.dg-emoting .dg-way { opacity: 0 !important; }
-/* nor a first-time card over the wheel or the dancer: it waits (hud.js) */
-body.dg-wheel-open .dg-tut, body.dg-emoting .dg-tut { opacity: 0 !important; transition: opacity .12s ease; }
-
 /* ------------------------------------------------------------------ the view */
 
 .dg-viewcut { position: fixed; inset: 0; z-index: 19; background: #000; opacity: 0; pointer-events: none; }
@@ -118,7 +62,7 @@ body.dg-wheel-open .dg-tut, body.dg-emoting .dg-tut { opacity: 0 !important; tra
 .dg-who__line { margin: 4px 0 0 !important; font-size: clamp(12px, .5vw + 8.5px, 15px); line-height: 1.45; color: #a9b3a9; }
 .dg-who__card:not(.is-open) .dg-who__line { font-size: 12px; }
 .dg-who__emotes { margin: clamp(6px, 2vh, 20px) 0; display: flex; flex-direction: column; }
-.dg-who__none { margin: 0 !important; font-size: 13px; color: #8b968c; }
+.dg-who__none { margin: 6px 0 0 !important; padding-left: 1.2em; font-size: 12px; line-height: 1.3; color: #8b968c; }
 .dg-item.dg-who__emote { min-height: clamp(26px, 5.2vh, 42px); padding-left: 1em; padding-right: .4em; font-size: clamp(12px, .4vw + 9px, 14.5px); letter-spacing: .05em; text-transform: none; white-space: normal; line-height: 1.2; }
 .dg-item.dg-who__emote.is-sel { padding-left: 1.3em; }
 .dg-item.dg-who__emote.is-playing { color: #cfeedd; }

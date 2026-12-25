@@ -131,6 +131,10 @@ function aimAngle(x, y, z) {
   if (d < 1e-4) return 0;
   return Math.acos(clamp(_v.dot(p.dir) / d, -1, 1));
 }
+/** The camera of an emote (or behind your back) has this in its picture: what is still there must not go just now. */
+const inPicture = (x, y, z) => !!(G.view && G.view.away && G.view.cameraSees && safe(() => G.view.cameraSees(_v.set(x, y, z), 60), false));
+/** These are heard, wherever you look. All the others want your eyes: during an emote they wait for a while, and the picture is your own as long as they last (view.js). */
+const HEARD = new Set(['light_pop', 'door_slam', 'phone_shriek', 'tv_burst', 'locker_bang', 'call_bell_9', 'pa_scream', 'ceiling_drop']);
 /** Horizontal angle between a view's facing and the direction to a point. */
 function flatAngle(view, x, z) { return Math.abs(angleDelta(view.yaw, yawTo(view.pos.x, view.pos.z, x, z))); }
 function storyActorNear(view, maxD = 7) {
@@ -165,7 +169,7 @@ function localView() {
   if (!p) return null;
   return {
     local: true, pos: p.pos, yaw: p.yaw, room: p.room, torch: !!(p.flashlight && p.torchLit),
-    speed: p.speed || 0, hidden: !!p.hidden, id: (G.net && G.net.me && G.net.me.id) || 'me',
+    speed: p.speed || 0, hidden: !!p.hidden, dancing: !!(G.view && G.view.mode === 'emote'), id: (G.net && G.net.me && G.net.me.id) || 'me',
   };
 }
 /** Co-op: the scare-planning view of a remote player (a G.players view), with its id. */
@@ -173,7 +177,7 @@ function asRemoteView(r) {
   if (!r || !r.pos) return null;
   return {
     local: false, pos: r.pos, yaw: r.yaw || 0, room: r.room || roomAt(r.pos.x, r.pos.z), torch: !!r.torch,
-    speed: 1.0, hidden: !!r.hidden, id: r.id != null ? r.id : (G.net && G.net.peer && G.net.peer.id) || 'peer',
+    speed: 1.0, hidden: !!r.hidden, dancing: r.em > 0, id: r.id != null ? r.id : (G.net && G.net.peer && G.net.peer.id) || 'peer',
   };
 }
 /** Co-op: every remote player's view, in slot order (CONTRACT5: G.players = [local, ...remotes]). */
@@ -409,7 +413,7 @@ def({
     snd('light_tick', { pos: at, volume: 0.4 });
     // the tube is left dead; it strikes again once nobody is under it (or when the night ends)
     r.leftover(() => { if (f._scarePopped && !f.on) safe(() => f.setOn(true)); f._scarePopped = false; },
-      () => { const p = P(); return p && dist2(p.pos.x, p.pos.z, f.pos.x, f.pos.z) > 10 && aimAngle(f.pos.x, 2.7, f.pos.z) > 1.2; }, 25,
+      () => { const p = P(); return p && dist2(p.pos.x, p.pos.z, f.pos.x, f.pos.z) > 10 && aimAngle(f.pos.x, 2.7, f.pos.z) > 1.2 && !inPicture(f.pos.x, 2.7, f.pos.z); }, 25,
       () => { f._scarePopped = false; });          // at night end story.js has already put every fixture back
     return 'fired';
   },
@@ -659,7 +663,7 @@ def({
     g.rotation.y += 0.12;
     // it stays where it stopped until nobody is near it (or the night ends)
     kept = true;
-    r.leftover(remove, () => { const p = P(); return p && dist2(p.pos.x, p.pos.z, g.position.x, g.position.z) > 14 && aimAngle(g.position.x, 0.5, g.position.z) > 1.0; }, 20);
+    r.leftover(remove, () => { const p = P(); return p && dist2(p.pos.x, p.pos.z, g.position.x, g.position.z) > 14 && aimAngle(g.position.x, 0.5, g.position.z) > 1.0 && !inPicture(g.position.x, 0.5, g.position.z); }, 20);
     await r.sleep(0.8);
     return 'fired';
   },
@@ -804,7 +808,7 @@ def({
     on(false);
     snd('light_tick', { pos, volume: 0.7, maxDist: 40 });
     r.keep(undoDrop);
-    r.leftover(drop, () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, plan.x, plan.z) > 14 && aimAngle(plan.x, 0.7, plan.z) > 1.2; }, 25);
+    r.leftover(drop, () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, plan.x, plan.z) > 14 && aimAngle(plan.x, 0.7, plan.z) > 1.2 && !inPicture(plan.x, 0.7, plan.z); }, 25);
     return 'fired';
   },
 });
@@ -1135,7 +1139,7 @@ def({
     kick(0.02, 0.4);
     buzz([80, 40, 80]);
     addDread(0.45);
-    if (mint) r.leftover(() => safe(() => L().removeProp(mint)), () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, mintAt.x, mintAt.z) > 16; }, 60);
+    if (mint) r.leftover(() => safe(() => L().removeProp(mint)), () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, mintAt.x, mintAt.z) > 16 && !inPicture(mintAt.x, 0.05, mintAt.z); }, 60);
     await r.sleep(1.8);
     return 'fired';
   },
@@ -1228,7 +1232,7 @@ def({
     // out of the dark, cheerful
     speak('SC-01', { id: 'gideon', visible: true, autoLook: false, pos: new THREE.Vector3(plan.x, 0, plan.z), character: { headWorldPos: (v) => v.set(plan.x, 1.6, plan.z) } }, { mode: 'near' });
     r.keep(undoKill);
-    r.leftover(kill, () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, at.x, at.z) > 13 && aimAngle(at.x, 0.6, at.z) > 1.1; }, 20);
+    r.leftover(kill, () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, at.x, at.z) > 13 && aimAngle(at.x, 0.6, at.z) > 1.1 && !inPicture(at.x, 0.6, at.z); }, 20);
     await r.sleep(1.8);
     return 'fired';
   },
@@ -1419,7 +1423,7 @@ def({
     if (lt) r.after(1.5, () => { lt.intensity = 0; });
     // her eyes stay on you
     r.leftover(() => { safe(() => { if (a.bedPose === 'sit_up' && pose0 !== 'sit_up') a.setBedPose(pose0); a.repose = repose0; a.headTurn = turn0; a.lookAt(null); }); setFace(a, 'neutral', 1, 0); },
-      () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, a.pos.x, a.pos.z) > 7 && aimAngle(a.pos.x, 1, a.pos.z) > 1.0; }, 6);
+      () => { const q = P(); return q && dist2(q.pos.x, q.pos.z, a.pos.x, a.pos.z) > 7 && aimAngle(a.pos.x, 1, a.pos.z) > 1.0 && !inPicture(a.pos.x, 1, a.pos.z); }, 6);
     await r.sleep(1.2);
     return 'fired';
   },
@@ -1817,6 +1821,7 @@ export function initScares() {
     let list = candidates(view, ceiling, 2, waited);
     if (!list.length && waited > 45) list = candidates(view, ceiling, 1);
     if (!list.length && waited > 90) list = candidates(view, ceiling, 0);
+    if (view.dancing && waited < 60) list = list.filter((c) => HEARD.has(c.d.id));      // (the camera is on the dancer: what has to be looked at waits a minute)
     const c = pick(list);
     if (!c) return;
     const seed = (S.rng() * 2 ** 31) | 0;
@@ -1879,7 +1884,7 @@ export function initScares() {
     }
     const st = G.story;
     if (!st || !st.running) return;
-    if (G.state === 'playing' && !(st.ctx && st.ctx.skipping) && !(G.emotes && G.emotes.self)) S.nightT += dt;      // (an emote is not calm time)
+    if (G.state === 'playing' && !(st.ctx && st.ctx.skipping)) S.nightT += dt;      // (dancing or not: a night full of emotes has its scares, too)
 
     const why = blockedWhy();
     S.blocked = why;
@@ -1927,6 +1932,10 @@ export function initScares() {
     cancel: cancelRunning,
     /** Somebody is speaking, or was less than `after` seconds ago: asked of the line itself, so it holds while the window is closed, too. */
     talking(after = 0) { return G.time < S.spokenUntil + after; },
+    /** Why nothing may jump at you just now (a word), or null: for the small hauntings of the emotes, too. */
+    blockedWhy,
+    /** The one that plays now has to be seen with your own eyes (view.js). */
+    get mustSee() { return !!S.running && !HEARD.has(S.running.id); },
     /** The one that plays now (an id), or null. */
     get runningId() { return S.running ? S.running.id : null; },
     get log() { return S.log; },

@@ -5,7 +5,7 @@
 
 import { THREE, G } from '../core.js';
 import * as TEXT from '../text.js';
-import { ritual, SPOTS, daniTo, okoroWrites, lockerTop } from './common.js';
+import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, getUp, walkOff } from './common.js';
 import { act, face, key, cue, narrow, handTo } from './stage.js';
 
 const { OBJ, PROMPTS, seq } = TEXT;
@@ -99,8 +99,7 @@ export async function run(ctx) {
     if (trolley) gideon.attachProp(trolley, { offset: { x: 0, z: -0.95 }, sound: 'wheel_empty' });
     gideon.hum(true);
     await ctx.walk(gideon, 'sl_s', { anim: 'push', speed: 1.1 });
-    await ctx.until(() => !p.canSee(V(gideon.pos.x, 1.4, gideon.pos.z), 60), 20);
-    ctx.despawn('gideon');                             // outside scripted beats he is not on the ward
+    await walkOff(ctx, gideon, { anim: 'push', speed: 1.1 });      // outside scripted beats he is not on the ward
     ctx.removeProp(trolley);
   })();
 
@@ -241,17 +240,19 @@ export async function run(ctx) {
   if (panel && panel.setLamp) panel.setLamp(2, true);
   const buzz = ctx.loop('call_buzz', { at: ['call_panel'], volume: 0.7 });
   ctx.lamp('bed2', 'red');
+  let up = null;
   if (edie) {
     edie.repose = false;
     edie.headTurn = 0;
     // she is never where you left her: out of bed the moment nobody is looking (or she simply gets up and goes)
     const unseen = await ctx.until(() => !p.canSee(V(edie.pos.x, 1.0, edie.pos.z), 30), 2.5);
-    if (unseen || ctx.skipping) { edie.outOfBed('edie_hall'); edie.yaw = E; edie.teleport('edie_hall', E); } else { edie.outOfBed('bed2_side'); ctx.walk(edie, 'edie_hall', { speed: 0.6, timeout: 60 }); }
-    edie.setAnim('idle');
+    if (unseen || ctx.skipping) { edie.outOfBed('edie_hall'); edie.yaw = E; edie.teleport('edie_hall', E); edie.setAnim('idle'); }
+    else up = getUp(ctx, edie, 2).then(() => { ctx.walk(edie, 'edie_hall', { speed: 0.6, timeout: 60 }); });
     edie.autoLook = false;
   }
   { const b = ctx.api('bed2'); if (b && b.setState) b.setState('rumpled'); }
   await ctx.say('N1-34');
+  if (up) await up;                                    // (her arm is there to take once she stands)
   ctx.objective(OBJ.ediesBell, edie || 'edie_hall');
 
   /* ------------------------------------------------------------------ E1-11: take her arm */

@@ -24,7 +24,7 @@ import * as TEXT from '../text.js';
 import { BEDS } from '../leveldata.js';
 import { BED_POSES } from '../cast.js';
 import { vibrate } from '../input.js';
-import { ritual, okoroWrites, lockerTop, fridgeDone } from './common.js';
+import { ritual, okoroWrites, lockerTop, fridgeDone, walkOff } from './common.js';
 import { cue, face, handTo, holdBeat, inHand, key } from './stage.js';
 
 const MUSTARD = 0xb98a2c;
@@ -377,7 +377,6 @@ function ensureDaniInStaffRoom(ctx) {
  */
 async function gideonLeaves(ctx, gideon, trolley) {
   if (!gideon) return;
-  const p = ctx.player;
   await ctx.walk(gideon, { x: 13.35, z: 13.4 }, { arriveYaw: E, speed: 0.9 });
   if (trolley) gideon.attachProp(trolley, { offset: { x: 0, z: -0.95 }, sound: 'wheel_empty' });
   gideon.hum(true);
@@ -396,8 +395,7 @@ async function gideonLeaves(ctx, gideon, trolley) {
   if (trolley) gideon.attachProp(trolley, { offset: { x: 0, z: -0.95 }, sound: 'wheel_empty' });
   gideon.hum(true);
   await ctx.walk(gideon, 'sl_s', { anim: 'push', speed: 1.1 });
-  await ctx.until(() => !p.canSee(V(gideon.pos.x, 1.4, gideon.pos.z), 60), 25);
-  ctx.despawn('gideon');                             // outside scripted beats he is not on the ward
+  await walkOff(ctx, gideon, { anim: 'push', speed: 1.1 });      // outside scripted beats he is not on the ward
   ctx.removeProp(trolley);
 }
 

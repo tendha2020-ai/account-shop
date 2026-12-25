@@ -74,7 +74,7 @@
 import { THREE, G, events, clamp } from './core.js';
 import { CHARACTERS, EMOTES, tuneSeconds } from './emotedata.js';
 
-export const VERSION = 'dgit-3';
+export const VERSION = 'dgit-4';
 export const MAX_PLAYERS = 4;
 export const SLOTS = [                          // index = slot; colour for UI, tunic for the avatar (cast key)
   { color: '#9fe0b4', tunic: 0x9fcdab, cast: 'casey' },     // 0 mint (the host at start; = the duo partner look)
@@ -196,8 +196,8 @@ export const F = { opt, num, int, bool, str, id, name, angle, x: coord('x'), z: 
 // (so a non-opt descriptor rejects a message missing that field). Fields not in the schema are dropped.
 const SCHEMA = {
   // lobby / link
-  hello:   { name, v: str(16), game: opt(str(16)), ch: opt(str(6)) },
-  look:    { ch: str(6) },                                       // to the host, in the lobby: somebody else's body, please
+  hello:   { name, v: str(16), game: opt(str(16)), ch: opt(str(12)) },
+  look:    { ch: str(12) },                                      // to the host, in the lobby: somebody else's body, please
   welcome: { name, v: str(16), started: opt(bool), slot: opt(int(0, MAX_PLAYERS - 1)), roster: opt(rosterObj) },
   bye:     { reason: opt(str(16)) },
   roster:  { e: epochOf, h: id, l: rosterList },
@@ -208,7 +208,7 @@ const SCHEMA = {
   // the avatar, 12 Hz (false / null fields are left out on the wire)
   av:      { x: coord('x'), z: coord('z'), yaw: angle, pitch: num(-1.6, 1.6), torch: bool, anim: opt(str(12)),
              room: opt(id), seat: opt(id), hidden: opt(bool),
-             ch: opt(str(6)), em: opt(int(0, EMOTES.length)), et: opt(int(0, 999)) },      // who, which emote (index + 1), its age in tenths of a second
+             ch: opt(str(12)), em: opt(int(0, EMOTES.length)), et: opt(int(0, 999)) },      // who, which emote (index + 1), its age in tenths of a second
   // the shared game (CONTRACT3 table; js/remote.js may net.define() richer shapes)
   use:     { id, extra: opt(json) },
   door:    { id, action: str(12) },
@@ -618,7 +618,8 @@ export function initNet(opts = {}) {
       // the avatar stream (time never stops in duo: sent in every live state, paused included)
       if (net.duo && dt >= 0) {
         avAcc += Math.max(dt, 0);
-        if (lastAvSent && (lastAvSent.em || 0) !== myEmote()) avAcc = Math.max(avAcc, 1 / AV_HZ);      // an emote starts or ends: now, not in 80 ms
+        const fresh = latchEmote(nowS());
+        if (fresh) avAcc = Math.max(avAcc, 1 / AV_HZ);      // an emote starts, changes or ends: now, not in 80 ms
         if (avAcc >= 1 / AV_HZ) {
           avAcc %= 1 / AV_HZ;
           let av = null;
@@ -626,7 +627,7 @@ export function initNet(opts = {}) {
           if (av) {
             const t = nowS();
             const same = lastAvSent && avSame(av, lastAvSent);
-            if (!same || t - lastAvAt >= 1 / AV_IDLE_HZ - 0.01) {
+            if (!same || fresh || t - lastAvAt >= 1 / AV_IDLE_HZ - 0.01) {
               if (raw('av', compactAv(av), null)) { lastAvSent = av; lastAvAt = t; }
             }
           }
@@ -1278,7 +1279,7 @@ export function initNet(opts = {}) {
    */
   function heardEmote(m, d, t) {
     const v = m.view, e = d.em ? EMOTES[d.em - 1] : null;
-    if (!e || e.who !== chOf(d.ch)) { v.em = 0; return; }
+    if (!e) { v.em = 0; return; }                                    // (everybody can do every one of them)
     const L = tuneSeconds(e), raw = t - (d.et || 0) / 10, way = m.way === undefined ? 0.06 : Math.min(m.way, 400) / 1000;
     const near = (x) => ((((x - v.emT0) % L) + L * 1.5) % L) - L / 2;                      // how far off, whole tunes left out
     const again = (d.et || 0) < m.et - 2 && m.et / 10 < L - 1 && Math.abs(near(raw - way)) > 0.25;
@@ -1317,7 +1318,24 @@ export function animOf(p) {
 const myCh = () => chOf(G.who ? G.who.current() : G.settings.character);
 /** The local player's emote as the wire has it: its place in EMOTES + 1, or 0. */
 function myEmote() { const s = G.emotes && G.emotes.self; return s ? EMOTES.findIndex((e) => e.id === s.id) + 1 : 0; }
-function emoteAge(em) { const e = EMOTES[em - 1]; return e ? Math.round(((Math.max(0, nowS() - G.emotes.self.t0)) % tuneSeconds(e)) * 10) : 0; }
+/**
+ * What of it goes out: a change at once if the last one is a quarter of a second old, else the newest when it is. So
+ * never more than four changes a second, and the last always arrives. The same one from the top is a change, too.
+ * → true when something changed just now.
+ */
+const wire = { em: 0, t0: 0, at: -1e9 };
+function latchEmote(t) {
+  const em = myEmote(), t0 = em ? G.emotes.self.t0 : 0;
+  if (em === wire.em) {
+    if (!em) return false;
+    const L = tuneSeconds(EMOTES[em - 1]); let d = Math.abs(t0 - wire.t0) % L; if (d > L / 2) d = L - d;
+    if (d < 0.25) { wire.t0 = t0; return false; }                    // (it follows its loudspeaker by hundredths)
+  }
+  if (t - wire.at < 0.25) return false;
+  wire.em = em; wire.t0 = t0; wire.at = t;
+  return true;
+}
+function emoteAge(em) { const e = EMOTES[em - 1]; return e ? Math.round((Math.max(0, nowS() - wire.t0) % tuneSeconds(e)) * 10) : 0; }
 function r2(v) { return Math.round(v * 100) / 100; }
 /** The default avatar sample from the local player (1 cm / 0.01 rad is plenty after interpolation). */
 function defaultAv() {
@@ -1327,7 +1345,7 @@ function defaultAv() {
     x: r2(p.pos.x), z: r2(p.pos.z), yaw: r2(p.yaw), pitch: r2(p.pitch),
     torch: !!p.flashlight, anim: animOf(p), room: p.room || null,
     seat: seatId(p.seat), hidden: !!p.hidden,
-    ch: myCh() === 'casey' ? null : myCh(), em: myEmote() || null, et: myEmote() ? emoteAge(myEmote()) : null,
+    ch: myCh() === 'casey' ? null : myCh(), em: wire.em || null, et: wire.em ? emoteAge(wire.em) : null,
   };
 }
 const AV_KEYS = ['x', 'z', 'yaw', 'pitch', 'torch', 'anim', 'room', 'seat', 'hidden', 'ch', 'em'];

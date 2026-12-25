@@ -1,5 +1,6 @@
 // Who you can be, and what they can do. Shared by the bodies, the moves, the tunes, the wheel and the net.
 export const CHARACTERS = ['casey', 'tendha', 'lala'];
+// Everybody can do every emote; `who` only says whose own it is (her or his first five places).
 export const EMOTES = [   // order = network index + 1, never reorder. beats = one pose loop, loops = pose loops in one tune, space = free radius in m
   { id: 'watch',  who: 'tendha', name: 'Time of Death',            bpm: 112, beats: 16, bar: 4, loops: 2, space: 0.7 },   //  8.571 s, tune 17.143 s
   { id: 'statue', who: 'tendha', name: "Founder's Statue",         bpm: 96,  beats: 16, bar: 4, loops: 2, space: 0.7 },   // 10.000 s, tune 20.000 s
@@ -11,8 +12,25 @@ export const EMOTES = [   // order = network index + 1, never reorder. beats = o
   { id: 'quiet',  who: 'lala',   name: 'Do Not Wake Bay C',        bpm: 84,  beats: 16, bar: 4, loops: 2, space: 0.6 },   // 11.429 s, tune 22.857 s
   { id: 'flip',   who: 'lala',   name: 'Discharged!',              bpm: 184, beats: 24, bar: 4, loops: 2, space: 1.1 },   //  7.826 s, tune 15.652 s
   { id: 'shadow', who: 'lala',   name: 'Second Shadow',            bpm: 130, beats: 16, bar: 4, loops: 3, space: 0.9 },   //  7.385 s, tune 22.154 s
+  { id: 'roundup', who: 'casey', name: 'Ward Round-Up',            bpm: 136, beats: 24, bar: 4, loops: 2, space: 1.0 },   // 10.588 s, tune 21.176 s
+  { id: 'reflex',  who: 'casey', name: 'Knee-Jerk Reaction',       bpm: 144, beats: 24, bar: 4, loops: 2, space: 0.9 },   // 10.000 s, tune 20.000 s
+  { id: 'sitcom',  who: 'casey', name: 'Live Studio Patients',     bpm: 116, beats: 16, bar: 4, loops: 2, space: 0.8 },   //  8.276 s, tune 16.552 s
+  { id: 'consult', who: 'casey', name: "Consultant's Rounds",      bpm: 84,  beats: 16, bar: 4, loops: 2, space: 0.7 },   // 11.429 s, tune 22.857 s
+  { id: 'visit',   who: 'casey', name: 'Visiting Hours',           bpm: 112, beats: 32, bar: 4, loops: 1, space: 0.9 },   // 17.143 s, tune 17.143 s
 ];
 export const emoteById = (id) => EMOTES.find((e) => e.id === id) || null;
 export const emotesOf = (who) => EMOTES.filter((e) => e.who === who);
+export const ownOf = emotesOf;
 export const loopSeconds = (e) => e.beats * 60 / e.bpm;
 export const tuneSeconds = (e) => e.loops * loopSeconds(e);
+export const emoteIndex = (id) => EMOTES.findIndex((e) => e.id === id) + 1;                   // the number on the net
+const SECOND = { casey: ['statue', 'flip', 'boxing', 'throne', 'shadow'] };
+export const defaultPlaces = (ch) => [...ownOf(ch).map((e) => e.id), ...(SECOND[ch] || ownOf('casey').map((e) => e.id))];
+/** Ten different ids that exist: what is saved, holes filled from the default. */
+export function placesOf(ch, saved) {
+  const def = defaultPlaces(ch), out = Array(10).fill(null), used = new Set();
+  if (Array.isArray(saved)) saved.slice(0, 10).forEach((id, i) => { if (emoteById(id) && !used.has(id)) { out[i] = id; used.add(id); } });
+  const rest = [...def, ...EMOTES.map((e) => e.id)].filter((id) => !used.has(id));
+  for (let i = 0; i < 10; i++) if (!out[i]) { const k = rest.includes(def[i]) ? rest.indexOf(def[i]) : 0; out[i] = rest.splice(k, 1)[0]; for (let j = rest.length; j--;) if (rest[j] === out[i]) rest.splice(j, 1); }
+  return out;
+}

@@ -1184,6 +1184,14 @@ function warmShadows() {
   } finally { scene.fog = fog; }
 }
 
+/** Some drivers finish a program only when something is drawn with it. What asked for it (userData.draw) is in one picture that nobody sees. */
+function warmDraw() {
+  const set = G.warmupSet, hid = [];
+  if (!set || !set.children.some((o) => o.userData.draw)) return;
+  for (const o of set.children) if (o.visible && !o.userData.draw) { o.visible = false; hid.push(o); }
+  try { renderer.setRenderTarget(target); renderer.render(scene, camera); } finally { for (const o of hid) o.visible = true; }
+}
+
 /**
  * Compile every material in the scene against the real pipeline so the first visible frame does not hitch.
  * Call after the level is built (while the screen is still black). Resolves when done.
@@ -1199,6 +1207,7 @@ export async function warmup() {
     if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(scene, camera);
     else renderer.compile(scene, camera);
     warmShadows();
+    warmDraw();
   } catch (err) {
     if (G.debug) console.warn('[render] warmup', err);
   }

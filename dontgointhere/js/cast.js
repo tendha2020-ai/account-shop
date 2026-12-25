@@ -20,7 +20,7 @@
 //   actor.variant                    the CAST key in use
 //   actor.items                      named attachments: cap, glasses, glints, pen, paper, pad, rucksack, handbag, bedding …
 //   actor.inBed(bed = own, pose?)    place on a bed (number, 'bed4', anchor or Vector3) at mattress height
-//   actor.outOfBed(anchorOrPos?)     standing again (bedding hidden)
+//   actor.outOfBed(anchorOrPos?, anim?, fade?)   standing again (bedding hidden); common.js getUp() does it in full view
 //   actor.setBedPose(name)           'sleep' | 'hand_out' | 'sit_up' | 'wave' | 'read' | 'pad' | 'vent' | 'face_wall'
 //   actor.bedPose                    current name (null when not in bed)
 //   actor.headTurn                   radians; a sleeping head turned to one side (+ = to the patient's left)
@@ -1250,14 +1250,14 @@ export function spawnCast(id, variant = null, anchor = null) {
     return actor;
   };
   /** Up and about again. */
-  actor.outOfBed = (where = null) => {
+  actor.outOfBed = (where = null, anim = 'idle', fade = 0) => {
     actor.bedPose = null;
     ch.setFace(ch.baseFace, 1, 0);
     showBedding(null);
     if (items.paper) items.paper.visible = false;
     if (items.pad) items.pad.visible = false;
     actor.solid = true;
-    actor.setAnim('idle', { fade: 0 });
+    actor.setAnim(anim, { fade });
     if (where != null) actor.teleport(where); else { actor.y = 0; actor._placed = false; }
     return actor;
   };

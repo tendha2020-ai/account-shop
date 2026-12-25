@@ -60,7 +60,7 @@ function sign(step) {
   try { signature[step]?.(); } catch (err) { console.warn('[signature] ' + step, err); }
 }
 
-/** The emotes (emotes.js and what it needs: 60 KB) come when somebody can do them, behind what a night starts with. → Promise<module | null> */
+/** The emotes (emotes.js and what it needs: 80 KB) are everybody's. They come behind what a night starts with. → Promise<module | null> */
 let emotesIn = null;
 function wantEmotes() {
   if (!emotesIn) emotesIn = import('./emotes.js').then((m) => { m.initEmotes(); events.emit('emotes', {}); return m; }).catch((err) => { emotesIn = null; console.warn('[initEmotes]', err); return null; });
@@ -68,7 +68,7 @@ function wantEmotes() {
 }
 
 /** … a few seconds after you can walk: until then nobody can dance and the line has better things to do. */
-function soon() { if (!emotesIn) setTimeout(G.state === 'playing' && !G.player.frozen ? wantEmotes : soon, 4000); }
+function soon() { if (!emotesIn) { const up = G.state === 'playing' && !G.player.frozen && G.render.fx.fade < 0.3; setTimeout(up ? wantEmotes : soon, up ? 2500 : 500); } }
 
 async function boot() {
   loadSettings();
@@ -117,7 +117,7 @@ async function boot() {
     try { (await load())[fn](); } catch (err) { console.warn('[' + fn + ']', err); }
   }
   G.wantEmotes = wantEmotes;
-  events.on('night:start', ({ night } = {}) => { if (G.net?.duo || G.settings.character !== 'casey') G.assets.gate('n' + night, 60).then(soon); });
+  events.on('night:start', ({ night } = {}) => { G.assets.gate('n' + night, 60).then(soon); });
   progress(0.8, 'Reading the board');
   await nextFrame();
 

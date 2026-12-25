@@ -65,7 +65,7 @@ import { getInteractable, listInteractables, trigger } from './interact.js';
 import * as audio from './audio.js';
 import { F as NF } from './net.js';
 import * as NETM from './net.js';
-import { EMOTES } from './emotedata.js';
+import { EMOTES, tuneSeconds } from './emotedata.js';
 
 const NAME_DIST = 12;
 const NAME_NEAR = 2.2;          // m: closer than this the partner is plainly there — no label (fades in to NAME_NEAR + 0.8)
@@ -495,15 +495,25 @@ export function initRemote() {
     av.tag.material.map.needsUpdate = true;
   }
   /** A friend's emote (net.js: r.em, r.emT0), with its tune. Nothing of it is left when it ends, or when the friend is not drawn at all. */
-  const emTail = [];                       // runs that are over but still puff their props away
+  const emTail = [];                       // runs that are over but still puff their props away: one for each friend, no more
+  function leaveEmote(run) {
+    if (!run || run.done) return;
+    for (let i = emTail.length; i--;) if (emTail[i] !== run && emTail[i].character === run.character) { try { emTail[i].stop(0); if (!emTail[i].done && emTail[i].finish) emTail[i].finish(); } catch { /* gone */ } emTail.splice(i, 1); }
+    if (!emTail.includes(run)) emTail.push(run);
+  }
   function stepEmote(av, r, dt) {
     const e = r && r.em && !av.hide && av.character ? EMOTES[r.em - 1] : null;
-    if (av.run && (!e || av.run.id !== e.id || av.run.done)) { if (!av.run.done) { try { av.run.stop(r && !av.hide ? 0.25 : 0); if (!av.run.done) emTail.push(av.run); } catch (err) { console.warn('[remote] emote', err); } } av.run = null; }
+    if (av.run && av.run.done) av.run = null;
+    if (av.run && !e) { try { av.run.stop(r && !av.hide ? 0.25 : 0); leaveEmote(av.run); } catch (err) { console.warn('[remote] emote', err); } av.run = null; }
     if (!e) { av.emFail = 0; return; }
     if (!startEmote) askEmotes();
-    if (!av.run && startEmote && av.emFail !== r.em) {
+    // another one, or the same one from the top: from the pose shown now straight into the new one (startEmote hands the body over)
+    const len = tuneSeconds(e), off = av.run ? Math.abs(av.run.t0 - r.emT0) % len : 0;
+    const fresh = !av.run || av.run.id !== e.id || (av.emT !== r.emT0 && Math.min(off, len - off) > 0.25);
+    if (fresh && startEmote && av.emFail !== r.em) {
+      const old = av.run;
       try { av.run = startEmote(av.character, e.id, { t0: r.emT0, local: false }); } catch (err) { console.warn('[remote] emote', err); av.run = null; }
-      if (!av.run) av.emFail = r.em;
+      if (!av.run) { av.emFail = r.em; if (old && !old.done) { try { old.stop(0.25); leaveEmote(old); } catch { /* gone */ } } }      // (else the new one sees the old one off)
     }
     if (!av.run) return;
     if (Math.abs(av.run.t0 - r.emT0) > 0.02 && av.emT !== r.emT0) { try { av.run.retime(r.emT0); } catch { /* it keeps its own time */ } }
@@ -1098,7 +1108,7 @@ export function initRemote() {
     const dx = v.x - ex, dy = (v.y != null ? v.y : 1.2) - ey, dz = v.z - ez;
     const d = Math.hypot(dx, dy, dz);
     if (d > dist) return false;
-    if (d > 0.3) {
+    if (d > 0.3 && !(r.em && angle >= 0.8)) {                    // (asked this wide it means "would they see it": the camera of somebody who dances may look anywhere)
       const cp = Math.cos(r.pitch || 0);
       const fx = -Math.sin(r.yaw) * cp, fy = Math.sin(r.pitch || 0), fz = -Math.cos(r.yaw) * cp;
       const dot = (dx * fx + dy * fy + dz * fz) / d;

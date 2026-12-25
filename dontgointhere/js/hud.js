@@ -1203,7 +1203,7 @@ function buildHowTo() {
     [['F'], 'Torch.'],
     [['Shift'], 'Hold to run. You tire quickly.'],
     [['V'], 'See yourself, or look through your own eyes again.'],
-    [['G'], 'Emotes: then 1 to 5, or move the mouse and click. Any step ends one.'],
+    [['1', { t: 'or', s: 'to' }, '0', 'G'], 'Emotes: 1 to 0, any time. Tap G: the last one again. Hold G: all ten, let go on one. Any step ends one.'],
     [['Esc', or, 'P'], 'Pause.'],
   ], 'If the mouse cannot be captured, hold the mouse button and drag to look, or turn with the left and right arrows.');
 
@@ -1214,7 +1214,7 @@ function buildHowTo() {
     [[zone('Torch')], 'Light.'],
     [[zone('Run')], 'Hold to run. You tire quickly.'],
     [[zone('View')], 'See yourself, or look through your own eyes again.'],
-    [[zone('Emote')], 'Tap one of the five. Any step ends it.'],
+    [[zone('Emote')], 'Tap EMOTE, then one. While you dance, tap another below. Any step ends it.'],
     [[zone('Top corner')], 'Pause.'],
   ], 'Left-handed? Swap the sides in Settings.');
 
@@ -1225,7 +1225,7 @@ function buildHowTo() {
     [['Y'], 'Torch.'],
     [['LT', or, 'L3'], 'Run.'],
     [[zone('D-pad down')], 'See yourself, or look through your own eyes again.'],
-    [[zone('D-pad up')], 'Emotes: right stick to choose, A to start.'],
+    [[zone('D-pad up')], 'Emotes: hold up on the D-pad, right stick, let go. LB and RB change it.'],
     [['Start'], 'Pause.'],
   ]);
 
@@ -2152,6 +2152,7 @@ function tick() {
   }
   syncTouch();
   updateStamina(dt);
+  if (S.tut && (++tutN & 7) === 0) tutPlace();
   updateWaypoint();
   if (S.pings.length) updatePings(dt);
   if (S.roster.length) updateRoster(dt);
@@ -3520,7 +3521,7 @@ const TUTORIAL_KEYS = {
     gamepad: [['LT'], 'Hold to run. Running drains stamina.'],
   },
   'view: see yourself.': { mouse: [['V'], 'See yourself.'], gamepad: [['D-pad down'], 'See yourself.'] },
-  'emote: five moves, five tunes.': { mouse: [['G'], 'Emotes: five moves, five tunes.'], gamepad: [['D-pad up'], 'Emotes: five moves, five tunes.'] },
+  'emote: any time. every move is yours.': { mouse: [['1'], 'to', ['0'], 'or', ['G'], 'Emotes: any time. Every move is yours.'], gamepad: [['D-pad up'], 'Emotes: any time. Every move is yours.'] },
 };
 function renderTutorial(text) {
   const el = D.tutText;
@@ -3571,7 +3572,20 @@ function nextTutorial() {
   };
   item.close = () => { if (!item.timer.hold) return; cancel(item.timer); over(); };
   item.timer = after(item.seconds, over);
-  item.timer.hold = () => holdsTut() || /dg-(emoting|wheel-open)/.test(document.body.className);      // under a menu (duo pause: the night goes on) the card keeps its time for later
+  // under a menu (duo pause: the night goes on) and under the emote wheel the card keeps its time for later; an emote has its first two seconds to itself, but not in the chase
+  item.timer.hold = () => holdsTut() || document.body.classList.contains('dg-wheel-open') || (danced() < 2 && !/drains stamina/i.test(item.text));
+}
+/** For how long the player has been dancing, s; a long time when not. */
+let danceAt = -1e9, danceEnd = -1e9, tutN = 0;
+events.on('emote:start', (e) => { if (e && e.local && performance.now() / 1000 - danceEnd > 0.3) { danceAt = performance.now() / 1000; tutPlace(); } });
+events.on('emote:stop', (e) => { if (e && e.local) { danceEnd = performance.now() / 1000; danceAt = -1e9; tutPlace(); } });
+function danced() { return performance.now() / 1000 - danceAt; }
+/** While you dance a card stands under the objective (emotes.css): where that ends. A card that has to wait is not shown yet. */
+function tutPlace() {
+  if (!R || !D.tut) return;
+  const b = D.tl.getBoundingClientRect();
+  D.tut.style.setProperty('--tut-y', Math.round(b.bottom + 12) + 'px');
+  D.tut.classList.toggle('is-waiting', !!S.tut && !!S.tut.timer && !!S.tut.timer.hold && !holdsTut() && S.tut.timer.hold());
 }
 /** What this card says has just been done: away with it. */
 function tutorialDone(text) {

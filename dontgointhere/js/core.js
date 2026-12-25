@@ -53,6 +53,9 @@ const DEFAULT_SETTINGS = {
   characterAsked: false, // the chooser has been shown once after "Clock in"
   thirdPerson: false,  // see yourself (view.js)
   toldView: false, toldEmote: false, // the two small cards of wheel.js have been shown (or were not needed)
+  toldAny: false,      // … and the one that says: any time, all of them
+  emotePlaces: {},     // { casey: [10 emote ids], … } what lies on 1 to 0, where the player changed it (emotedata.js placesOf repairs it)
+  emoteLast: {},       // { casey: id, … } what a tap on G does again
 };
 
 export const G = {
@@ -118,6 +121,7 @@ export function loadSettings() {
   if (saved && typeof saved === 'object') {
     for (const k of Object.keys(DEFAULT_SETTINGS)) {
       if (typeof saved[k] === typeof DEFAULT_SETTINGS[k]) G.settings[k] = saved[k];
+      if (typeof DEFAULT_SETTINGS[k] === 'object') G.settings[k] = saved[k] && typeof saved[k] === 'object' && !Array.isArray(saved[k]) ? { ...saved[k] } : {};
     }
   }
   return G.settings;

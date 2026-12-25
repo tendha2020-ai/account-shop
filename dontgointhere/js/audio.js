@@ -38,6 +38,10 @@
 //   duck(amount 0..1, seconds = 1)   the silence bubble: closes moods, weather, far events and background loops
 //   muteAll(seconds = 3) → Promise   every bus to zero, then back
 //   setMuffle(amount 0..1, seconds)  global low-pass over the world (sedation, hiding)
+//   giving() → 0 | 1 | 2             somebody speaks: nobody | close by or on a wire | far off, behind glass or a mask (what gives way, GIVE)
+//   cueOn() → bool                   a set piece of the score is playing (cue)
+//   onGive(fn)                       fn() at once when giving() or cueOn() changes (tunes.js)
+//   afterCurtain('n1') → Promise     when that night can be seen: what it does not need to begin waits for this
 //   stopAll(fade = 0.5)              one-shots, loops, voice, heartbeat, dread, weather off; duck open; ambience → silence
 //   suspend() / resume()             pause / tab hidden (UI sounds still play while suspended)
 //   SOUND_NAMES, LOOP_NAMES, AMBIENCE_MOODS, audioDebug(), renderOffline(name, opts), createEngine(ctx)
@@ -2948,6 +2952,31 @@ function fetchNow(it) {
   if (it.state === 'idle' || (it.state === 'failed' && realNow() - it.asked > 20)) loadSample(it, null, 4).then((ok) => { if (ok) wake(it); });
 }
 
+/**
+ * The line belongs to what a night cannot start without: other files are asked for when its picture is up (or after 45 s). Whatever is wanted
+ * earlier comes at once (fetchNow). Phones only: on a big screen the surfaces would take the free line, and they are heavier than all sounds.
+ * afterCurtain('n1'): waits while Night 1 is dark, and for nothing if that is not the night on.
+ * 'core': while any night is dark. 'any': on the title as well, till there is a night to be seen.
+ */
+export function afterCurtain(group) {
+  const all = group === 'any' || group === 'core', night = +String(group).slice(1);
+  const wait = () => (G.state === 'playing' ? (all || G.night === night) && !!G.render && G.render.fx.fade > 0.3 : group === 'any' && (G.state === 'menu' || G.state === 'boot'));
+  if (!isLow() || !wait()) return Promise.resolve();
+  let n = 0;
+  return new Promise((res) => { const id = setInterval(() => { if (!wait() || (G.state === 'playing' && ++n > 225)) { clearInterval(id); res(); } }, 200); });
+}
+/** get(item) for a whole list; on phones four at a time, each behind the curtain: what was begun on the title stops when a night is chosen. */
+export function behindCurtain(group, list, get) {
+  if (!isLow()) return Promise.all(list.map(get));
+  let i = 0;
+  const lane = async () => { for (;;) { if (i >= list.length) return; await afterCurtain(group); if (i < list.length) await get(list[i++]); } };
+  return Promise.all([lane(), lane(), lane(), lane()]);
+}
+// Of the sounds any night can use, a phone fetches these ahead of the first picture, and what the night waits for; the rest when it can be
+// seen, his own before all others. (Nobody hears him in the first seconds, and whatever is played before it is here comes at once.)
+const EARLY = new Set(['ui_click', 'ui_hover', 'click', 'light_tick', 'elevator_ding', 'elevator_door']);
+const HIS = new Set(['hum_waltz', 'wheel_loaded', 'wheel_empty', 'wheel_squeak', 'keys_gideon']);
+
 function registerSounds() {
   const A_ = G.assets;
   if (!A_ || !A_.provide) return false;
@@ -2955,7 +2984,15 @@ function registerSounds() {
   for (const it of bank.values()) for (const g of it.groups) if (g !== 'title') groups.add(g);
   for (const g of groups) {
     const mine = [...bank.values()].filter((it) => it.groups.includes(g));
-    const all = (crit) => (load) => { held.add(g); return Promise.all(mine.filter((it) => !!it.crit === crit).map((it) => loadSample(it, load, crit ? 3 : it.family === 'music' ? 1.2 : 1.8))); };
+    const all = (crit) => async (load) => {
+      held.add(g);
+      const get = (it) => (held.has(g) ? loadSample(it, load, it.crit ? 3 : it.family === 'music' ? 1.2 : 1.8) : null);
+      const lean = isLow() && g === 'core', first = (it) => !!it.crit && !(lean && HIS.has(it.name));
+      if (crit) return Promise.all(mine.filter(first).map(get));
+      const rest = mine.filter((it) => !first(it)), early = lean ? rest.filter((it) => EARLY.has(it.name)) : [];
+      await Promise.all(early.map(get));
+      return behindCurtain(lean ? 'any' : g, rest.filter((it) => !early.includes(it)).sort((a, b) => (b.crit || 0) - (a.crit || 0)), get);
+    };
     if (mine.some((it) => it.crit)) A_.provide(g, 'sounds first', all(true), { critical: true });
     A_.provide(g, 'sounds', all(false));
   }
@@ -4047,7 +4084,13 @@ export function playLoopBuffer(buffer, it, { pos = null, phase = () => 0, volume
   p.onDone = () => { heed(false); guests.delete(v); };
   return {
     t0: p.t0, phase: at, dead: () => p.dead, time: () => E.ctx.currentTime, heard: () => (E.ctx.state === 'running' ? E.ctx.currentTime - late : null),
-    level(x, ramp) { if (p.dead) return; const t = E.ctx.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(x * it.gain, t, Math.max(0.005, ramp / 4)); heed(x > 0); },
+    level(x, ramp) {
+      if (p.dead) return;
+      const t = E.ctx.currentTime;
+      g.cancelScheduledValues(t); g.setTargetAtTime(x * it.gain, t, Math.max(0.005, ramp / 4));
+      if (!(x > 0)) g.setValueAtTime(0, t + Math.max(0.02, ramp));               // … and nothing means nothing, by then
+      heed(x > 0);
+    },
     setRate(a, b, t, ramp) { const r = s.playbackRate; r.cancelScheduledValues(t); r.setValueAtTime(a, t); r.linearRampToValueAtTime(b, t + ramp); },
     setPos(q) { if (v.pos) { v.pos.x = q.x; v.pos.z = q.z; if (typeof q.y === 'number') v.pos.y = q.y; } },
     stop(f) { if (!p.dead) { heed(false); fadeKill(E, v, f); } },
@@ -4523,12 +4566,19 @@ function speechOn(E, on, faint) {
   const k = !E.talk ? 0 : E.faint ? 2 : 1;
   if (k === (E.give || 0)) return;
   E.give = k;
+  if (E === A) gaveWay();
   const now = E.ctx.currentTime;
   for (const row of GIVE) {                                        // 120 ms in, 600 ms out; your own pulse takes a second to come back
     const n = E[row[0]];
     n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(k ? dbGain(row[k]) : 1, now, k ? 0.04 : row[0] === 'body' ? 0.35 : 0.2);
   }
 }
+
+let gaveWay = noop;
+/** Who speaks, as far as the others have to give way: 0 nobody, 1 a voice close by or on a wire, 2 a faint one. */
+export const giving = () => (A && A.give) || 0;
+/** fn() is called at once whenever giving() or cueOn() changes. One listener: tunes.js. */
+export function onGive(fn) { gaveWay = typeof fn === 'function' ? fn : noop; }
 
 // What stands between the mouth and your ear. faint: the rest gives way further (GIVE); chase: he calls out over your running.
 const SPEECH = {
@@ -4675,6 +4725,8 @@ function stepNow(who, o) {
 /* ---- the score's set pieces ---- */
 
 const live = new Set();                         // cues that are playing (or waiting for the first gesture)
+/** A set piece of the score can be heard. */
+export function cueOn() { for (const c of live) if (c.v && !c.stopped) return true; return false; }
 /**
  * A piece of the score, or any recording, outside the world: { volume = 1, fade = 0 s (in) } → { stop(fade = 0), done }.
  * title, chase_a, chase_b loop. stop(0) cuts dead. Unknown or not loaded: silent, `done` resolves (a loop waits for its file).
@@ -4685,7 +4737,7 @@ export function cue(name, opts = {}) {
   let over;
   const done = new Promise((res) => { over = res; });
   const c = { name, stopped: false, v: null, loop: !!(it && it.loop) };
-  const end = () => { if (c.over) return; c.over = true; live.delete(c); if (c.counted && A) { c.counted = false; A.moods.real.cues--; } over(); };
+  const end = () => { if (c.over) return; c.over = true; live.delete(c); if (c.counted && A) { c.counted = false; A.moods.real.cues--; } if (c.v) gaveWay(); over(); };
   const api = { done, stop(f = 0) {
     if (c.stopped) return;
     c.stopped = true;
@@ -4707,7 +4759,7 @@ export function cue(name, opts = {}) {
     p.onDone = end;
     if (!it.loop) p.finish(d + 0.05);
     c.v = { p, g };
-    c.counted = true; E.moods.real.cues++;
+    c.counted = true; E.moods.real.cues++; gaveWay();
     if (HARD.has(name)) dip(E, 0.5, 0.5);
   };
   live.add(c);

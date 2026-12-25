@@ -12,7 +12,8 @@
 //   spawn(id, characterSpec | character, anchorOrPos) → actor      get(id)   remove(id)   all()   clear()
 //   update(dt)                       once per frame, after player.update
 //   chaser() → actor | null          the actor whose chase brain is running
-//   threat(out?) → { dir: 'left'|'right'|'behind'|'ahead'|null, strength 0..1, dist }   for hud.setThreat
+//   threat() → { d, state } | null   can he see you, or is he after you: he pursues, or he is within 14 m with nothing between
+//   threat(out) → { dir: 'left'|'right'|'behind'|'ahead'|null, strength 0..1, dist }   for hud.setThreat
 //   occlusion = true                 skip posing / drawing actors that are wholly behind walls
 //
 // actor
@@ -94,7 +95,7 @@ const GAITS = { walk: 1, run: 1, creep: 1, push: 1, carry: 1, drag: 1 };
 const YIELD_ANIMS = { idle: 1, still: 1, stand_stare: 1, wave: 1, beckon: 1, point: 1, head_tilt: 1, phone: 1, twitch: 1, reach: 1 };
 const WHEEL_NOMINAL = 1.1;    // m/s at which the wheel loops squeak at their written period
 
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _ax = new THREE.Vector3(1, 0, 0);
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q = new THREE.Quaternion(), _ax = new THREE.Vector3(1, 0, 0);
 const _mv = { x: 0, z: 0, hit: false, hitBox: null };
 const _pt = { x: 0, z: 0, yaw: undefined };
 const warned = new Set();
@@ -236,7 +237,7 @@ function doorPassable(e) {
 /* ---------------------------------------------------------------- trackers */
 
 function makeTracker() {
-  return { init: false, x: 0, z: 0, vx: 0, vz: 0, speed: 0, moving: false, stillT: 0, moveT: 0, trail: [], head: 0, count: 0 };
+  return { init: false, noise: false, x: 0, z: 0, vx: 0, vz: 0, speed: 0, moving: false, stillT: 0, moveT: 0, trail: [], head: 0, count: 0 };
 }
 const TRAIL_MAX = 72, TRAIL_STEP = 0.35;
 function trackerReset(T, x, z) {
@@ -298,7 +299,7 @@ export function initActors() {
   const LT = PT;                          // the local player's own tracker
   let now = 0;
   let playerHiddenWas = false;
-  let cullT = 0;
+  let cullT = 0, cullX = 0, cullZ = 0;
   const player = { x: 0, z: 0, yaw: 0, has: false, hidden: false, torch: false };
   const eyePoint = new THREE.Vector3();
   const tb = { x: 0, z: 0, dx: 0, dz: 0 };
@@ -311,6 +312,7 @@ export function initActors() {
     player.x = p.pos.x; player.z = p.pos.z; player.yaw = p.yaw || 0;
     player.hidden = !!p.hidden; player.torch = !!p.flashlight;
     trackerUpdate(PT, player.x, player.z, dt);
+    PT.noise = !!(G.emotes && G.emotes.self && G.emotes.noise);
     if (G.view) G.view.eye(eyePoint, null);
     else if (G.camera && G.camera.isObject3D) G.camera.getWorldPosition(eyePoint);
     else eyePoint.set(player.x, (p.pos.y || 0) + 1.62, player.z);
@@ -322,6 +324,7 @@ export function initActors() {
   const MAX_REMOTES = 3;
   const remotes = [];                     // the live remote targets this frame, slot order: { x, z, yaw, has, hidden, torch, id, T, hidWas }
   const remoteById = new Map();           // id → target (its tracker survives a frame without samples)
+  const danger = { d: 0, state: null, on: false, at: -1 };      // threat(): asked by several in one step, worked out once
   const localP = { x: 0, z: 0, yaw: 0, has: false, hidden: false, torch: false };
   let targetRemote = null;                // the remote target a brain is running against right now (null = the local player)
   const realNow = () => performance.now() / 1000;
@@ -342,6 +345,7 @@ export function initActors() {
         if (!t) { t = { x: 0, z: 0, yaw: 0, has: true, hidden: false, torch: false, id, T: makeTracker(), hidWas: false, seen: 0 }; remoteById.set(id, t); }
         t.x = r.pos.x; t.z = r.pos.z; t.yaw = r.yaw || 0; t.hidden = !!r.hidden; t.torch = !!r.torch; t.has = true; t.seen = now;
         trackerUpdate(t.T, t.x, t.z, dt);
+        t.T.noise = r.em > 0;
         remotes.push(t);
       }
     }
@@ -487,6 +491,7 @@ export function initActors() {
   /** Can the player's camera plausibly see the point (in front, not behind a wall, within fog range)? */
   function playerSees(x, z, maxDist = 42) {
     if (!player.has) return false;
+    if (G.view && G.view.away && G.view.cameraSees && G.view.cameraSees(_v3.set(x, 1.2, z), maxDist)) return true;      // (the camera is not in your head: its picture counts, too)
     const cx = eyePoint.x, cz = eyePoint.z;
     const dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz);
     if (d > maxDist) return false;
@@ -1442,8 +1447,8 @@ export function initActors() {
 
     a.stride = clamp(1 + (a.speed - 1.5) * 0.17, 1, 1.32);
 
-    // hearing (off by default): a running player close by gives the spot away
-    if (o.hearing > 0 && player.has && !player.hidden && dist < o.hearing && PT.speed > 3.2) {
+    // hearing (off by default): a player close by who runs, or dances to a tune, gives the spot away
+    if (o.hearing > 0 && player.has && !player.hidden && dist < o.hearing && (PT.speed > 3.2 || PT.noise)) {
       c.lx = player.x; c.lz = player.z; c.known = true;
       if (c.state !== 'investigate' || c.arrived) setChaseState(a, c, 'investigate');
     }
@@ -1849,8 +1854,21 @@ export function initActors() {
       a._net = null; a._netState = null; a._netBlock = realNow() + seconds;
       return true;
     },
-    /** Where the chaser is relative to the view, for the screen-edge pulse (strength rises inside 20 m). */
-    threat(out = { dir: null, strength: 0, dist: Infinity }) {
+    /**
+     * Without an argument: is he after you, or could he be in a moment? { d, state } (one shared object) or null.
+     * With one: where the chaser is relative to the view, for the screen-edge pulse (strength rises inside 20 m).
+     */
+    threat(out) {
+      if (!out) {
+        if (danger.at === now) return danger.on ? danger : null;
+        danger.at = now; danger.on = false;
+        const a = actors.chaser(), p = G.player;
+        if (!a || !p || !p.pos) return null;
+        danger.state = (a._chase && !(a._net && G.net && G.net.isGuest) ? a._chase.state : a._net && a._net.state) || null;
+        danger.d = Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z);
+        danger.on = danger.state === 'pursue' || (a.visible && danger.d < 14 && sightClear(a.pos.x, a.pos.z, p.pos.x, p.pos.z));
+        return danger.on ? danger : null;
+      }
       out.dir = null; out.strength = 0; out.dist = Infinity;
       const a = actors.chaser();
       if (!a || !player.has) return out;
@@ -1880,7 +1898,8 @@ export function initActors() {
       for (const t of remotes) t.hidWas = t.hidden;
       if (G.net && G.net.isHost && anyRemote()) netBroadcast(dt);
       cullT -= dt;
-      if (cullT <= 0) { cullT = 0.2; updateCulling(); }
+      const cp = G.camera && G.camera.position, cut = !!cp && Math.hypot(cp.x - cullX, cp.z - cullZ) > 1.2;      // the camera has jumped: whoever is there is there at once
+      if (cullT <= 0 || cut) { cullT = 0.2; if (cp) { cullX = cp.x; cullZ = cp.z; } updateCulling(); }
     },
   };
   G.actors = actors;

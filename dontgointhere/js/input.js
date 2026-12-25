@@ -4,13 +4,15 @@
 // next frame and cleared by endFrame(). Polled devices (gamepad) are sampled in endFrame()
 // for the same reason. Nothing here runs until initInput() is called.
 //
-// EXPORTS (contract): initInput, input, consumeLook, pressed, held, endFrame, requestLock, releaseLock,
+// EXPORTS (contract): initInput, input, consumeLook, pressed, held, released, heldFor, endFrame, requestLock, releaseLock,
 //   setEnabled, setInteractLabel, setTouchVisible, vibrate, setRunToggle.
 // Extras: setBlocked(key, on) / isBlocked()   modal overlays (HUD notes, terminal) hold input off without touching
 //                                             what the game asked for with setEnabled
 //         setInteractHold(v | null)           fills the ring on the touch interact button (hold interactions)
 //         setTouchLayout('full' | 'look')     'look': no stick, no buttons, the whole screen drags the view (Bed 9)
 //         setTouchButton, updateInput, disposeInput, TUNING
+// The emotes: digits 1-0 go to G.wheel.digit() at any time in play; while the wheel is open (input.grab) the mouse, the right
+// stick, Esc, Tab, the mouse wheel, E / click / A and X go to it.
 // Events: 'inputmode' { mode }, 'pointerlock' { locked, denied, byUser } (byUser: the player pressed Esc / the
 //         browser took the lock away — not a releaseLock() call).
 
@@ -72,7 +74,9 @@ const disposers = [];
 
 const keys = new Set();        // KeyboardEvent.code currently down
 const edge = { interact: false, flashlight: false, pause: false, crouch: false, run: false, view: false, emote: false };
+const upEdge = { interact: false, flashlight: false, pause: false, crouch: false, run: false, view: false, emote: false };
 const mask = { interact: 0, flashlight: 0, pause: 0, crouch: 0, run: 0, view: 0, emote: 0 };   // which sources hold it
+const downAt = { interact: 0, flashlight: 0, pause: 0, crouch: 0, run: 0, view: 0, emote: 0 }, heldMs = { ...downAt };
 const warned = new Set();
 
 let lookX = 0, lookY = 0;
@@ -82,6 +86,7 @@ let turnVel = 0;               // eased −1..1 for arrow-key turning
 let lastPauseAt = -1e9;
 let lastTouchAt = -1e9;        // to ignore the mouse events browsers synthesise after a tap
 let frameNo = 0;
+let lastTurnAt = -1e9;         // the mouse wheel turns the emote wheel over once a push, not once a notch
 
 // pointer lock
 let lockPending = null;
@@ -131,9 +136,10 @@ export const input = {
   set enabled(v) { setEnabled(v); },
   /** Extra, read-only: true while the touch RUN button is a toggle (setRunToggle). */
   get runToggle() { return runToggleMode; },
-  /** Extra: a function (dx, dy) that takes the look instead of the player's head (view.js orbit, wheel.js); null = normal. */
+  /** Extra: a function (dx, dy) that takes the look instead of the player's head (view.js orbit); null = normal. */
   lookTo: null,
-  /** Extra: { pick(n | null), close() } while the emote wheel is open: digits, click / A and Esc go to it (wheel.js). */
+  /** Extra, while the emote wheel is open (wheel.js): { pick(null) click / E / A, close() Esc / B / a tap beside, turn() Tab / mouse wheel,
+   *  keep() X, step(d) left and right arrow, move(dx, dy) the mouse, stick(x, y) the right stick, up() the emote key let go }. */
   grab: null,
 };
 
@@ -163,20 +169,28 @@ function knownAction(action) {
 }
 
 /** A source starts or stops holding an action; a fresh start while enabled is an edge. */
+/** When it really happened: on a slow machine the handler can run a quarter of a second later, and a tap would count as held. */
+function when(e) { const n = now(), t = e && e.timeStamp; return t > 0 && t <= n && n - t < 3000 ? t : n; }
 function setHeld(action, src, down, e) {
   if (down && input.grab && enabledFlag && fresh(e)) {
-    if (action === 'interact') { input.grab.pick(null); return; }
-    if (action === 'pause' && src === SRC_KEY) { input.grab.close(); lastPauseAt = now(); return; }
+    if (action === 'interact') { if (src !== SRC_TOUCH) { input.grab.pick(null); return; } input.grab.close(); }
+    if ((action === 'pause' && src === SRC_KEY) || (action === 'crouch' && src === SRC_PAD)) { input.grab.close(); lastPauseAt = now(); return; }
   }
   const m = mask[action];
   if (down) {
     if (m & src) return;
     mask[action] = m | src;
+    if (!m) downAt[action] = when(e);
     if (enabledFlag && fresh(e)) {
       if (action === 'pause') pressPause(); else edge[action] = true;
     }
   } else {
     mask[action] = m & ~src;
+    if (m && !mask[action]) {
+      heldMs[action] = Math.max(0, when(e) - downAt[action]);
+      if (enabledFlag) upEdge[action] = true;
+      if (action === 'emote' && input.grab && input.grab.up) input.grab.up();       // (what the mouse does after this counts no more)
+    }
   }
 }
 
@@ -218,7 +232,7 @@ function recompute() {
 }
 
 function clearEdges() {
-  for (let i = 0; i < ACTIONS.length; i++) edge[ACTIONS[i]] = false;
+  for (let i = 0; i < ACTIONS.length; i++) edge[ACTIONS[i]] = upEdge[ACTIONS[i]] = false;
 }
 
 function applyEnabled(on) {
@@ -257,7 +271,7 @@ function isUiTarget(el) {
 function codeOf(e) {
   if (e.code) return e.code === 'NumpadEnter' ? 'Enter' : e.code;
   const k = typeof e.key === 'string' ? e.key.toLowerCase() : '';
-  return KEY_FALLBACK[k] || '';
+  return KEY_FALLBACK[k] || (/^[0-9]$/.test(k) ? 'Digit' + k : '');
 }
 
 function anyKeyFor(action) {
@@ -269,7 +283,19 @@ function onKeyDown(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (isEditable(e.target)) return;
   const code = codeOf(e);
-  if (input.grab && enabledFlag && !e.repeat && /^(Digit|Numpad)[1-9]$/.test(code)) { input.grab.pick(+code.slice(-1)); return; }
+  const dg = /^(?:Digit|Numpad)([0-9])$/.exec(code);
+  if (dg) {                                                          // the ten places of the emotes: any time in play, no paper and no menu open
+    if (e.repeat || !enabledFlag || G.state !== 'playing' || !G.wheel || (G.hud && G.hud.isModalOpen && G.hud.isModalOpen())) return;
+    setMode('mouse');
+    G.wheel.digit(+dg[1] || 10);
+    return;
+  }
+  if (input.grab && enabledFlag) {
+    const g = input.grab;
+    if (code === 'Tab') { e.preventDefault(); if (!e.repeat) g.turn(); return; }
+    if (code === 'Enter') { if (!e.repeat) g.pick(null); return; }
+    if (code === 'ArrowLeft' || code === 'ArrowRight') { e.preventDefault(); g.step(code === 'ArrowLeft' ? -1 : 1); return; }
+  }
   if (!GAME_KEYS.has(code)) return;
   if (enabledFlag && code.startsWith('Arrow')) e.preventDefault();   // never scroll the page
   if (e.repeat || keys.has(code)) return;
@@ -286,7 +312,7 @@ function onKeyUp(e) {
   // Releasing one Shift while the other was down is reported inconsistently across platforms.
   if (e.key === 'Shift' && !e.shiftKey) { keys.delete('ShiftLeft'); keys.delete('ShiftRight'); }
   const action = KEY_ACTION[code];
-  if (action && !anyKeyFor(action)) setHeld(action, SRC_KEY, false);
+  if (action && !anyKeyFor(action)) setHeld(action, SRC_KEY, false, e);
   recompute();
 }
 
@@ -320,6 +346,7 @@ function onMouseDown(e) {
   // Anything that is not a UI control counts as "the view" (HUD overlays sit on top of the canvas).
   if (!enabledFlag || isUiTarget(e.target)) return;
   if (e.button !== 0 && e.button !== 2) return;
+  if (input.grab) { input.grab.close(); return; }                    // a click beside the emote wheel
   // Take the lock with this click if we can. The click that takes it is never an interact.
   let mayClick = true;
   if (e.button === 0 && G.state === 'playing' && lockSupported() && !lockDenied) {
@@ -342,6 +369,8 @@ function onMouseMove(e) {
     const mx = e.movementX || 0, my = e.movementY || 0;
     // Chrome occasionally reports one absurd delta when the lock engages or the window regains focus.
     if (!enabledFlag || mx > 600 || mx < -600 || my > 600 || my < -600) return;
+    if (!input.grab && (mask.emote & SRC_KEY) && now() - downAt.emote >= 220 && G.wheel && G.wheel.flick) G.wheel.flick();
+    if (input.grab) { if (input.mode !== 'mouse') setMode('mouse'); input.grab.move(mx, my); return; }
     lookX += mx;
     lookY += my;
     if (input.mode !== 'mouse') setMode('mouse');
@@ -369,6 +398,14 @@ function endDrag(allowClick, e) {
     if (input.grab) input.grab.pick(null); else edge.interact = true;
   }
   updateCursor();
+}
+
+/** The mouse wheel turns the emote wheel over: the ten, and all of them. */
+function onWheel(e) {
+  if (!input.grab || !enabledFlag || Math.abs(e.deltaY) < 2) return;
+  const t = now(), first = t - lastTurnAt > 220;
+  lastTurnAt = t;
+  if (first) input.grab.turn();
 }
 
 function onMouseUp(e) {
@@ -741,7 +778,7 @@ function releaseTouch(rec, silent) {
   if (rec.kind === 'btn') {
     const b = els.btn[rec.name];
     if (b) b.classList.remove('is-down');
-    if (rec.name in mask) mask[rec.name] &= ~SRC_TOUCH;
+    if (rec.name in mask) setHeld(rec.name, SRC_TOUCH, false);
     if (rec.name === 'run' && !runToggleMode && b) b.classList.remove('is-on');
   } else if (rec.kind === 'stick') {
     stick.id = null; stick.x = 0; stick.y = 0; stick.run = false;
@@ -882,6 +919,7 @@ function samplePad() {
   } else {
     pad.rx = 0; pad.ry = 0;
   }
+  if (input.grab && enabledFlag) { input.grab.stick(rx, ry); pad.rx = 0; pad.ry = 0; }        // (the wheel is open: the head stays still)
 
   const b = gp.buttons;
   let bits = 0;
@@ -892,7 +930,10 @@ function samplePad() {
   if (down(b[10])) bits |= 16;        // L3     run (latched)
   if (b[6] && (b[6].pressed || b[6].value > 0.35)) bits |= 32;   // LT run (held)
   if (down(b[13])) bits |= 64;        // D-pad down  view
-  if (down(b[12])) bits |= 128;       // D-pad up    emote wheel
+  if (down(b[12])) bits |= 128;       // D-pad up    the last emote again; held: the wheel
+  if (down(b[4])) bits |= 256;        // LB     the emote before
+  if (down(b[5])) bits |= 512;        // RB     the next one
+  if (down(b[2])) bits |= 1024;       // X      on the wheel: all of them; there: keep this one
   const changed = bits ^ pad.prev;
   if (changed) {
     if (changed & 1) setHeld('interact', SRC_PAD, (bits & 1) !== 0);
@@ -903,6 +944,11 @@ function samplePad() {
     if (changed & 32) setHeld('run', SRC_PAD, (bits & 32) !== 0);
     if (changed & 64) setHeld('view', SRC_PAD, (bits & 64) !== 0);
     if (changed & 128) setHeld('emote', SRC_PAD, (bits & 128) !== 0);
+    if (enabledFlag && G.wheel) {
+      if (changed & bits & 256) G.wheel.step(-1);
+      if (changed & bits & 512) G.wheel.step(1);
+      if ((changed & bits & 1024) && input.grab) input.grab.keep();
+    }
     pad.prev = bits;
   }
   if (bits) active = true;
@@ -929,7 +975,7 @@ function integrateLook() {
   if (!(dt > 0)) return;
   if (dt > 0.1) dt = 0.1;
   if (!enabledFlag) { turnVel = 0; return; }
-  const dir = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
+  const dir = input.grab ? 0 : (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
   if (dir === 0) {
     turnVel = 0;
   } else {
@@ -967,6 +1013,17 @@ export function held(action) {
   if (!knownAction(action) || !enabledFlag) return false;
   if (action === 'run') return input.run;
   return mask[action] !== 0;
+}
+
+/** Edge: true during the one frame after the action was let go (all of its keys and buttons). */
+export function released(action) {
+  return knownAction(action) && enabledFlag && upEdge[action];
+}
+
+/** Extra: how long it has been held, or was held the last time, in seconds; by the time of the events, not of the frames. */
+export function heldFor(action) {
+  if (!knownAction(action)) return 0;
+  return (mask[action] ? now() - downAt[action] : heldMs[action]) / 1000;
 }
 
 /** Clears the edges and samples polled devices for the next frame. main.js calls it last each frame. */
@@ -1158,6 +1215,7 @@ export function initInput(canvas, touchRoot) {
   listen(window, 'mousedown', onMouseDown);
   listen(window, 'mousemove', onMouseMove);
   listen(window, 'mouseup', onMouseUp);
+  listen(window, 'wheel', onWheel, { passive: true });
   listen(canvasEl, 'contextmenu', prevent);
   listen(document, 'pointerlockchange', onLockChange);
 

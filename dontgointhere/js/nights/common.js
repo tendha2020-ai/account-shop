@@ -53,8 +53,8 @@
 //   the N2–N4 window (two-step prompt, 1.5 s holds, the early ending).
 // ============================================================================================================
 
-import { cue, key, sound } from './stage.js';
-import { THREE, G, events, clamp } from '../core.js';
+import { cue, fx, key, over, sound } from './stage.js';
+import { THREE, G, events, clamp, angleDelta } from '../core.js';
 import * as TEXT from '../text.js';
 import { BEDS } from '../leveldata.js';
 
@@ -373,6 +373,49 @@ export async function approach(ctx, actor, dist = 2.4, timeout = 7) {
   ctx.onCleanup(stop);
   await ctx.until(() => actor.distToPlayer() < dist + 0.6, timeout);
   stop();
+}
+
+/* ---- nobody jumps or vanishes in the picture (the emote camera sees behind you, and a dance can last) ---- */
+
+/** From one place and pose to another in a moment: (x, z, yaw, y) slide while the body changes. */
+async function shift(ctx, a, to, anim, seconds) {
+  const x = a.pos.x, z = a.pos.z, y = a.y, yaw = a.yaw, dy = angleDelta(yaw, to.yaw);
+  a.setAnim(anim, { fade: seconds });
+  await over(ctx, seconds, (k) => { const e = k * k * (3 - 2 * k); a.place({ x: x + (to.x - x) * e, z: z + (to.z - z) * e }, { yaw: yaw + dy * e, y: y + (to.y - y) * e }); });
+}
+/** Turn round and sit down: `where` is the seat. */
+export async function sitDown(ctx, a, where, { yaw, y = 0, seconds = 0.7 } = {}) {
+  const s = ctx.stand(where), to = { x: s.x, z: s.z, yaw: yaw ?? s.yaw ?? a.yaw, y };
+  if (!ctx.skipping) await ctx.wait(a.face(to.yaw, 0.6), 2);
+  await shift(ctx, a, to, 'sit', seconds);
+}
+/** Out of a bed whose head is at the wall, with somebody watching: up on the edge, then on her feet beside it. */
+export async function getUp(ctx, a, bed) {
+  const b = BEDS[bed], s = ctx.stand('bed' + bed + '_side');
+  const from = { x: a.pos.x, z: a.pos.z, yaw: a.yaw, y: a.y };
+  a.outOfBed(null, 'sit', 1.1);
+  a.place(from, { yaw: from.yaw, y: from.y });
+  await shift(ctx, a, { x: b.x + 0.42, z: b.z + 0.25, yaw: E, y: 0.14 }, 'sit', 1.1);
+  await ctx.sleep(0.3);
+  await shift(ctx, a, { x: s.x, z: s.z, yaw: E, y: 0 }, 'idle', 0.7);
+  a.teleport({ x: s.x, z: s.z }, E);
+}
+/** He leaves the ward, but never while somebody looks: whoever keeps him in view sees him walk on, by the south corridor and back, until he is out of it. */
+export async function walkOff(ctx, a, { speed = 1, anim, seen } = {}) {
+  const here = () => ctx.cast[a.id] === a, at = new THREE.Vector3(), ring = ['sl_s', 's_store', 's_day', 'wl_s'];
+  const inView = seen || (() => ctx.player.canSee(at.set(a.pos.x, 1.4, a.pos.z), 60));
+  let t = 0, i = a.pos.x > 28 ? 0 : 3, d = i ? -1 : 1;
+  const gone = () => { t = !here() || fx.fade > 0.98 ? 1 : inView() ? 0 : t + G.dt; return t > 0.4; };
+  let ok = await ctx.until(gone, 3);
+  while (!ok && !ctx.skipping) {
+    i += d; if (i === 0 || i === 3) d = -d;
+    let there = false;
+    ctx.wait(a.goTo(ring[i], anim ? { speed, anim } : { speed })).then(() => { there = true; });
+    await ctx.until(() => gone() || there);
+    ok = t > 0.4;
+    if (!ok) await ctx.sleep(0.5);
+  }
+  if (here()) ctx.despawn(a.id);
 }
 
 /* ============================================================================================================

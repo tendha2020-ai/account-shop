@@ -18,7 +18,7 @@ import { THREE, G } from '../core.js';
 import * as TEXT from '../text.js';
 import { makeHeldItem } from '../characters.js';
 import { BEDS } from '../leveldata.js';
-import { ritual, SPOTS, daniTo, okoroWrites, trayWaits } from './common.js';
+import { ritual, SPOTS, daniTo, okoroWrites, trayWaits, sitDown, walkOff } from './common.js';
 import { act, cue, face, handTo, headOf, holdBeat, holdView, inHand, key, narrow, over, palm, prop, sound, fromHerPocket, reduceMotion } from './stage.js';
 
 const { OBJ, PROMPTS, LOOKS } = TEXT;
@@ -433,8 +433,7 @@ export async function run(ctx) {
       await ctx.sleep(0.3);
     }
     slipperAway();
-    dani.place('rel_dani_seat', { yaw: N, y: 0 });
-    dani.setAnim('sit', { fade: 0.4 });
+    await sitDown(ctx, dani, 'rel_dani_seat', { yaw: N });
     dani.solid = false;
     dani.autoLook = true;
     dani.lookAt('player');
@@ -564,7 +563,7 @@ async function relatives(ctx, dani, EC) {
     passing.then(() => { wheel.stop(0.4); hum.stop(0.4); });
   }
   await passing;
-  if (g) { g.hum(false); ctx.until(() => !seen(ctx, g.pos.x, g.pos.z, 1.4), 20).then(() => { if (ctx.cast.gideon === g) ctx.despawn('gideon'); if (EC) EC.chair.visible = false; }); }
+  if (g) { g.hum(false); walkOff(ctx, g, { anim: 'push', speed: 1.35, seen: () => seen(ctx, g.pos.x, g.pos.z, 1.4) }).then(() => { if (EC) EC.chair.visible = false; }); }
   ctx.bubble(null);
   sound(ctx, ['breath_out', 'breath_out_dani', 'sigh'], { pos: headOf(dani), volume: 0.7 });
   dani.lookAt('player'); dani.autoLook = true;
@@ -625,8 +624,7 @@ async function tableauLeaves(ctx, T) {
   await ctx.walk(g, 'sl_n', { anim: 'push', speed: 0.95 });
   await ctx.walk(g, { x: 46.4, z: 22.6 }, { anim: 'push', speed: 0.95, timeout: 16 });
   ctx.light('P10', false);                                           // and is dead again once he has gone
-  await ctx.until(() => !seen(ctx, g.pos.x, g.pos.z, 1.4), 25);
-  ctx.despawn('gideon');                                             // outside scripted beats he is not on the ward
+  await walkOff(ctx, g, { anim: 'push', speed: 0.95, seen: () => seen(ctx, g.pos.x, g.pos.z, 1.4) });      // outside scripted beats he is not on the ward
   ctx.removeProp(bucket);
 }
 
@@ -856,9 +854,8 @@ async function gideonOut(ctx, g, EC, { washed, closeWindow, tap }) {
     await ctx.walk(g, { x: 10.6, z: 13.7 }, { anim: 'push', speed: 1.1, timeout: 50 });
     await ctx.walk(g, 'wl_n', { anim: 'push', speed: 1.1, timeout: 10 });
     await ctx.walk(g, { x: 9.6, z: 21.5 }, { anim: 'push', speed: 1.1, timeout: 10 });
-    await ctx.until(() => ctx.cast.gideon !== g || !seen(ctx, g.pos.x, g.pos.z, 1.4), 30);
-    if (ctx.cast.gideon !== g) return;                               // (he has already been past the Relatives' Room again)
-    ctx.despawn('gideon');
+    await walkOff(ctx, g, { anim: 'push', speed: 1.1, seen: () => seen(ctx, g.pos.x, g.pos.z, 1.4) });
+    if (ctx.cast.gideon) return;                                     // (he has already been past the Relatives' Room again)
     EC.chair.visible = false;
   })();
   if (ctx.skipping) await ctx.wait(leaves, 1);

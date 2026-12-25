@@ -737,23 +737,27 @@ https://github.com/sgossner/VSCO-2-CE · CC0 1.0
 
 ## Emotes and their music (assets/emotes)
 
-The ten emotes (moves, props, effects) and the ten tunes (notes, arrangement, mix) are our own. The tunes are played on single recorded notes and hits by these people, all CC0 1.0; the rest is synthesised by our own code.
+The fifteen emotes (moves, props, effects) and the fifteen tunes (notes, arrangement, mix) are our own. The tunes are played on single recorded notes and hits by these people, all CC0 1.0; the rest (banjo, lute, electric piano, whistles, sub bass, shaker, breaths and the like) is synthesised by our own code.
 
 | Source | Author | Page | Heard in |
 |---|---|---|---|
-| VSCO 2 Community Edition | Versilian Studios (S. Gossner, S. Dalzell and players) | https://github.com/sgossner/VSCO-2-CE | watch, statue, throne, sharp, drip, boxing, quiet, shadow |
-| VCSL | Versilian Studios | https://github.com/sgossner/VCSL | watch, throne, sharp, drip, boxing, quiet, shadow |
-| Swirly Drums | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.swirly-drums | watch, quiet |
-| Big Rusty Drums | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.big-rusty-drums | sharp, surf, boxing, flip, shadow |
-| Black And Green Guitars | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.black-and-green-guitars | surf, flip |
-| Growlybass | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.growlybass | surf, flip |
-| Black And Blue Basses | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.black-and-blue-basses | throne |
-| Meatbass | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.meatbass | watch, sharp, quiet |
+| VSCO 2 Community Edition | Versilian Studios (S. Gossner, S. Dalzell and players) | https://github.com/sgossner/VSCO-2-CE | watch, statue, throne, sharp, drip, boxing, quiet, shadow, roundup, reflex, sitcom, consult, visit |
+| VCSL | Versilian Studios | https://github.com/sgossner/VCSL | watch, throne, sharp, drip, boxing, quiet, shadow, roundup, reflex, sitcom, consult, visit |
+| Swirly Drums | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.swirly-drums | watch, quiet, roundup, visit |
+| Big Rusty Drums | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.big-rusty-drums | sharp, surf, boxing, flip, shadow, roundup, reflex, sitcom, consult, visit |
+| Black And Green Guitars | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.black-and-green-guitars | surf, flip, roundup |
+| Growlybass | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.growlybass | surf, flip, roundup |
+| Black And Blue Basses | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.black-and-blue-basses | throne, sitcom, consult |
+| Meatbass | Karoryfer Samples | https://github.com/sfzinstruments/karoryfer.meatbass | watch, sharp, quiet, visit |
 | Double bass | D. Smolken | https://github.com/sfzinstruments/dsmolken.double-bass | drip |
-| Virtuosity Drums | Versilian Studios and contributors | https://github.com/sfzinstruments/virtuosity_drums | throne |
+| Virtuosity Drums | Versilian Studios and contributors | https://github.com/sfzinstruments/virtuosity_drums | throne, consult, visit |
 | Brick Drop | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Ceramics | statue |
-| Valve Squeaks, Tin Metal Bell Drop | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Metal | surf, boxing |
-| Cloth Swoosh | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Swooshes | sharp |
+| Valve Squeaks, Tin Metal Bell Drop, Cartoon Frying Pan Hits, Circular Tray Drop, Big Metal Pail Clanks | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Metal | surf, boxing, roundup |
+| Cloth Swoosh, Swishes Big Low | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Swooshes | sharp, roundup, reflex |
+| Glove Slap | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Cloth | reflex, consult |
+| Bonks, Item Plastic Drop | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Plastic | reflex, consult |
+| Retractable Pen Writing | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Objects | consult |
+| Rubber Squeaking | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Rubber | visit |
 | Bathtub Dripping | Nicholas A. Judy (The Designer's Choice) | https://archive.org/details/Designers-Choice-Collection-Water | drip |
 | 100 CC0 SFX (bell_01, dishes_02, key_open_01, key_open_02) | rubberduck | https://opengameart.org/content/100-cc0-sfx | sharp, quiet, watch |
 | Ticking clock | bart | https://opengameart.org/content/ticking-clock | watch |
@@ -779,5 +783,5 @@ Every file in assets/ is covered by one of these lines. `*` stands for the size 
 | tex/*/rain.webp, tex/*/window.webp | our own drawings |
 | music/catch.mp3, music/chase_a.mp3, music/chase_b.mp3, music/chime.mp3, music/dawn_1.mp3, music/dawn_2.mp3, music/dawn_3.mp3, music/dawn_4.mp3, music/found_1.mp3, music/found_2.mp3, music/found_3.mp3, music/found_4.mp3, music/heart_stop.mp3, music/line.mp3, music/n1_air.mp3, music/n1_high.mp3, music/n1_low.mp3, music/n2_air.mp3, music/n2_high.mp3, music/n2_low.mp3, music/n3_air.mp3, music/n3_high.mp3, music/n3_low.mp3, music/n4_air.mp3, music/n4_high.mp3, music/n4_low.mp3, music/n5_air.mp3, music/n5_high.mp3, music/n5_low.mp3, music/promise.mp3, music/radio_waltz.mp3, music/reveal.mp3, music/ride.mp3, music/riser.mp3, music/stinger_hard.mp3, music/stinger_soft.mp3, music/tinnitus.mp3, music/title.mp3, music/waltz_full.mp3 | the sources named in the sound list above (numbered files are takes of the same sound) |
 | sfx/badge_glass.mp3, sfx/bang.mp3, sfx/bath_run.mp3, sfx/beep.mp3, sfx/breaker_trip.mp3, sfx/breath_fast.mp3, sfx/breath_hold.mp3, sfx/breath_in.mp3, sfx/breath_out.mp3, sfx/bulb_squeak.mp3, sfx/call_buzz.mp3, sfx/chain_rattle.mp3, sfx/chair_hit.mp3, sfx/chair_roll.mp3, sfx/click.mp3, sfx/clock_in.mp3, sfx/clock_tick.mp3, sfx/clock_tick_loud.mp3, sfx/cloth.mp3, sfx/comb.mp3, sfx/cough.mp3, sfx/cup_down.mp3, sfx/curtain.mp3, sfx/dial_tone.mp3, sfx/door_close.mp3, sfx/door_creak.mp3, sfx/door_heavy.mp3, sfx/door_locked.mp3, sfx/door_open.mp3, sfx/door_slam.mp3, sfx/door_unlock.mp3, sfx/drag.mp3, sfx/drawer.mp3, sfx/drip1.mp3, sfx/elevator_ding.mp3, sfx/elevator_door.mp3, sfx/fingers_unpick.mp3, sfx/flatline.mp3, sfx/fob_watch.mp3, sfx/fridge_hum.mp3, sfx/gasp.mp3, sfx/glass_slap.mp3, sfx/grab.mp3, sfx/gulp.mp3, sfx/hb_dub.mp3, sfx/hb_lub.mp3, sfx/hiss_inject.mp3, sfx/hum_close.mp3, sfx/hum_dani.mp3, sfx/hum_duet.mp3, sfx/hum_waltz.mp3, sfx/hum_waltz_b.mp3, sfx/kettle.mp3, sfx/keys.mp3, sfx/keys_dani.mp3, sfx/keys_gideon.mp3, sfx/kiosk_beep.mp3, sfx/knock.mp3, sfx/knock_wall.mp3, sfx/lift_jolt.mp3, sfx/lift_motor.mp3, sfx/light_buzz.mp3, sfx/light_pop.mp3, sfx/light_tick.mp3, sfx/lights_day.mp3, sfx/lock_click.mp3, sfx/locker_open.mp3, sfx/marker.mp3, sfx/metal_clatter.mp3, sfx/mic_feedback.mp3, sfx/mint_drop.mp3, sfx/monitor_alarm.mp3, sfx/mop.mp3, sfx/oxygen_hiss.mp3, sfx/pa_chime.mp3, sfx/pa_open.mp3, sfx/pa_scream.mp3, sfx/paper.mp3, sfx/pencil.mp3, sfx/phone_pickup.mp3, sfx/phone_ring.mp3, sfx/pickup.mp3, sfx/pipe_knock.mp3, sfx/pour_tea.mp3, sfx/printer.mp3, sfx/rain.mp3, sfx/rain_drizzle.mp3, sfx/rain_storm.mp3, sfx/reader_deny.mp3, sfx/reader_ok.mp3, sfx/ring_down.mp3, sfx/ringback.mp3, sfx/ringtone_mobile.mp3, sfx/rt_corridor.mp3, sfx/rt_low.mp3, sfx/rt_nine.mp3, sfx/rt_soft.mp3, sfx/rt_tile.mp3, sfx/scare_scream.mp3, sfx/scrape.mp3, sfx/sheet_slide.mp3, sfx/sleeve.mp3, sfx/st_drag.mp3, sfx/st_leather.mp3, sfx/st_metal.mp3, sfx/st_run.mp3, sfx/st_slip.mp3, sfx/st_soft.mp3, sfx/st_squeak.mp3, sfx/st_wet.mp3, sfx/stab.mp3, sfx/static_burst.mp3, sfx/switch.mp3, sfx/tap_run.mp3, sfx/thud.mp3, sfx/thunder.mp3, sfx/thunder_far.mp3, sfx/thunder_near.mp3, sfx/tile_smash.mp3, sfx/torch_dead.mp3, sfx/trolley_hit.mp3, sfx/tv_static.mp3, sfx/ui_click.mp3, sfx/ui_hover.mp3, sfx/vent.mp3, sfx/ventilator.mp3, sfx/water_wash.mp3, sfx/wheel_empty.mp3, sfx/wheel_loaded.mp3, sfx/wheel_squeak.mp3, sfx/whisper.mp3, sfx/wind_gap.mp3, sfx/wind_low.mp3, sfx/wood_creak.mp3, sfx/wrapper.mp3 | the sources named in the sound list above (numbered files are takes of the same sound) |
-| emotes/boxing.mp3, emotes/drip.mp3, emotes/flip.mp3, emotes/quiet.mp3, emotes/shadow.mp3, emotes/sharp.mp3, emotes/statue.mp3, emotes/surf.mp3, emotes/throne.mp3, emotes/watch.mp3 | our own tunes, played on the notes named in "Emotes and their music" |
+| emotes/boxing.mp3, emotes/consult.mp3, emotes/drip.mp3, emotes/flip.mp3, emotes/quiet.mp3, emotes/reflex.mp3, emotes/roundup.mp3, emotes/shadow.mp3, emotes/sharp.mp3, emotes/sitcom.mp3, emotes/statue.mp3, emotes/surf.mp3, emotes/throne.mp3, emotes/visit.mp3, emotes/watch.mp3 | our own tunes, played on the notes named in "Emotes and their music" |
 | emotes/hum_drip.mp3, emotes/hum_quiet.mp3 | computer-sung with Kokoro-82M |

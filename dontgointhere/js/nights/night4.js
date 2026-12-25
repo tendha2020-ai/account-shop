@@ -18,7 +18,7 @@
 
 import { THREE, G, clamp } from '../core.js';
 import * as TEXT from '../text.js';
-import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, approach, eastOf, fridgeDone } from './common.js';
+import { ritual, SPOTS, daniTo, okoroWrites, lockerTop, approach, eastOf, fridgeDone, walkOff } from './common.js';
 import { act, face, holdBeat, fingertip, pinchAt, key, cue, sound, narrow, holdView, handTo, palm, headOf, over, reduceMotion } from './stage.js';
 
 const { OBJ, PROMPTS, SPECIAL, LOOKS } = TEXT;
@@ -219,8 +219,7 @@ function tableauFlowers(ctx) {
     gideon.setAnim('idle', { fade: 0.4 });
     gideon.lookAt(null);
     await ctx.walk(gideon, 'sl_s', { speed: 1.0 });
-    await ctx.until(() => !p.canSee(V(gideon.pos.x, 1.4, gideon.pos.z), 60), 20);
-    ctx.despawn('gideon');
+    await walkOff(ctx, gideon);
   })();
 }
 
@@ -1093,8 +1092,7 @@ export async function run(ctx) {
     // he leaves by the west link
     (async () => {
       await ctx.walk(g2, 'wl_s', { speed: 1.0, timeout: 30 });
-      await ctx.until(() => !p.canSee(V(g2.pos.x, 1.4, g2.pos.z), 60), 20);
-      ctx.despawn('gideon');
+      await walkOff(ctx, g2);
     })();
     await ctx.sleep(8);
   } else await ctx.sleep(12);

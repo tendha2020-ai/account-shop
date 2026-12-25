@@ -1157,6 +1157,7 @@ export function initStory() {
         const tok = actor._walkTok = (actor._walkTok || 0) + 1;
         return guard(actor.goTo(target, opts), limit).then((ok) => {
           if (actor._walkTok !== tok) return false;                 // a newer walk took over: leave him be
+          if (ok === false && (actor._follow || actor._chase)) return false;      // she goes with somebody now (you took her arm on the way), or he is after somebody: not put at the old goal
           if (ok === false && Math.hypot(actor.pos.x - p.x, actor.pos.z - p.z) > 0.6) { land(); return false; }
           return true;
         });

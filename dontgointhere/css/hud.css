@@ -1142,7 +1142,7 @@
 
 .dg-how__intro { margin: 10px 0 20px; font-size: 14px; line-height: 1.65; color: #c3cbc2; }
 .dg-how__rule { color: var(--lit); letter-spacing: .06em; }
-.dg-how__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 26px 44px; padding-bottom: 22px; }
+.dg-how__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 26px 44px; padding-bottom: 22px; }
 .dg-how__title {
   margin-bottom: 10px !important;
   padding-bottom: 6px !important;
