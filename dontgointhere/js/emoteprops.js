@@ -10,7 +10,7 @@
 
 import { THREE, G } from './core.js';
 import { emoteMats } from './avatars.js';
-import { J, ss, win, mix, c01, CHAIR, chairAt, dripAt, CART, cartAt, PLINTH, BELL, AIR, crutchAt, fitOf, AT, mopAt, ropeAt, hammerAt, penAt } from './emotemoves.js';
+import { J, ss, win, mix, c01, CHAIR, chairAt, dripAt, CART, cartAt, PLINTH, BELL, AIR, crutchAt, fitOf, AT, mopAt, ropeAt, hammerAt, penAt, BED, BLOWS, pillowBed, tableHop, HALO, haloAt, bunchOf, stemAt, wilt } from './emotemoves.js';
 
 const PI = Math.PI, TAU = PI * 2, sin = Math.sin, cos = Math.cos;
 const hash = (n) => { const s = sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -816,6 +816,163 @@ KITS.visit = {
     S.end();
     if (b > 11.9 && b < 13.5) for (const n of [12.0, 13.0]) { const t = (b - n) * s.spb; if (t > 0 && t < 0.3) { on(J.head, 0.075, 0, fitOf(s.ch).lips / J.s - 0.03 - t * 0.2); F.spot(v3[0], v3[1], v3[2], 0.02 + 0.10 * t, CREAMFX, 0.30 * (1 - t / 0.3), 0); } }
     spark(F, b, 14.0, s.spb, G1.position.x, G1.position.y + 0.02, G1.position.z, 0.07); spark(F, b, 15.05, s.spb, h[0] + 0.05, h[1] + 0.20, h[2] - 0.05, 0.08);
+    F.end();
+  },
+};
+
+/* ==================================================================================================== ANGELINA's five (CONTRACT9 7) */
+
+const headOn = (x, y, z) => on(J.head, x, y, z);
+const HORN = rgb(0x8f1526), HORNT = rgb(0xfaf0d8), WINE = rgb(0x5a0e1c), LIN = rgb(0xf3efe6), FEATHER = rgb(0xfbf8f1);
+/** A horn into S: `at` its foot in the space of a joint, side ±1, `len` metres; out of the hair, out and in again. */
+function horn(S, o, side, x, y, z, len, r) {
+  if (len < 0.004) return; const N = 5, M = 6, at = (i, j) => { const t = i / N, a = j / M * TAU, q = r * (1 - t) ** 0.75 + 0.0006; on(o, side * (x + 0.45 * len * sin(t * 2.5) + cos(a) * q), y - 0.012 + (len + 0.012) * t, z - 0.10 * len * t + sin(a) * q); return [v3[0], v3[1], v3[2]]; };
+  for (let i = 0; i < N; i++) { const c = [0, 1, 2].map((e) => mix(HORN[e], HORNT[e], ss(0.5, 0.9, i / (N - 1)))); for (let j = 0; j < M; j++) { const a = at(i, j), b = at(i, j + 1), d = at(i + 1, j), e = at(i + 1, j + 1); if (side > 0) S.quad(...a, ...d, ...e, ...b, c, false, 0.85 + 0.15 * cos(j)); else S.quad(...a, ...b, ...e, ...d, c, false, 0.85 + 0.15 * cos(j)); } }
+}
+
+/* --------------------------------------------------------------------- a kiss on its way (the horns lie on the floor: avatars.js makeShade) */
+KITS.bless = {
+  build(k) { k.fx(10); },
+  step(k, b, s) {
+    const F = k.F; F.begin();
+    const u = (b - 14.05) / 1.15; if (u > 0 && u < 1) { headOn(0.07, -0.03, fitOf(s.ch).lips / J.s - 0.14); const e = 1 - (1 - u) ** 2, a = 0.95 * (1 - ss(0.6, 1, u)); for (let i = 0; i < 4; i++) { const w = Math.max(0, e - i * 0.07); F.spot(v3[0] + 0.16 * w + 0.03 * sin(w * 6), v3[1] + 0.14 * w + 0.03 * sin(w * 9), v3[2] - 0.05 - 0.34 * w, (0.050 - i * 0.009) * (0.6 + 0.6 * e), ROSE, a * (1 - i * 0.24), i ? 0 : 1, w * 2); } }
+    dust(F, b, 5.05, s.spb, -0.05, 0, 0.10, 3, 0.12, DUST, 2, 0.22);
+    F.end();
+  },
+};
+const ROSE = [1.0, 0.36, 0.52];
+
+/* --------------------------------------------------------------------------------- a bed table, a pillow, a blanket */
+const PW = 9, PH = 7, PT = new Float32Array((PW + 1) * (PH + 1) * 3), PBT = new Float32Array((PW + 1) * (PH + 1) * 3), BL = new Float32Array(9 * 7 * 3), AXX = [1, 0, 0], AXZ = [0, 0, 1], AXN = [0, 1, 0], MID = [0, 0, 0], HEM = Object.assign((i, j) => j === 5, { c: CREAM });
+KITS.bedside = {
+  build(k) {
+    const h = BED.h, wood = 0xc8b08a, edge = 0x8f7753;
+    const g = [box(wood, 0.55, 0.016, 0.32, 0, h - 0.008, 0), box(edge, 0.562, 0.020, 0.332, 0, h - 0.021, 0), box(STEEL, 0.40, 0.022, 0.05, -0.05, h - 0.040, 0), rod(CHROME, [-0.225, 0.10, 0], [-0.225, h - 0.03, 0], 0.017, 9), rod(0xe4e0d4, [-0.225, 0.10, 0], [-0.225, 0.42, 0], 0.024, 9), box(0xd9d5c8, 0.045, 0.030, 0.30, -0.225, 0.085, 0), box(0xd9d5c8, 0.42, 0.024, 0.040, -0.02, 0.080, -0.13), box(0xd9d5c8, 0.42, 0.024, 0.040, -0.02, 0.080, 0.13)];
+    for (const x of [-0.215, 0.175]) for (const z of [-0.13, 0.13]) g.push(tor(RUBBER, 0.022, 0.011, x, 0.033, z, 0, PI / 2, 0, 5, 10));
+    k.table = k.mesh(g); k.soft(127); k.fx(12); k.o = {}; k.d = [0, 0, 0, 0];
+  },
+  step(k, b, s) {
+    const S = k.S, F = k.F, spb = s.spb, less = !!(s.sm && s.sm.nt), P = pillowBed(b, less, k.o), hop = less ? 0 : tableHop(b); S.begin(); F.begin();
+    k.table.visible = !less; k.table.position.set(0, hop, BED.z); k.table.rotation.z = hop * 0.55 * (b < 12.9 ? 1 : -1);
+    // how it lies: in the arms against the cheek, or flat on the table
+    const lay = less ? 1 : ss(2.50, 2.98, b) * (1 - ss(15.88, 16.05, b)), pop = b > 15.92 ? 1 + 0.22 * Math.exp(-(b - 15.98) * 4) * sin((b - 15.9) * 14) : 1;
+    const q = J.chest.q, X = AXX, Z = AXZ, N = AXN, c = MID, rock = 0.10 * sin((b - 1) * PI);
+    rot(q, cos(0.34 - rock), -sin(0.34 - rock), 0); X[0] = v3[0]; X[1] = v3[1]; X[2] = v3[2]; rot(q, sin(0.34 - rock), cos(0.34 - rock), 0.06); Z[0] = -v3[0]; Z[1] = -v3[1]; Z[2] = -v3[2];      // (its lower edge is the one that is nearer to her on the table)
+    if (less) { const w = b < 9 ? 1 - ss(2.5, 2.95, b) : ss(15.9, 16.2, b); X[0] = mix(1, X[0], w); X[1] = mix(0, X[1], w); X[2] = mix(0, X[2], w); Z[0] = mix(0, Z[0], w); Z[1] = mix(0, Z[1], w); Z[2] = mix(1, Z[2], w); on(J.chest, -0.045, 0.085, -0.195); c[0] = mix(P.x, v3[0], w); c[1] = mix(P.y + 0.05, v3[1], w); c[2] = mix(P.z, v3[2], w); }
+    else { X[0] = mix(X[0], 1, lay); X[1] *= 1 - lay; X[2] *= 1 - lay; Z[0] *= 1 - lay; Z[1] *= 1 - lay; Z[2] = mix(Z[2], 1, lay); on(J.chest, -0.045, 0.085, -0.195); c[0] = mix(v3[0], P.x, lay); c[1] = mix(v3[1], P.y + 0.05, lay) + 0.05 * sin(PI * lay) * (b < 9 ? 1 : 0.4); c[2] = mix(v3[2], P.z, lay); }
+    let l = Math.hypot(...X); for (let i = 0; i < 3; i++) X[i] /= l; l = Z[0] * X[0] + Z[1] * X[1] + Z[2] * X[2]; for (let i = 0; i < 3; i++) Z[i] -= X[i] * l; l = Math.hypot(...Z); for (let i = 0; i < 3; i++) Z[i] /= l;
+    N[0] = Z[1] * X[2] - Z[2] * X[1]; N[1] = Z[2] * X[0] - Z[0] * X[2]; N[2] = Z[0] * X[1] - Z[1] * X[0];
+    // four blows, and what they leave: flat in the middle, a rim of down pushed outwards
+    const D = k.d; let flat = 0; for (let i = 0; i < 4; i++) { const n = BLOWS[i][0]; D[i] = b < n - 0.03 || b > 15.95 ? 0 : (i === 3 ? 1 : 0.92) * ss(n - 0.03, n + 0.04, b); flat = Math.max(flat, D[i] * [0.35, 0.5, 0.6, 1][i]); }
+    const HX = 0.215, HZ = less ? 0.13 : 0.145, H = 0.110 * mix(1, 0.42, flat) * pop, bed = 0.05;
+    const pat = Math.max(1 - Math.abs(b - 5) / 0.16, 1 - Math.abs(b - 6) / 0.16, 0) * 0.16, pr = b > 14.35 && b < 15.9 ? 0.05 : 0;
+    const top = (u, v) => { let t = H * Math.max(0, (1 - Math.abs(u) ** 3.2) * (1 - Math.abs(v) ** 3.2)) ** 0.42 * (1 - pat * (1 - u * u)); for (let i = 0; i < 4; i++) if (D[i]) { const dx = u - BLOWS[i][2] / HX * 0.95, dz = v - BLOWS[i][3] / HZ, g = Math.exp(-(dx * dx * 5.5 + dz * dz * 3.2)); t = mix(t, i === 3 ? 0.030 : 0.034, D[i] * g); } return Math.max(0.004, t) - pr * 0.1 * (1 - u * u); };
+    const at = (u, v, h, A, o) => { const y = h - bed, w = 1 + 0.10 * flat + 0.03 * sin(u * 7 + v * 4) * flat - 0.05 * u * u * v * v, x = u * HX * w * (1 + 0.04 * (1 - v * v)), z = v * HZ * w; for (let i = 0; i < 3; i++) A[o + i] = c[i] + X[i] * x + Z[i] * z + N[i] * y; };
+    for (let j = 0, o = 0; j <= PH; j++) for (let i = 0; i <= PW; i++, o += 3) { const u = i / PW * 2 - 1, v = j / PH * 2 - 1, e = i === 0 || i === PW || j === 0 || j === PH, t = e ? 0.030 : top(u, v); at(u, v, t, PT, o); at(u, v, e ? 0.030 : 0.030 - 0.028 * lay - (1 - lay) * 0.050 * ((1 - u ** 4) * (1 - v ** 4)) ** 0.5, PBT, o); }
+    half(S, PT, PW, PH, LIN, false); half(S, PBT, PW, PH, LIN, true);
+    // the little blanket: a folded strip on the near edge, over the pillow, pat, pat
+    const un = ss(4.35, 4.95, b) * (1 - ss(15.62, 15.92, b)), bw = 8, bh = 6;
+    if (lay > 0.98 || !less && b > 2.9 && b < 15.95) {
+      const on1 = less ? un : 1; if (on1 > 0.02) {
+        for (let j = 0, o = 0; j <= bh; j++) for (let i = 0; i <= bw; i++, o += 3) {
+          const u = (i / bw * 2 - 1), f = j / bh, z = less ? mix(0.95, mix(0.95, -0.84, f), un) : mix(1.06, mix(1.10, -0.84, f), un), fold = (1 - un) * (0.010 + 0.004 * j), y = Math.abs(z) < 0.99 ? top(u * 0.98, z) : 0.012; at(u * 1.05, z, Math.max(fold, y * un) + 0.010 + 0.006 * un * u ** 4 + 0.003 * sin(u * 9 + j) * un - (Math.abs(u) > 0.99 ? 0.02 * un : 0), BL, o); }
+        S.sheet(BL, bw, bh, MINT, HEM);
+      }
+    }
+    // feathers
+    for (const [n, m, sd] of [[12, 3, 1], [13.5, 4, 2], [14, 8, 3]]) for (let i = 0; i < m; i++) {
+      const t = (b - n) * spb, life = 1.75 - (n - 12) * 0.25 + 0.35 * hash(i + sd * 9); if (t < 0 || t > life) continue;
+      const a = hash(i * 3 + sd) * TAU, v = (0.16 + 0.24 * hash(i * 5 + sd)) * (s.sm ? 0.5 : 1), up = 0.45 + 0.55 * hash(i * 7 + sd), g = 1 - Math.exp(-t * 3), sw = 0.05 * sin(t * 5 + i), x = c[0] + cos(a) * v * g + sw, y = c[1] + 0.02 + up * g * 0.62 - 0.30 * t * t * 0.55 - 0.10 * t, z = c[2] + sin(a) * v * g * 0.7, r = 0.058 * Math.min(1, t * 10) * (1 - ss(life - 0.3, life, t)), w = t * 3 + i * 2, cx = cos(w), sx = sin(w), ti = 0.5 * sin(t * 4 + i);
+      S.quad(x - r * cx, y - r * ti, z - r * sx, x + r * (0.3 * cx + 0.16 * sx), y + r * (0.3 * ti + 0.20), z + r * (0.3 * sx - 0.16 * cx), x + r * cx, y + r * ti, z + r * sx, x + r * (0.3 * cx - 0.16 * sx), y + r * (0.3 * ti - 0.16), z + r * (0.3 * sx + 0.16 * cx), FEATHER);
+    }
+    S.end();
+    for (const [n] of BLOWS) dust(F, b, n, spb, c[0], c[1] - 0.02, c[2], n === 14 ? 6 : 3, n === 14 ? 0.34 : 0.22, CREAM, n * 2, n === 14 ? 0.5 : 0.35);
+    spark(F, b, 16.02, spb, c[0] + 0.12, c[1] + 0.12, c[2] - 0.08, 0.08);
+    F.end();
+  },
+};
+/** One side of a closed sheet, smooth. */
+function half(S, P, nx, ny, c, under) {
+  const w = nx + 1, N = SN; for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) { const l = (j * w + Math.max(0, i - 1)) * 3, r = (j * w + Math.min(nx, i + 1)) * 3, u = (Math.max(0, j - 1) * w + i) * 3, d = (Math.min(ny, j + 1) * w + i) * 3, o = (j * w + i) * 3, ax = P[r] - P[l], ay = P[r + 1] - P[l + 1], az = P[r + 2] - P[l + 2], bx = P[d] - P[u], by = P[d + 1] - P[u + 1], bz = P[d + 2] - P[u + 2]; let x = by * az - bz * ay, y = bz * ax - bx * az, z = bx * ay - by * ax; const k = (under ? -1 : 1) / (Math.hypot(x, y, z) || 1); N[o] = x * k; N[o + 1] = y * k; N[o + 2] = z * k; }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { if (S.n >= S.max) return; const a = (j * w + i) * 3, d = a + w * 3, o = S.n++ * 12; QI[0] = a; QI[1] = under ? a + 3 : d; QI[2] = d + 3; QI[3] = under ? d : a + 3; for (let e = 0; e < 4; e++) for (let m = 0; m < 3; m++) { S.p[o + e * 3 + m] = P[QI[e] + m]; S.nn[o + e * 3 + m] = N[QI[e] + m] * 0.8 + (m === 1 ? 0.45 : 0); S.c[o + e * 3 + m] = c[m] * (under ? 0.90 : 1); } }
+}
+
+/* --------------------------------------------------------------------------------------- a halo on a wire, two horns */
+KITS.halo = {
+  build(k) {
+    const R = HALO.r, g = 0xffcf4e;
+    k.ring = k.mesh([tor(g, R, 0.0100, 0, 0, 0, PI / 2, 0, 0, 7, 24), ...bars(0xb9b2a0, 0.0028, [0, -0.002, R], [0, -0.030, R + 0.018], [0, -HALO.up - 0.02, R * 0.45])], true);
+    k.soft(30); k.fx(10); k.o = {}; k.q1 = new THREE.Quaternion(); k.q2 = new THREE.Quaternion();
+  },
+  step(k, b, s) {
+    const f = fitOf(s.ch), o = haloAt(b, f, J.s, k.o), S = k.S, F = k.F, m = k.ring, h = f.horn, spb = s.spb; S.begin(); F.begin();
+    headOn(o.x, o.y, o.z); m.position.set(v3[0], v3[1], v3[2]); _q.set(J.head.q[0], J.head.q[1], J.head.q[2], J.head.q[3]); m.quaternion.copy(_q).multiply(_q2.setFromEuler(_e.set(o.rx, 0, o.rz)));
+    if (o.inHand > 0) { const w = o.inHand, up = ss(3.1, 3.7, b) * (1 - ss(7.2, 7.75, b)), p = J.hR.p; _p.set(p[0] - HALO.r * 0.92, p[1] + 0.030 * up, p[2] - 0.012); m.position.lerp(_p, w); k.q1.setFromEuler(_e.set(1.05 * up, 0.12 * sin(b * PI) * win(4.8, 5, 7, 7.2, b), 0.10 * sin(b * TAU) * win(4.8, 5, 7, 7.2, b))); m.quaternion.slerp(k.q1, w); }
+    m.visible = true;
+    horn(S, J.head, 1, h[0] / J.s, h[1] / J.s, h[2] / J.s, h[3] / J.s * o.hr * (1 + 0.25 * bumpy(b, 10.94)), 0.0200); horn(S, J.head, -1, h[0] / J.s, h[1] / J.s, h[2] / J.s, h[3] / J.s * o.hl * (1 + 0.25 * bumpy(b, 14.04)), 0.0200);
+    S.end();
+    const x = m.position.x, y = m.position.y, z = m.position.z; F.spot(x, y, z, 0.20, [1.0, 0.80, 0.42], 0.16, 0);
+    // a breath, a glint, a clink
+    const u = (b - 3.98) / 0.55; if (u > 0 && u < 1) { headOn(0, 0, f.lips / J.s - 0.03); for (let i = 0; i < 2; i++) F.spot(mix(v3[0], x, u) + 0.02 * i, mix(v3[1], y, u) + 0.03 * u, mix(v3[2], z, u), 0.03 + 0.07 * u, CREAMFX, 0.35 * (1 - u), 0, i); }
+    spark(F, b, 7.0, spb, x - 0.05, y + 0.08, z - 0.04, 0.12, GLINT, 0.36); spark(F, b, 8.0, spb, x + 0.08, y + 0.01, z - 0.08, 0.13, GLINT, 0.34); spark(F, b, 11.0, spb, x - 0.05, y + 0.06, z - 0.03, 0.10, GLINT, 0.24);
+    F.end();
+  },
+};
+const bumpy = (b, at) => (b < at ? 0 : Math.exp(-(b - at) * 7) * sin((b - at) * 18));
+
+/* --------------------------------------------------------------------------------------------------- a small heart */
+KITS.sugar = {
+  build(k) {
+    const sh = new THREE.Shape(); sh.moveTo(0, -0.95); sh.bezierCurveTo(-0.45, -0.55, -1.05, -0.10, -1.0, 0.38); sh.bezierCurveTo(-0.95, 0.90, -0.25, 0.95, 0, 0.42); sh.bezierCurveTo(0.25, 0.95, 0.95, 0.90, 1.0, 0.38); sh.bezierCurveTo(1.05, -0.10, 0.45, -0.55, 0, -0.95);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.30, curveSegments: 4, bevelEnabled: true, bevelThickness: 0.14, bevelSize: 0.12, bevelSegments: 1, steps: 1 }); g.translate(0, 0, -0.15); if (!g.index) { const n = g.attributes.position.count, i = new Uint16Array(n); for (let q = 0; q < n; q++) i[q] = q; g.setIndex(new THREE.BufferAttribute(i, 1)); } g.userData.c = 0xf0567e;
+    k.heart = k.mesh([g], true); k.fx(12);
+  },
+  step(k, b, s) {
+    const m = k.heart, F = k.F, L = J.hL.p, R = J.hR.p; F.begin();
+    // between the fingers from 15; off it goes on 16
+    const x = (L[0] + R[0]) / 2, y = (L[1] + R[1]) / 2 + 0.095, z = Math.min(L[2], R[2]) - 0.050, u = (b - 16) / 0.98; let r = 0.054 * ss(14.92, 15.08, b) * (1 + 0.16 * bumpy(b, 15.05) * 2), px = x, py = y, pz = z, a = 0;
+    if (u > 0) { const e = 1 - (1 - u) ** 2.2; px = x - 0.40 * e; py = Math.min(2.2 / J.s, y + 0.44 * e); pz = z + 0.14 * e; r = 0.054 * (1 + 0.55 * e) * (1 - ss(0.72, 1, u)); a = (1 - ss(0.55, 0.95, u)); }
+    m.visible = b > 14.92 && b < 16.98 && r > 0.001; if (m.visible) { m.position.set(px, py, pz); m.scale.setScalar(r); m.rotation.set(0.05, 0.35 * sin(b * 3), 0.12 * sin(b * 5)); }
+    if (u > 0.02 && a > 0) { const P = SP, w = 0.018, y0 = mix(y, py, 0.15); P[0] = px * 0.4 + x * 0.6 - w * 0.3; P[1] = y0; P[2] = pz; P[3] = px - w; P[4] = py - r; P[5] = pz; P[6] = px + w; P[7] = py - r; P[8] = pz; P[9] = px * 0.4 + x * 0.6 + w * 0.3; P[10] = y0; P[11] = pz; F.raw(P, ROSE, 0, 0.55 * a, 3); }
+    spark(F, b, 16.0, s.spb, x, y, z, 0.12, ROSE, 0.26);
+    // two steady points
+    const e = s.ch.body && s.ch.body.x && s.ch.body.x.eyeL; if (e && b > 16.97 && b < 18.97) for (const n of ['eyeL', 'eyeR']) { const p = s.ch.body.x[n].position; headOn(p.x / J.s, p.y / J.s - 0.002, (p.z - 0.024) / J.s); F.spot(v3[0], v3[1], v3[2], 0.026, [1.0, 0.05, 0.03], 0.75, 0); F.spot(v3[0], v3[1], v3[2], 0.0075, [1.0, 0.42, 0.30], 1, 0); }
+    dust(F, b, 17.02, s.spb, 0, 0, 0, 4, 0.34, DUST, 4, 0.25);
+    F.end();
+  },
+};
+
+/* ------------------------------------------------------------------------------------------------- seven flowers */
+const BLOOM = [0xf6d24a, 0xf27fa0, 0xffffff, 0xf0607a, 0xc79be8, 0xffb27a, 0xf59ab8].map(rgb), LEAF = rgb(0x4f9a4c), LEAFD = rgb(0x8a8040), BROWN = rgb(0x9c7440), PAPER = rgb(0xe6c6d2), PAPERD = rgb(0xd49fb4), YOLK = rgb(0xd9a02c), YOLKD = rgb(0x4e3a20), mixc = (a, b, u) => [mix(a[0], b[0], u), mix(a[1], b[1], u), mix(a[2], b[2], u)];
+KITS.getwell = {
+  build(k) { k.soft(196); k.S.thin = true; k.fx(8); k.o = {}; k.h = [0, 0, 0, 0]; },
+  step(k, b, s) {
+    const S = k.S, F = k.F, o = bunchOf(b, J.hR, 1, k.o), p = [0, 0, 0], q = [0, 0, 0]; S.begin(); F.begin();
+    if (b >= 13 && b < 14) { const w = Math.exp(-((b - 13) % 0.5) * 9) * sin((b - 13) % 0.5 * 30) * 0.30; o.ux += w; const l = Math.hypot(o.ux, o.uy, o.uz); o.ux /= l; o.uy /= l; o.uz /= l; }
+    // two directions square to it
+    let ax = 1 - o.ux * o.ux, ay = -o.ux * o.uy, az = -o.ux * o.uz; let l = Math.hypot(ax, ay, az) || 1; ax /= l; ay /= l; az /= l; const cx = o.uy * az - o.uz * ay, cy = o.uz * ax - o.ux * az, cz = o.ux * ay - o.uy * ax;
+    // the paper: a cone open in front, its point under the fist
+    const cone = (a, t, r) => [o.x + o.ux * t + (ax * cos(a) + cx * sin(a)) * r, o.y + o.uy * t + (ay * cos(a) + cy * sin(a)) * r, o.z + o.uz * t + (az * cos(a) + cz * sin(a)) * r], K = 9, a0 = 0.35;
+    for (let i = 0; i < K; i++) { const u = a0 + i / K * (TAU - 0.0), v = a0 + (i + 1) / K * TAU, z0 = 0.080 + 0.018 * cos(u * 3), z1 = 0.080 + 0.018 * cos(v * 3); S.quad(...cone(u, -0.085, 0.014), ...cone(v, -0.085, 0.014), ...cone(v, 0.02, 0.030), ...cone(u, 0.02, 0.030), PAPERD); S.quad(...cone(u, 0.02, 0.030), ...cone(v, 0.02, 0.030), ...cone(v, z1, 0.070), ...cone(u, z0, 0.070), PAPER, true, i % 2 ? 1 : 0.93); }
+    for (let i = 0; i < 7; i++) {
+      const w = wilt(b, i), dead = b < 9.9 ? 0 : b > 16.4 ? w : ss(10.0 + (i ? 0.75 + 0.14 * i : 0.1), 11.9 + 0.06 * i, b), n = 7;
+      for (let j = 0; j < n; j++) { stemAt(b, o, i, p, j / (n - 1)); BUF[j * 3] = p[0]; BUF[j * 3 + 1] = p[1]; BUF[j * 3 + 2] = p[2]; } S.tube(BUF, n, 0.0040, mixc(LEAF, LEAFD, dead), 0.9);
+      // the way the head looks
+      const e = (n - 1) * 3; let nx = BUF[e] - BUF[e - 3], ny = BUF[e + 1] - BUF[e - 2], nz = BUF[e + 2] - BUF[e - 1]; l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; if (!w) { nz -= 0.55; l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l; }
+      let rx = -nz, ry = 0, rz = nx; if (Math.abs(ny) > 0.95) { rx = 1; rz = 0; } l = Math.hypot(rx, ry, rz) || 1; rx /= l; rz /= l; const tx = ny * rz - nz * ry, ty = nz * rx - nx * rz, tz = nx * ry - ny * rx, X = BUF[e], Y = BUF[e + 1], Z = BUF[e + 2];
+      const col = mixc(BLOOM[i], BROWN, dead * 0.85), R = (i ? 0.056 : 0.064) * (1 - 0.18 * dead), up = mix(0.10, -0.55, dead), N = 6, gone = i === 1 ? (b > 10.5 && b < 16.7) : i === 3 ? (b > 11 && b < 16.7) : i === 5 ? (b > 11.5 && b < 16.7) : i === 0 ? (b > 14.0 && b < 16.7) : false;
+      const at = (a, r, h, out) => { const c = cos(a) * r, d = sin(a) * r; out[0] = X + rx * c + tx * d + nx * h; out[1] = Y + ry * c + ty * d + ny * h; out[2] = Z + rz * c + tz * d + nz * h; return out; };
+      for (let j = 0; j < N; j++) { if (gone && j === 0) continue; const a = j * TAU / N + i, A = at(a, 0.006, 0.002, [0, 0, 0]), B = at(a - 0.50, R * 0.72, R * up * 0.7, [0, 0, 0]), C = at(a, R, R * up, [0, 0, 0]), D = at(a + 0.50, R * 0.72, R * up * 0.7, [0, 0, 0]); S.quad(...A, ...B, ...C, ...D, col, true, j % 2 ? 1 : 0.9); }
+      { const A = at(0, 0.013, 0.008, [0, 0, 0]), B = at(PI / 2, 0.013, 0.008, [0, 0, 0]), C = at(PI, 0.013, 0.008, [0, 0, 0]), D = at(-PI / 2, 0.013, 0.008, [0, 0, 0]); S.quad(...A, ...B, ...C, ...D, mixc(i === 0 ? WINE : YOLK, YOLKD, dead), true); }
+      if (i % 2) { stemAt(b, o, i, p, 0.60); stemAt(b, o, i, q, 0.86); const d = (i - 3.5) * 0.012; S.quad(p[0], p[1], p[2], (p[0] + q[0]) / 2 + 0.018, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2 - 0.01, q[0] + d + 0.02, q[1] + 0.005, q[2] - 0.03, (p[0] + q[0]) / 2 - 0.006, (p[1] + q[1]) / 2 + 0.01, (p[2] + q[2]) / 2 - 0.02, mixc(LEAF, LEAFD, dead)); }
+    }
+    // four petals
+    [[10.5, 1], [11, 3], [11.5, 5], [14.0, 0]].forEach(([n, i], j) => {
+      const t = (b - n) * s.spb; if (t < 0 || t > 1.75) return; stemAt(n, o, i, p); const y = Math.max(0.012, p[1] - 0.02 - 0.55 * t - 0.12 * t * t), down = y <= 0.013, g = 0.034 * (1 - ss(1.4, 1.75, t)), sw = down ? 0 : 0.045 * sin(t * 5 + j), x = p[0] + sw + (j - 1.5) * 0.03, z = p[2] - 0.04, ti = down ? 0 : 0.8 * cos(t * 5 + j), c = mixc(BLOOM[i], BROWN, 0.45);
+      S.quad(x - g, y - g * ti * 0.6, z, x, y, z - g * 0.6, x + g, y + g * ti * 0.6, z, x, y + 0.002, z + g * 0.6, c);
+    });
+    S.end();
+    stemAt(b, o, 0, p); spark(F, b, 4.0, s.spb, p[0] + 0.05, p[1] + 0.03, p[2] - 0.05, 0.13, GLINT, 0.34); const u = (b - 7.3) / 1; if (u > 0 && u < 1) for (let i = 0; i < 3; i++) F.spot(p[0] + 0.05 * (i - 1), p[1] + 0.02 + 0.12 * u, p[2], 0.03, ROSE, 0.35 * sin(u * PI), 0, i);
     F.end();
   },
 };

@@ -1,5 +1,5 @@
 // Who you can be, and what they can do. Shared by the bodies, the moves, the tunes, the wheel and the net.
-export const CHARACTERS = ['casey', 'tendha', 'lala'];
+export const CHARACTERS = ['casey', 'tendha', 'lala', 'angelina'];
 // Everybody can do every emote; `who` only says whose own it is (her or his first five places).
 export const EMOTES = [   // order = network index + 1, never reorder. beats = one pose loop, loops = pose loops in one tune, space = free radius in m
   { id: 'watch',  who: 'tendha', name: 'Time of Death',            bpm: 112, beats: 16, bar: 4, loops: 2, space: 0.7 },   //  8.571 s, tune 17.143 s
@@ -17,6 +17,11 @@ export const EMOTES = [   // order = network index + 1, never reorder. beats = o
   { id: 'sitcom',  who: 'casey', name: 'Live Studio Patients',     bpm: 116, beats: 16, bar: 4, loops: 2, space: 0.8 },   //  8.276 s, tune 16.552 s
   { id: 'consult', who: 'casey', name: "Consultant's Rounds",      bpm: 84,  beats: 16, bar: 4, loops: 2, space: 0.7 },   // 11.429 s, tune 22.857 s
   { id: 'visit',   who: 'casey', name: 'Visiting Hours',           bpm: 112, beats: 32, bar: 4, loops: 1, space: 0.9 },   // 17.143 s, tune 17.143 s
+  { id: 'bless',   who: 'angelina', name: 'Bless Your Heart',    bpm: 100, beats: 16, bar: 4, loops: 2, space: 0.8 },   //  9.600 s, tune 19.200 s
+  { id: 'bedside', who: 'angelina', name: 'Bedside Manner',      bpm: 96,  beats: 16, bar: 4, loops: 2, space: 0.8 },   // 10.000 s, tune 20.000 s
+  { id: 'halo',    who: 'angelina', name: 'Halo, Slightly Used', bpm: 104, beats: 16, bar: 4, loops: 2, space: 0.6 },   //  9.231 s, tune 18.462 s
+  { id: 'sugar',   who: 'angelina', name: 'Sugar, No Spice',     bpm: 128, beats: 24, bar: 4, loops: 2, space: 0.9 },   // 11.250 s, tune 22.500 s
+  { id: 'getwell', who: 'angelina', name: 'Get Well Soon',       bpm: 88,  beats: 16, bar: 4, loops: 2, space: 0.8 },   // 10.909 s, tune 21.818 s
 ];
 export const emoteById = (id) => EMOTES.find((e) => e.id === id) || null;
 export const emotesOf = (who) => EMOTES.filter((e) => e.who === who);

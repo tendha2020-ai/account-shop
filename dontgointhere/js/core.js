@@ -49,7 +49,7 @@ const DEFAULT_SETTINGS = {
   vibration: true,
   waypoints: true,     // objective diamonds on / off
   jumpscares: 'normal', // 'off' | 'normal' | 'more' — the random Scare Director
-  character: 'casey',  // 'casey' | 'tendha' | 'lala' — whose body you wear (whoscreen.js); never in the save game
+  character: 'casey',  // 'casey' | 'tendha' | 'lala' | 'angelina' — whose body you wear (whoscreen.js); never in the save game
   characterAsked: false, // the chooser has been shown once after "Clock in"
   thirdPerson: false,  // see yourself (view.js)
   toldView: false, toldEmote: false, // the two small cards of wheel.js have been shown (or were not needed)

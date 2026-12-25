@@ -74,7 +74,7 @@
 import { THREE, G, events, clamp } from './core.js';
 import { CHARACTERS, EMOTES, tuneSeconds } from './emotedata.js';
 
-export const VERSION = 'dgit-4';
+export const VERSION = 'dgit-5';
 export const MAX_PLAYERS = 4;
 export const SLOTS = [                          // index = slot; colour for UI, tunic for the avatar (cast key)
   { color: '#9fe0b4', tunic: 0x9fcdab, cast: 'casey' },     // 0 mint (the host at start; = the duo partner look)

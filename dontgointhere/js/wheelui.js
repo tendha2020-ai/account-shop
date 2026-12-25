@@ -35,9 +35,14 @@ export const ICONS = {
   sitcom: S('<rect x="3.8" y="8" width="16.4" height="12" rx="1.8"/><path d="M8.2 3.2 12 8l3.8-4.8"/><path d="M8.8 14.4c1.7 2.3 4.7 2.3 6.4 0"/><path d="M9.3 11.6v.1M14.7 11.6v.1"/>'),
   consult: S('<path d="M8 5H6.8A1.3 1.3 0 0 0 5.5 6.3v13.2a1.3 1.3 0 0 0 1.3 1.3h10.4a1.3 1.3 0 0 0 1.3-1.3V6.3A1.3 1.3 0 0 0 17.2 5H16"/><path d="M8.8 3.3h6.4v3.2H8.8z"/><path d="m8.6 11.8 1.5 1.6 2.7-3.2M8.6 17h6.8"/>'),
   visit: S('<path d="M8.2 14.6c-2.6-.6-4.2-2.3-4-3.7.2-1.2 1.9-1 3.2.1V5.6a1.3 1.3 0 0 1 2.6 0V4a1.3 1.3 0 0 1 2.6 0v1.3a1.3 1.3 0 0 1 2.6 0v1.6a1.3 1.3 0 0 1 2.6 0v4.2c0 2.2-1.7 3.7-4 3.7z"/><path d="M10 14.8l-.6 1.5h3l-.6-1.5M11 16.3c-1.6 2.2 1.7 3.2 0 5.5"/>'),
+  bless: S('<circle cx="12" cy="4.6" r="2.2"/><path d="M12 7v4.4M12 11.4 6.6 18h10.8z"/><path d="M11.8 8.6 8 10.6l-2.6 3.8M12.2 8.6l3.8 2 2.6 3.8"/><path d="M10 18l-.8 3M14 18l1.6 2.4h2"/>'),
+  bedside: S('<path d="M4.4 9.2c4.8 1.4 10.4 1.4 15.2 0-1.2 3.6-1.2 6.6 0 10-4.8-1.2-10.4-1.2-15.2 0 1.2-3.4 1.2-6.4 0-10z"/><path d="M9.4 14.6c1.6 1 3.6 1 5.2 0"/><path d="M13 3h3.6L13 6.8h3.6M18.4 5.2h2l-2 2.2h2"/>'),
+  halo: S('<ellipse cx="13.4" cy="5.6" rx="5.6" ry="2" transform="rotate(14 13.4 5.6)"/><path d="M7.4 14.4a4.6 4.6 0 0 1 9.2 0 4.6 4.6 0 0 1-9.2 0z"/><path d="M4.6 21.6c.8-1.6 2.4-2.6 4.6-2.8M19.4 21.6c-.8-1.6-2.4-2.6-4.6-2.8"/><path d="M10.3 15.4c1 1 2.4 1 3.4 0"/>'),
+  sugar: S('<path d="M8 12c0-3 1.6-4.8 4-4.8S16 9 16 12s-1.6 4.8-4 4.8S8 15 8 12z"/><path d="M8.2 11 3.6 7.8c.5 2.8.5 5.6 0 8.4L8.2 13M15.8 11l4.6-3.2c-.5 2.8-.5 5.6 0 8.4L15.8 13"/><path d="M13.6 7.6c-2 2.4-3 5.4-3.2 8.6"/>'),
+  getwell: S('<path d="m7.4 13 4.6 8.4 4.6-8.4z"/><path d="M12 13.4V9.6M9.6 13 7.4 9.8M14.4 13l2.2-3.2"/><circle cx="12" cy="6.4" r="2.6"/><circle cx="5.8" cy="7.8" r="2"/><path d="M18.4 9.4c1.8 0 2.6 1.2 2.2 3-1.4 0-2.4-1-2.2-3z"/>'),
   all: S('<path d="M4.5 4.5h3.4v3.4H4.5zM10.3 4.5h3.4v3.4h-3.4zM16.1 4.5h3.4v3.4h-3.4zM4.5 10.3h3.4v3.4H4.5zM10.3 10.3h3.4v3.4h-3.4zM16.1 10.3h3.4v3.4h-3.4zM4.5 16.1h3.4v3.4H4.5zM10.3 16.1h3.4v3.4h-3.4zM16.1 16.1h3.4v3.4h-3.4z"/>'),
 };
-const NAMES = { casey: 'CASEY', tendha: 'TENDHA', lala: 'LALA' };
+const NAMES = { casey: 'CASEY', tendha: 'TENDHA', lala: 'LALA', angelina: 'ANGELINA' };
 const ROWS = [...CHARACTERS.filter((c) => c !== 'casey').slice(0, 2), 'casey', ...CHARACTERS.filter((c) => c !== 'casey').slice(2)].map((ch) => [ch, ch === 'casey' ? 'EVERYBODY' : NAMES[ch]]);      // fixed for good: a hand learns where things are
 /* The disc in units of 200: the middle, the inner ring (1-5), the outer ring (6-0). The same direction is the same column. */
 const R = 200, MID = 50, RING = [[52, 122], [124, 198]], STEP = 72;

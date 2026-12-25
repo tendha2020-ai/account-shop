@@ -166,6 +166,11 @@ export const CAST = {
     hair: 'short', hairColor: 0xbb7c7a, skin: 0xe2b795, mask: false, badge: false,
     meta: { base: 'lala', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'lala' },
   },
+  angelina: {
+    role: 'doctor', height: 1.70, build: 0.90, headScale: 1.06, top: 0x1e252a, scrubs: 0x1e252a, pants: 0x2c1f1d, shoes: 0x191c1d,
+    hair: 'bun', hairColor: 0xe01b37, skin: 0xcf937a, mask: false, badge: false,
+    meta: { base: 'angelina', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'angelina' },
+  },
 };
 
 const C_PATIENT = '#a9c9ea', C_SYSTEM = '#86d6dc';

@@ -21,7 +21,7 @@ import { input, pressed } from './input.js';
 import { registerAnims } from './characters.js';
 import { CURL, FACES } from './people.js';
 import { emoteById, emoteIndex, loopSeconds, placesOf } from './emotedata.js';
-import { MOVES, makeMoves, beatOf, track, J, shrug, ss, kindOf, sizeFor } from './emotemoves.js';
+import { MOVES, makeMoves, beatOf, track, J, shrug, ss, kindOf, sizeFor, blessShade } from './emotemoves.js';
 import { takeProps, freeProps, readyProps } from './emoteprops.js';
 import * as avatars from './avatars.js';
 
@@ -35,7 +35,7 @@ registerAnims(makeMoves);
 Object.assign(CURL, {
   snap: [0.50, 0.95, 0.72, 1.05, 1.20, 1.42, 1.28, 1.45, -0.42, -0.55, 0.62],
   gun: [0.02, 0.04, 1.30, 1.42, 1.35, 1.45, 1.38, 1.45, 0.30, 0.10, -0.45], two: [0.12, 0.16, 0.10, 0.18, 1.32, 1.42, 1.36, 1.45, -0.50, -0.70, 0.40],
-  thumb: [1.35, 1.5, 1.4, 1.5, 1.42, 1.5, 1.45, 1.5, 0.42, 0.10, -0.55],
+  thumb: [1.35, 1.5, 1.4, 1.5, 1.42, 1.5, 1.45, 1.5, 0.42, 0.10, -0.55], heart: [0.55, 0.62, 1.10, 1.30, 1.20, 1.38, 1.24, 1.42, -0.25, 0.10, -0.20],
 });
 for (const [n, f] of Object.entries({
   calm: { browUp: 0.12, smile: 0.12 }, bored: { blink: 0.42, sad: 0.12, browDown: 0.10 }, smug: { smile: 0.55, squint: 0.42, browUp: 0.30, blink: 0.14 }, brow: { browUp: 1.25, smile: 0.25 },
@@ -43,6 +43,10 @@ for (const [n, f] of Object.entries({
   bliss: { blink: 1, smile: 0.62, browUp: 0.42 }, ooh: { open: 0.36, browUp: 1.15 }, kiss: { browUp: 0.55, smile: -0.35, squint: 0.20, blink: 0.35 }, worry: { sad: 0.72, browUp: 1.05, open: 0.06 },
   dizzy: { blink: 0.55, open: 0.30, browUp: 0.75, slack: 0.25 }, yell: { open: 0.85, browDown: 0.35, squint: 0.35, smile: 0.35 }, shush: { smile: -0.30, browUp: 0.75, squint: 0.12 },
   cheese: { smile: 1.25, open: 0.14, squint: 0.22, browUp: 0.70 }, puff: { oo: 1.0, browUp: 0.45, squint: 0.30 },
+  // ANGELINA: she never looks cross, she looks busy
+  sweet: { smile: 0.72, squint: 0.24, browUp: 0.52, sad: 0.16 }, beam: { smile: 1.10, squint: 0.42, browUp: 0.75, open: 0.14 }, sideeye: { smile: 0.60, browUp: 0.55, squint: 0.10 }, wink: { smile: 0.95, wink: 1, squint: 0.18, browUp: 0.55, open: 0.10 }, smooch: { oo: 0.95, smile: 0.30, browUp: 0.60, squint: 0.20, blink: 0.30 },
+  toowide: { smile: 1.70, browUp: 1.25, open: 0.20, blink: -0.25 }, focus: { smile: 0.18, browDown: 0.35, browUp: 0.20, squint: 0.20 }, effort: { browDown: 0.80, squint: 0.55, smile: 0.35, open: 0.10 }, wince: { smile: 0.45, squint: 0.90, blink: 0.45, sad: 0.35, browUp: 0.40 },
+  stiff: { smile: 1.05, browUp: 1.05, sad: 0.25 }, secret: { smile: 0.62, squint: 0.35, browUp: 0.60 }, hope: { smile: 0.40, browUp: 1.10, sad: 0.35 }, frown: { browDown: 0.60, sad: 0.45, smile: -0.15 },
 })) if (!FACES[n]) FACES[n] = f;
 
 let tunes = null;                                  // tunes.js, when it is in
@@ -52,6 +56,7 @@ const runs = new Set(), _v = new THREE.Vector3(), _g = new THREE.Vector3();
 
 /* ==================================================================================================== one run */
 
+const SHADE = {}, BLESS = { yaw: Math.PI - 0.66, length: 1.30 };
 const TUNE_OUT = 0.35, TUNE_SWAP = 0.25, SWAP = 0.15, IN = 0.15, PUFF = 0.45, FLOOR = [0.8, 0.6, 0.45, 0.35];
 class Run {
   constructor(character, id, o) {
@@ -69,7 +74,7 @@ class Run {
     character.lookAt(null); character.setGaze(null);
     this.kit = quietly(() => takeProps(id), null);
     if (this.kit) character.group.add(this.kit.group);
-    if (id === 'shadow') quietly(() => this.makeShade());
+    if (m.shade) quietly(() => this.makeShade());
     if (this.music) this.playTune();
     runs.add(this);
   }
@@ -92,18 +97,27 @@ class Run {
   makeShade() {
     if (!avatars.makeShade || !this.character.body) return;
     const s = avatars.makeShade(this.character), g = this.character.group;
-    s.character.isShade = true; s.character.setAnim('em_shade', { fade: 0, speed: 0 });
+    s.character.isShade = true; s.character.setAnim(this.m.shade, { fade: 0, speed: 0 });
     s.object.position.copy(g.position); s.object.quaternion.copy(g.quaternion); (g.parent || G.scene).add(s.object);
     this.shade = s;
   }
   stepShade(t, sink, dt) {
     const s = this.shade, g = this.character.group; if (!s) return;
+    if (this.id === 'bless') return this.stepBless(t, sink, dt);
     s.object.position.copy(g.position); s.object.quaternion.copy(g.quaternion);
     const b = beatOf('shadow', t), deep = b > 15.95 && b < 17 ? 0.10 * ss(15.95, 16.3, b) * (1 - ss(16.55, 16.95, b)) : 0;
     s.character.emo = this.s.sm; s.character.setAnimTime(t);
     if (this.upK) s.character.bones.head.rotation.x += this.upK * 0.9;                 // (once in a long while: it looks up)
     const mat = s.character.body; if (mat) quietly(() => mat.tick(dt));
     s.lay({ yaw: g.rotation.y, length: (0.82 - deep) * Math.max(0.42, this.small), floor: g.position.y, sink, wide: 1.0 });
+  }
+  /** Hers falls behind her and to one side, where whoever stands in front can see it. */
+  stepBless(t, sink, dt) {
+    const s = this.shade, g = this.character.group, o = blessShade(beatOf('bless', t), SHADE), k = Math.max(o.sink, sink), ch = s.character;
+    s.object.position.copy(g.position); s.object.quaternion.copy(g.quaternion); ch.emo = this.s.sm; ch.setAnimTime(t);
+    const h = o.beck > 0.5 ? (Math.sin((o.b - 9.75) * Math.PI * 4) > 0 ? 'point' : 'claw') : null; if (h !== this.beck) { this.beck = h; ch.setHand('R', h); }
+    if (ch.body) quietly(() => ch.body.tick(dt));
+    s.horns(o.horns); s.lay({ yaw: g.rotation.y + BLESS.yaw, length: this.small < 1 ? 0.70 : BLESS.length, floor: g.position.y, sink: k, wide: 1.10 });
   }
   /** The tune has its own idea of when beat 1 was, or a friend's message has: a small step is taken, a big one (from the top) is faded. */
   retime(t0) {

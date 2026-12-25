@@ -28,15 +28,15 @@ const WEAR = {
   pym: ['pym', ['legs']], edie: ['edie', ['legs']], okoro: ['okoro', ['legs']], aggie: ['aggie', ['legs']], aggie_coat: ['aggie_coat', []],
   unknown: ['unknown', ['legs']], new_starter: ['newstarter', []],
   casey: ['casey_0', []], casey_1: ['casey_1', []], casey_2: ['casey_2', []], casey_3: ['casey_3', []],
-  tendha: ['tendha', []], lala: ['lala', []],
+  tendha: ['tendha', []], lala: ['lala', []], angelina: ['angelina', []],
 };
 const GROUPS = {
   core: ['dani', 'gideon'], n1: ['pym', 'edie', 'okoro', 'aggie', 'unknown'], n2: ['edie', 'okoro', 'aggie', 'unknown'],
   n3: ['edie', 'okoro', 'aggie'], n4: ['okoro', 'aggie', 'aggie_coat'], n5: ['dani_n5', 'okoro'], f: ['newstarter'],
 };
 const LATER = new Set(['unknown']);                       // bed 8, behind a door of his own: the night does not wait for him
-const BLOODY = /^(dani|dani_n5|gideon|casey_\d|hands|hands_long|hands_tendha|tendha|lala)$/;
-const CHOSEN = /^(casey|tendha|lala|hands_long|hands_tendha)/;        // the players' own bodies: in no night's group, fetched when somebody has chosen them
+const BLOODY = /^(dani|dani_n5|gideon|casey_\d|hands|hands_long|hands_tendha|hands_angelina|tendha|lala|angelina)$/;
+const CHOSEN = /^(casey|tendha|lala|hands_long|hands_tendha|angelina|hands_angelina)/;        // the players' own bodies: in no night's group, fetched when somebody has chosen them
 const HANDS = /^hands/;
 
 const files = new Map();          // file → { state: 'loading' | 'ready' | 'failed', data, users, promise }
@@ -342,7 +342,10 @@ const DARK_SKIN = { okoro: 0.6, casey_1: 1.1 };
 /** Polished gold, and an eye that gives off light: for the files that have them (uGold), wherever their picture is that yellow or that white. The metal mirrors a dark room with two windows,
  *  drawn from the way the surface is turned, as bright as the light that falls on it and never quite black. In everybody's shader, so it is no program of its own. */
 const GOLD = `
-	if ( uGold > 0.5 ) {
+	if ( uGold > 1.5 ) {      // ANGELINA: her pale eye gives off a little light of its own (nothing else on her is that blue)
+		vec3 dgT = diffuseColor.rgb;
+		totalEmissiveRadiance += dgT * vec3( 0.55, 0.6, 0.6 ) * smoothstep( 0.03, 0.09, dgT.b ) * smoothstep( 3.0, 6.0, dgT.b / max( dgT.r, 0.003 ) );
+	} else if ( uGold > 0.5 ) {
 		vec3 dgC = diffuseColor.rgb;
 		float dgM = ( 1.0 - smoothstep( 0.035, 0.10, dgC.b / max( dgC.r, 0.001 ) ) ) * smoothstep( 0.10, 0.20, dgC.g / max( dgC.r, 0.001 ) ) * smoothstep( 0.05, 0.14, dgC.r );
 		float dgI = smoothstep( 0.62, 0.68, dgC.g / max( dgC.r, 0.001 ) ) * ( 1.0 - smoothstep( 0.16, 0.24, dgC.b / max( dgC.r, 0.001 ) ) ) * smoothstep( 0.4, 0.6, dgC.r );      // a golden eye is no metal
@@ -404,9 +407,9 @@ function hairMaterial(map, low) {
 }
 function materialsFor(data) {
   data.matBody = bodyMaterial(data.map, data.normalMap, data.roughnessMap, data.low);
-  data.matBody.fill = DARK_SKIN[data.file]; data.matBody.gold = /^(hands_)?tendha$/.test(data.file) ? 1 : 0;
+  data.matBody.fill = DARK_SKIN[data.file]; data.matBody.gold = /^(hands_)?tendha$/.test(data.file) ? 1 : data.file === 'angelina' ? 2 : 0;
   data.matHair = data.hairMap ? hairMaterial(data.hairMap, data.low) : null;
-  if (data.matHair && !data.low && /^(tendha|lala)$/.test(data.file)) data.matHair.roughness = 0.88;      // their dark hair went grey under the ceiling lamps
+  if (data.matHair && !data.low && /^(tendha|lala|angelina)$/.test(data.file)) data.matHair.roughness = 0.88;      // their dark hair went grey under the ceiling lamps
 }
 
 /** Tiny stand-ins with the same materials, so that their programs exist before the menu shows. */
@@ -476,9 +479,9 @@ export const FACES = {
   sad: { sad: 0.62, browUp: 0.75 }, cry: { sad: 0.9, browUp: 1, squint: 0.22, blink: 0.12, open: 0.12 }, fear: { browUp: 0.95, open: 0.22, blink: -0.22, sad: 0.2 },
   stern: { browDown: 1.15, sad: 0.30, squint: 0.28 }, sorry: { browUp: 0.7, sad: 0.32, smile: 0.08 }, asleep: { blink: 1, open: 0.05 },
   terror: { browUp: 1.6, sad: 0.35, open: 0.46, blink: -0.3 },      // held close, in bad light: it has to read through glasses
-  slack: { slack: 1, open: 0.05 }, tendha: { smile: 0.05, browUp: 0.05 }, lala: { smile: 0.42, browDown: 0.06 },
+  slack: { slack: 1, open: 0.05 }, tendha: { smile: 0.05, browUp: 0.05 }, lala: { smile: 0.42, browDown: 0.06 }, angelina: { smile: 0.22, squint: 0.12, browUp: 0.08 },
 };
-const FACE_KEYS = [...Object.keys(M), 'slack'];
+const FACE_KEYS = [...Object.keys(M), 'slack', 'wink'];          // (wink: the lid of the right eye alone)
 
 /* =================================================================================================== body */
 
@@ -588,8 +591,8 @@ class Body {
     for (const S of ['L', 'R']) R.extra['shMid' + S].position.copy(ch.bones['shoulder' + S].position);
     this.x = R.extra; this.rest = R.rest;
     this.skeleton = new THREE.Skeleton(R.bones, R.inv);
-    this.blinked = 0; this.short = data.file.startsWith('casey'); this.long = /^(gideon|aggie_coat|newstarter|edie|okoro|unknown)$/.test(data.file); this.lod = -1; this.face = new Float32Array(FACE_KEYS.length); this.faceTo = new Float32Array(FACE_KEYS.length); this.faceRate = 3;
-    this.w = new Float32Array(8); this.last = new Float32Array(9).fill(-9);
+    this.blinked = 0; this.short = data.file.startsWith('casey'); this.skirt = data.file === 'angelina'; this.long = /^(gideon|aggie_coat|newstarter|edie|okoro|unknown)$/.test(data.file); this.lod = -1; this.face = new Float32Array(FACE_KEYS.length); this.faceTo = new Float32Array(FACE_KEYS.length); this.faceRate = 3;
+    this.w = new Float32Array(8); this.last = new Float32Array(10).fill(-9);
     this.blinkAt = 1 + Math.random() * 3; this.blinkT = -1; this.t = Math.random() * 100;
     this.eyeY = 0; this.eyeP = 0; this.sacY = 0; this.sacP = 0; this.sacAt = 0; this.mouth = 0; this.mouthTo = 0; this.oo = 0;
     this.curl = { L: new Float32Array(CURL.relax), R: new Float32Array(CURL.relax) }; this.handSet = { L: null, R: null };
@@ -712,16 +715,16 @@ class Body {
     w[3] = F[3] * (1 - 0.35 * sp); w[4] = F[4] * (1 - 0.4 * sp);
     w[5] += sp * 0.10;
     if (this.data.file === 'lala') w[7] = Math.min(w[7], 0.16);           // narrower than that, her drawn upper lid breaks into pieces
-    this.morph(w, F[8]);
+    this.morph(w, F[8], Math.min(F[9], 1.02 - w[0]));
   }
-  morph(w, slack) {
+  morph(w, slack, wink) {
     const L = this.last;
-    let d = Math.abs(slack - L[8]);
+    let d = Math.max(Math.abs(slack - L[8]), Math.abs(wink - L[9]));
     for (let i = 0; i < 8; i++) d = Math.max(d, Math.abs(w[i] - L[i]));
     if (d < 0.004) return;
-    L.set(w); L[8] = slack;
-    apply(this.mesh.geometry.attributes.position, this.data.body, w, slack, this.slackSide);
-    if (this.hair) apply(this.hair.geometry.attributes.position, this.data.hair, w, slack, this.slackSide);
+    L.set(w); L[8] = slack; L[9] = wink;
+    apply(this.mesh.geometry.attributes.position, this.data.body, w, slack, this.slackSide, wink);
+    if (this.hair) apply(this.hair.geometry.attributes.position, this.data.hair, w, slack, this.slackSide, wink);
   }
   fingers(dt) {
     const ch = this.ch, k = 1 - Math.exp(-9 * dt), A = ANIM_HANDS[ch.anim];
@@ -752,7 +755,12 @@ class Body {
       const low = 1 - sst(0.16, 0.30, _w.y - _v.y);
       x['toe' + S].rotation.x = clamp(Math.asin(clamp(-up, -1, 1)), 0, 0.95) * low;
     }
-    if (this.ch._swing) {
+    if (this.skirt) {
+      // ANGELINA's short skirt: its four bones hang from the hip joints. In front never behind a thigh, at the back never before it, sideways with the leg; the other leg pulls it along a little
+      const L = b.thighL, R = b.thighR, l = pitch(L), rl = Math.asin(clamp(_v.x, -1, 1)), r_ = pitch(R), rr = Math.asin(clamp(_v.x, -1, 1));
+      const lead = (a, o) => Math.min(a + 0.40, Math.max(a, o * 0.5)) + 0.03 - 0.11 * sst(0.6, 1.4, a), lag = (a, o) => Math.max(a - 0.10 - 0.20 * (1 - sst(0, 0.5, a)), Math.min(a, o * 0.5));
+      x.skFL.rotation.set(lead(l, r_), 0, rl); x.skFR.rotation.set(lead(r_, l), 0, rr); x.skBL.rotation.set(lag(l, r_), 0, rl); x.skBR.rotation.set(lag(r_, l), 0, rr);
+    } else if (this.ch._swing) {
       // hanging cloth: in front it lies on the thigh or falls straight, whichever is further forward; behind, the other way round
       const g = hangs(b.hips), l = pitch(b.thighL), r = pitch(b.thighR), top = Math.max(l, r);
       // seated: the back goes under them, not through the chair; and the front lies on the lap, not in it
@@ -803,7 +811,7 @@ class Body {
   }
 }
 
-function apply(attr, part, w, slack, side) {
+function apply(attr, part, w, slack, side, wink) {
   if (!part.nf || !part.morphs) return;
   const a = attr.array, p = part.pos, n = part.nf * 3;
   for (let i = 0; i < n; i++) a[i] = p[i];
@@ -813,6 +821,7 @@ function apply(attr, part, w, slack, side) {
     const d = s.d;
     for (let i = 0; i < n; i++) a[i] += d[i] * k;
   }
+  const lid = part.morphs[M.blink]; if (wink > 0.01 && lid) for (let i = 0; i < n; i += 3) if (p[i] > 0) for (let c = i; c < i + 3; c++) a[c] += lid.d[c] * lid.k * wink;
   if (slack > 0.01) {                       // one side of the face hangs: the corner of the mouth, the lid, the brow
     const sd = part.morphs[M.sad], bl = part.morphs[M.blink], br = part.morphs[M.browDown];
     for (let i = 0; i < part.nf; i++) {

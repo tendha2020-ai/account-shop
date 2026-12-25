@@ -30,6 +30,7 @@ export const TUNES = {
   watch: tune('watch', 17.14286), statue: tune('statue', 20), throne: tune('throne', 18.46154), sharp: tune('sharp', 20.57143), drip: tune('drip', 21.81818),
   surf: tune('surf', 18), boxing: tune('boxing', 22.32558), quiet: tune('quiet', 22.85714), flip: tune('flip', 15.65217), shadow: tune('shadow', 22.15385),
   roundup: tune('roundup', 21.17647), reflex: tune('reflex', 20), sitcom: tune('sitcom', 16.55172), consult: tune('consult', 22.85714), visit: tune('visit', 17.14286),
+  bless: tune('bless', 19.2), bedside: tune('bedside', 20), halo: tune('halo', 18.46154), sugar: tune('sugar', 22.5), getwell: tune('getwell', 21.81818),
   // two of them he has picked up himself: once through, not a loop
   hums: { drip: { file: 'emotes/hum_drip.mp3', gain: 1, takes: [[0.15, 7.94]] }, quiet: { file: 'emotes/hum_quiet.mp3', gain: 1, takes: [[0.15, 10]] } },
 };

@@ -2,10 +2,11 @@
 // (Everybody in the story still says Casey: only the body, the hands and the emotes change.)
 //
 //   LOOKS                              sizes, files and colours
-//   castKey(ch, slot)                  a choice ('casey' | 'tendha' | 'lala') and a ward slot → the key in cast.js / people.js
+//   castKey(ch, slot)                  a choice ('casey' | 'tendha' | 'lala' | 'angelina') and a ward slot → the key in cast.js / people.js
 //   preloadAvatar(ch, priority)        → Promise<boolean>: body and hands of that choice; never rejects
 //   dressHands(hands, ch, slot)        the first-person arms: which file, skin, sleeve, cuff, and what is on the fingers
 //   setArmband(character, slot)        a thin band in the slot's colour, so that two TENDHAs can be told apart (null = off)
+//   makeHorns(character)               horns that are only in the shadow (ANGELINA)
 //   setStone(character, k)             0 … 1: marble climbs from the shoes to the hair; that body's own, never shared
 //   makeShade(character)               a second, black body lying on the floor from the feet out: a shadow with a will of its own
 //
@@ -28,6 +29,15 @@ export const LOOKS = {
     hands: { file: 'hands_long', skin: 0xf6eae0, sleeve: 0x2e3447, cuff: 0x20242f, extra: null },
     colors: { jacket: 0x30333d, shirt: 0x30333d, trousers: 0x1e1f25, shoes: 0x7a1f1d, hair: 0xbb7c7a },
   },
+  // ---- ANGELINA ----
+  angelina: {
+    key: 'angelina', name: 'ANGELINA', height: 1.70, build: 0.90, file: 'angelina', face: 'angelina',
+    hands: { file: 'hands_angelina', skin: 0xffffff, sleeve: null, cuff: null, extra: null },
+    colors: { jacket: 0x1e252a, shirt: 0x1e252a, trousers: 0x2c1f1d, shoes: 0x191c1d, hair: 0xe01b37 },
+    band: { y: 0.60, z: 0, rx: 0.0360, rz: 0.0346 },                    // her bare upper arm, between shoulder and glove (setArmband)
+    // head space, metres, R then L (measured)
+    horns: [[0.068, 0.172, -0.050], [-0.068, 0.172, -0.050]], eyes: [[0.035, 0.071, -0.122], [-0.035, 0.071, -0.122]],
+  },
 };
 const CASEY_SLEEVE = [0x9fcdab, 0xd9963a, 0x6a9cd8, 0xd273a5];          // = cast.js casey, casey_1 … casey_3
 const SLOT_COLOR = [0x9fe0b4, 0xf2c46d, 0x8fc3ff, 0xf29bc0];              // = net.js
@@ -37,18 +47,19 @@ const SLOT_COLOR = [0x9fe0b4, 0xf2c46d, 0x8fc3ff, 0xf29bc0];              // = n
  * from the head joint, hair and all; belt [y, x, z] from the hips; chest z from the chest joint; knee z in front of its joint; thigh and sleeve
  * (forearm): radius; stroke: how far his golden hand has to stay off somebody else's hair in `sharp`. unit = the body without its head.
  */
-const caseyFit = { unit: 1.720, crown: [0.200, -0.033], brow: [0.130, -0.134], side: 0.086, back: 0.072, lips: -0.105, belt: [0.040, 0.188, -0.154], chest: -0.163, knee: -0.103, thigh: 0.084, sleeve: 0.032, ears: [0.050, 0.086], stroke: 0.010 };
+const caseyFit = { unit: 1.720, crown: [0.200, -0.033], brow: [0.130, -0.134], side: 0.086, back: 0.072, lips: -0.105, belt: [0.040, 0.188, -0.154], chest: -0.163, knee: -0.103, thigh: 0.084, sleeve: 0.032, ears: [0.050, 0.086], horn: [0.060, 0.150, -0.078, 0.098], stroke: 0.010 };
 export const FIT = {
   casey: caseyFit,
   casey_1: { ...caseyFit, crown: [0.202, -0.032], back: 0.075 },
   casey_2: { ...caseyFit, crown: [0.204, -0.039], side: 0.092, back: 0.078 },
   casey_3: { ...caseyFit, crown: [0.196, -0.036], side: 0.108, back: 0.088, ears: [0.050, 0.108] },
-  tendha: { unit: 1.848, crown: [0.204, -0.066], brow: [0.130, -0.155], side: 0.093, back: 0.061, lips: -0.124, belt: [0.040, 0.170, -0.158], chest: -0.172, knee: -0.103, thigh: 0.082, sleeve: 0.030, ears: [0.050, 0.093], stroke: 0 },
-  lala: { unit: 1.709, crown: [0.272, -0.047], brow: [0.130, -0.170], side: 0.125, back: 0.088, lips: -0.137, belt: [0.040, 0.165, -0.156], chest: -0.155, knee: -0.100, thigh: 0.077, sleeve: 0.032, ears: [0.050, 0.098], stroke: 0.030 },
+  tendha: { unit: 1.848, crown: [0.204, -0.066], brow: [0.130, -0.155], side: 0.093, back: 0.061, lips: -0.124, belt: [0.040, 0.170, -0.158], chest: -0.172, knee: -0.103, thigh: 0.082, sleeve: 0.030, ears: [0.050, 0.093], horn: [0.060, 0.152, -0.100, 0.096], stroke: 0 },
+  lala: { unit: 1.709, crown: [0.272, -0.047], brow: [0.130, -0.170], side: 0.125, back: 0.088, lips: -0.137, belt: [0.040, 0.165, -0.156], chest: -0.155, knee: -0.100, thigh: 0.077, sleeve: 0.032, ears: [0.050, 0.098], horn: [0.076, 0.200, -0.088, 0.118], stroke: 0.030 },
+  angelina: { unit: 1.683, crown: [0.262, 0.006], brow: [0.122, -0.175], side: 0.090, back: 0.146, lips: -0.128, belt: [0.040, 0.158, -0.134], chest: -0.142, knee: -0.092, thigh: 0.100, sleeve: 0.030, ears: [0.045, 0.092], horn: [0.066, 0.158, -0.060, 0.100], stroke: 0.030 },      // (crown: her bun)
 };
 
 /** The one place that turns a choice into a person of cast.js. Anything unknown is Casey. */
-export function castKey(ch, slot = 0) { return ch === 'tendha' || ch === 'lala' ? ch : slot > 0 ? 'casey_' + slot : 'casey'; }
+export function castKey(ch, slot = 0) { return ch === 'tendha' || ch === 'lala' || ch === 'angelina' ? ch : slot > 0 ? 'casey_' + slot : 'casey'; }
 
 export async function preloadAvatar(ch, priority = 2) {
   const L = LOOKS[ch];
@@ -87,7 +98,40 @@ export function setArmband(character, slot) {
   const k = character.m.k / 1.85, big = character.height > 1.75;
   b.position.set(big ? 0.008 : 0.004, -character.m.upper * (big ? 0.46 : 0.60), 0.002); b.scale.set((big ? 0.075 : 0.072) * k, 0.030, (big ? 0.082 : 0.077) * k);   // round the sleeve as measured (his is rolled up)
   if (character.height === LOOKS.lala.height) { b.position.z = -0.007; b.scale.set(0.080 * k, 0.030, 0.087 * k); }                       // a wide sleeve
+  if (character.height === LOOKS.angelina.height) { const f = LOOKS.angelina.band; b.position.set(0, -character.m.upper * f.y, f.z); b.scale.set(f.rx, 0.030, f.rz); }   // her bare arm
   b.material.color.setHex(SLOT_COLOR[slot] ?? SLOT_COLOR[0]); b.visible = true;
+}
+
+/* ------------------------------------------------------------------------------- horns that only a lamp can see */
+
+let hornGeo = null;
+/** Two small horns on the head bone, 60 triangles: never drawn, they only cast (the solid program with colour and depth switched off). ANGELINA's glimpse (CONTRACT9 8.3). → { mesh, set(0 … 1), dispose() } */
+export function makeHorns(character) {
+  const at = LOOKS.angelina.horns;
+  if (!hornGeo) {
+    const pos = [], idx = [], N = 5, M = 3;
+    for (const [i, sx] of [[0, 1], [1, -1]]) {
+      const o = pos.length / 3;
+      for (let j = 0; j < M; j++) for (let n = 0; n < N; n++) {                // out, then up and in: a small bull, not a goat
+        const t = j / M, a = n / N * Math.PI * 2, r = 0.0165 * (1 - 0.72 * t), x = 0.030 * Math.sin(t * 2.2), y = 0.072 * t;
+        pos.push(at[i][0] + sx * (j ? x : -0.030) + Math.cos(a) * (j ? r : 0.022), at[i][1] + (j ? y : -0.085), at[i][2] - 0.010 * t + Math.sin(a) * (j ? r : 0.022));   // rooted in the skull: thin hair casts little
+      }
+      pos.push(at[i][0] + sx * 0.020, at[i][1] + 0.075, at[i][2] - 0.012); pos.push(at[i][0] - sx * 0.030, at[i][1] - 0.089, at[i][2]);
+      const tip = o + M * N, foot = tip + 1;
+      for (let j = 0; j < M - 1; j++) for (let n = 0; n < N; n++) { const a = o + j * N + n, b = o + j * N + (n + 1) % N; idx.push(a, a + N, b, b, a + N, b + N); }
+      for (let n = 0; n < N; n++) { const a = o + (M - 1) * N + n, b = o + (M - 1) * N + (n + 1) % N; idx.push(a, tip, b, o + n, o + (n + 1) % N, foot); }
+    }
+    hornGeo = new THREE.BufferGeometry(); hornGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); hornGeo.setIndex(idx); hornGeo.computeVertexNormals();
+    hornGeo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0), 3));
+  }
+  const m = emoteMats().solid.clone(); m.colorWrite = false; m.depthWrite = false;
+  const mesh = new THREE.Mesh(hornGeo, m); mesh.name = 'horns'; mesh.castShadow = true; mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.visible = false;
+  character.bones.head.add(mesh);
+  return {
+    mesh,
+    set(k) { mesh.visible = k > 0.01; const s = Math.max(0.01, k); mesh.scale.set(1, s, 1); mesh.position.y = at[0][1] * (1 - s); },   // they grow out of the hair
+    dispose() { mesh.removeFromParent(); m.dispose(); },
+  };
 }
 
 /* ------------------------------------------------------------------------------------------------- marble */
@@ -207,7 +251,7 @@ export function setStone(character, k) {
 
 /* -------------------------------------------------------------------------------------- the second shadow */
 
-const _F = new THREE.Matrix4();
+const _F = new THREE.Matrix4(), _hs = new THREE.Vector3();
 /**
  * → { character, object, lay(o), dispose() }. `character` is posed like anybody else (setAnim, update …): it stands where the
  * other one stands, but what is drawn of it is its flat black print on the floor, starting at the feet.
@@ -230,6 +274,21 @@ export function makeShade(character) {
     }
     place();
   }
+  let horns = null, hk = 0;
+  /** Two flat black horns on its head, k of them out (0 … a little over 1). */
+  function grow(k) {
+    hk = k; if (horns) { horns.visible = k > 0.02 && !!sh.body && o.sink < 0.9; return; } if (k <= 0.02) return;
+    const f = FIT[key] || FIT.casey, h = f.horn, p = [], nn = [], idx = [], N = 7;
+    // drawn long, straight back from whoever they belong to: seen flat from the front they stand up like horns
+    for (const s of [1, -1]) for (let i = 0; i <= N; i++) { const t = i / N, w = 0.030 * (1 - t) ** 0.6, x = s * (f.side * 0.80 + 0.085 * Math.sin(t * 2.6)), y = -0.16 + 0.80 * t, j = p.length / 3; p.push(x - w, y, 0, x + w, y, 0); nn.push(0, 0, 1, 0, 0, 1); if (i < N) idx.push(j, j + 1, j + 3, j, j + 3, j + 2, j, j + 3, j + 1, j, j + 2, j + 3); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(p.length).fill(0), 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nn, 3)); geo.setIndex(idx);
+    const m = emoteMats().solid.clone(); m.polygonOffset = true; m.polygonOffsetFactor = -3; m.polygonOffsetUnits = -3;
+    horns = new THREE.Mesh(geo, m); horns.name = 'shade:horns'; horns.frustumCulled = false; horns.renderOrder = 7; horns.raycast = () => {}; horns.matrixAutoUpdate = horns.matrixWorldAutoUpdate = false; sh.group.add(horns);
+    horns.onBeforeRender = () => {
+      const e = sh.group.matrixWorld.elements, l = Math.hypot(e[0], e[2]) || 1, c = e[0] / l, d = e[2] / l, w = 1.15 * (1 - o.sink * 0.6), b = Math.max(0.01, hk) * (1 - o.sink);
+      _hs.set(0, h[1], h[2]).applyMatrix4(sh.bones.head.matrixWorld).applyMatrix4(_F); horns.matrixWorld.set(c * w, -d * b, 0, _hs.x, 0, 0, 1, _hs.y, d * w, c * b, 0, _hs.z, 0, 0, 0, 1);
+    };
+  }
   function place() {
     const g = sh.group, x = g.position.x, z = g.position.z, y0 = o.floor ?? g.position.y, l = o.length * (1 - o.sink), dx = -Math.sin(o.yaw) * l, dz = -Math.cos(o.yaw) * l, w = o.wide * (1 - o.sink * 0.35);
     // (x, y, z) → feet + (offset on the floor) + direction * height; a hair of thickness keeps it the right way round
@@ -239,7 +298,7 @@ export function makeShade(character) {
   }
   const up = sh.update.bind(sh);
   sh.update = (dt) => { up(dt); place(); };
-  return { character: sh, object: sh.group, lay(p = {}) { Object.assign(o, p); place(); return this; }, dispose() { sh.dispose(); } };
+  return { character: sh, object: sh.group, horns: grow, lay(p = {}) { Object.assign(o, p); place(); return this; }, dispose() { if (horns) { horns.removeFromParent(); horns.geometry.dispose(); horns.material.dispose(); } sh.dispose(); } };
 }
 
 /* ------------------------------------------------------------------------------- the emotes' three materials */

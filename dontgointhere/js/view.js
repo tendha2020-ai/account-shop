@@ -30,10 +30,10 @@ const NEAR_OUT = 0.8, NEAR_IN = 1.1;                          // boom shorter th
 const TOP = 2.3, LOW = 0.3;
 const SWING = 0.6, BACKIN = 0.25;
 const FRONT = 3.0, FRONT_Y = 1.35, CHEST = 1.12;
-const NEARER = { watch: 2.1, sharp: 2.1, quiet: 2.1, statue: 2.5, throne: 2.6, boxing: 2.6, sitcom: 2.6, consult: 2.6 };                      // small gestures want a camera that is closer
+const NEARER = { watch: 2.1, sharp: 2.1, quiet: 2.1, statue: 2.5, throne: 2.6, boxing: 2.6, sitcom: 2.6, consult: 2.6, bless: 2.4, bedside: 2.6, halo: 2.1, getwell: 2.5 };                      // small gestures want a camera that is closer
 /* What of an emote has to be in plain sight, in the dancer's own frame [right, up, back, weight]; ± = on both sides. */
 const SHOW = [[0, 1.62, 0, 2], [0, 1.1, 0, 2], [0, 0.3, 0, 2.5]], ARMS = [[0.5, 1.2, 0, 1]];
-const WIDE = { surf: [[1.04, 0.55, -0.85, 1.5], [1.04, 0.55, 0, 1], [1.04, 1.8, -0.42, 1.5]], throne: [[0.4, 0.4, 0.25, 1], [0.45, 1.5, 0.3, 1]], drip: [[0.75, 1, -0.2, 1]], flip: [[0.7, 1.2, 0, 1]], boxing: [[0.7, 1, 0, 1]], shadow: [[0.6, 0.1, 0, 1]], roundup: [[0.6, 1.9, 0, 1]], reflex: [[0.8, 1.35, 0, 1]], visit: [[0.8, 1.35, 0, 1]], sitcom: [[0.7, 1.5, 0, 1]] };
+const WIDE = { surf: [[1.04, 0.55, -0.85, 1.5], [1.04, 0.55, 0, 1], [1.04, 1.8, -0.42, 1.5]], throne: [[0.4, 0.4, 0.25, 1], [0.45, 1.5, 0.3, 1]], drip: [[0.75, 1, -0.2, 1]], flip: [[0.7, 1.2, 0, 1]], boxing: [[0.7, 1, 0, 1]], shadow: [[0.6, 0.1, 0, 1]], roundup: [[0.6, 1.9, 0, 1]], reflex: [[0.8, 1.35, 0, 1]], visit: [[0.8, 1.35, 0, 1]], sitcom: [[0.7, 1.5, 0, 1]], bless: [[0.7, 0.1, 0.5, 1]], sugar: [[0.7, 1.4, 0, 1]], getwell: [[0.45, 1.1, -0.45, 1]] };
 const HEADROOM = { surf: 2.55, statue: 2.4, throne: 2.25, roundup: 2.25, visit: 2.25, flip: 2.25, drip: 2.2 };             // m: how high up the picture has to reach (others 2.05)
 const CLOSEST = 0.9, HIGH = 2.12, HIGH_IN = 0.45, HIGH_OUT = 1.5;                    // no 0.9 m on any side: from above, out of a corner, that near and that far
 const WIDEST = 0.7, NARROWEST = 1.5;                                                 // the lens in a small room, and on a tall screen, where the picture is wide enough without
