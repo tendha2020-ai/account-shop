@@ -98,7 +98,7 @@ class Run {
     if (!avatars.makeShade || !this.character.body) return;
     const s = avatars.makeShade(this.character), g = this.character.group;
     s.character.isShade = true; s.character.setAnim(this.m.shade, { fade: 0, speed: 0 });
-    s.object.position.copy(g.position); s.object.quaternion.copy(g.quaternion); (g.parent || G.scene).add(s.object);
+    s.object.position.copy(g.position); s.object.quaternion.copy(g.quaternion); s.object.visible = false; (g.parent || G.scene).add(s.object);
     this.shade = s;
   }
   stepShade(t, sink, dt) {
@@ -141,6 +141,7 @@ class Run {
     if (this.tune) this.listen(now, dt);
     const t = Math.max(0, now - this.t0), b = this.beat = beatOf(this.id, t), age = now - this.began;
     s.dt = dt; s.age = age;
+    if (this.shade) this.shade.object.visible = ch.group.visible;                  // (no shadow of somebody who is not drawn)
     if (ch.group.visible) {
       ch.emo = s.sm; ch.setAnimTime(t);                                                          // (the owner's ch.update(dt) after this moves the fade, the fingers and the face on)
       if (ch._fade > 0 || Math.abs(ch.lookYaw) > 0.005) fromBones(ch);            // (a look over the shoulder turns the chest, and the hands with it: what they hold has to come along)

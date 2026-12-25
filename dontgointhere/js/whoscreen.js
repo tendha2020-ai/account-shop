@@ -104,7 +104,7 @@ export function initWho() {
   function ready() {
     if (!body) return false;
     const j = body._dressJob, B = body.body;
-    return !!(B && B.data && (!j || B.data.file === j.file)) || now() - bodyAt > 6;
+    return !!(B && B.data && (!j || B.data.file === j.file)) || (!B && now() - bodyAt > 6);                  // (the plain figure will do then, not the last card's person)
   }
   const tail = [];                                                          // over, but its props are still going
   function stopAct(fade = 0.2) { if (playing) { try { playing.stop(fade); if (!playing.done) tail.push(playing); } catch { /* gone */ } playing = null; } }

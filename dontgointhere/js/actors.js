@@ -765,6 +765,19 @@ export function initActors() {
     m.path = nm.path; m.cum = nm.cum; m.i = 1; m.doors = nm.doors; m.best = Infinity; m.bestT = 0;
   }
 
+  /** You stand on the very place he is going to. */
+  function taken(m) {
+    const e = m.path[m.path.length - 1];
+    return player.has && !player.hidden && !m.o.ignorePlayer && Math.hypot(e.x - player.x, e.z - player.z) < MIN_SEP + 0.1;
+  }
+  /** Then next to you will do: in the same room, and out of the swing of its doors (one may be about to shut behind him). */
+  function nearEnough(a, m) {
+    const e = m.path[m.path.length - 1], L = G.level, x = a.pos.x, z = a.pos.z;
+    if (!(m.heldT > 0.6 || m.past) || a._prop || !taken(m) || Math.hypot(e.x - x, e.z - z) > 1.8 || !L || !L.doors || L.roomAt(x, z) !== L.roomAt(e.x, e.z)) return false;
+    for (const d of L.doors.values()) if (d.pos && Math.hypot(d.pos.x - x, d.pos.z - z) < 1.1) return false;
+    return true;
+  }
+
   /** You stand (or dance) in the only way there is, and have for three seconds: he squeezes past you, as close to a wall as it takes. (He used to wait until the story put him at his goal, in plain view.) */
   function squeeze(a, m, dt) {
     if (m.past) {
@@ -772,11 +785,11 @@ export function initActors() {
       if (Math.hypot(a.pos.x - player.x, a.pos.z - player.z) > 1.35 || m.past > 6) { m.past = 0; m.ghost = m.was; }
       return;
     }
-    if (a.speed > 0.4) m.heldT = 0;                                           // (heldT: all of it, whatever steps aside were tried and led nowhere)
+    if (a.speed > 0.4 && !taken(m)) m.heldT = 0;                              // (heldT: all of it, whatever steps aside were tried and led nowhere; round a goal you stand on he would circle for ever)
     if (m.heldT < 3.5) return;
     const at = m.path[m.path.length - 1], T = m.path[m.i] || at, yaw = yawTo(a.pos.x, a.pos.z, T.x, T.z), rx = Math.cos(yaw), rz = -Math.sin(yaw);
     for (const s of [0.6, -0.6, 0.45, -0.45, 0.3, -0.3, 0]) {
-      const x = player.x + rx * s, z = player.z + rz * s, rest = spotFree(x, z, 0.2) ? navPath(x, z, at.x, at.z, m.o.unlock) : null;
+      const x = player.x + rx * s, z = player.z + rz * s, rest = spotFree(x, z, 0.2) && (!G.world || !G.world.segmentClear || G.world.segmentClear(a.pos.x, a.pos.z, x, z, { sight: false, radius: 0.15 })) ? navPath(x, z, at.x, at.z, m.o.unlock) : null;
       if (rest) { replacePath(a, m, [{ x: a.pos.x, z: a.pos.z }, { x, z }, ...rest]); break; }
     }
     m.was = m.ghost; m.ghost = true; m.past = 1e-3; m.blockedT = m.heldT = 0;
@@ -788,7 +801,8 @@ export function initActors() {
     const o = m.o;
     squeeze(a, m, dt);
     const vmax = o.speed;
-    const r = advance(a, m, dt, vmax);
+    let r = advance(a, m, dt, vmax);
+    if (r !== 'arrived' && nearEnough(a, m)) { const h = { x: a.pos.x, z: a.pos.z }; replacePath(a, m, [h, h]); r = 'arrived'; }
     if (r === 'arrived') {
       const dest = m.path[m.path.length - 1];
       if (o.arriveYaw != null && !m.arriving) {

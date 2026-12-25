@@ -251,7 +251,7 @@ export function setStone(character, k) {
 
 /* -------------------------------------------------------------------------------------- the second shadow */
 
-const _F = new THREE.Matrix4(), _hs = new THREE.Vector3();
+const _hs = new THREE.Vector3();
 /**
  * → { character, object, lay(o), dispose() }. `character` is posed like anybody else (setAnim, update …): it stands where the
  * other one stands, but what is drawn of it is its flat black print on the floor, starting at the feet.
@@ -259,7 +259,7 @@ const _F = new THREE.Matrix4(), _hs = new THREE.Vector3();
  */
 export function makeShade(character) {
   const src = character.body, sh = makeCharacter({ ...character.spec }), key = (src && character._dressJob && character._dressJob.key) || character.spec.id;      // (the person, not the file: CASEY's is called casey_0)
-  const o = { yaw: 0, length: 1, floor: null, sink: 0, wide: 1 };
+  const o = { yaw: 0, length: 1, floor: null, sink: 0, wide: 1 }, _F = new THREE.Matrix4();      // (_F: its own, the horns read it when they are drawn)
   sh.isShade = true;                                                       // (no contact patches for it: people.js)
   dressPerson(sh, key, {}, () => { if (sh.body) blacken(sh.body); }, true);
   if (!sh.body) for (const m of sh.meshes) m.visible = false;               // never the plain figure

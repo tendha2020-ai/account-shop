@@ -42,7 +42,10 @@ export function makeGlimpse() {
   const rest = () => { endShow(); endLook(); endClap(); endDuel(); clap = null; still = 0; };
   const night = () => { rest(); tonight.eyes = tonight.horns = tonight.looks = tonight.claps = 0; };
   for (const e of ['scare', 'emote:surprise']) events.on(e, () => { scareAt = G.time; });
-  events.on('night:start', night); events.on('night:stop', night); night();
+  let nightNo = G.night;
+  events.on('night:stop', rest);
+  events.on('night:start', () => { const c = G.story && G.story.ctx; if (c && c.skipping && nightNo === G.night) return rest(); nightNo = G.night; night(); });      // (a guest catching up: the same night still)
+  night();
   for (const e of ['caught', 'caught:remote']) events.on(e, (d) => { if (d && d.who && !d.final && !tonight.claps) { endClap(); clap = { who: d.who, t: CLAP.after }; } });
 
   /* ------------------------------------------------------------------------------------------------ who is where */

@@ -91,12 +91,12 @@ export function initView() {
     return body;
   }
   function hideBand() { if (body && body._armband) body._armband.visible = false; }        // alone nobody needs telling apart
-  /** Dressed in the file of the present choice, or waited long enough: then the plain figure is shown. */
+  /** Dressed in the file of the present choice, or waited long enough: then the plain figure is shown (never somebody else's body, however long it takes). */
   function bodyReady() {
     if (!body) return false;
     const j = body._dressJob, B = body.body;
     if (B && B.data && (!j || B.data.file === j.file)) return true;
-    return performance.now() / 1000 - bodyAt > WAIT_BODY;
+    return !B && performance.now() / 1000 - bodyAt > WAIT_BODY;
   }
   function plainShadows() {
     // the torch starts inside your own chest: your body must not throw its shadow over the whole room
@@ -415,6 +415,7 @@ export function initView() {
     for (const t of TRY) { const r = overhead(t); if (r < HIGH_IN) continue; const v = cost(t, r, HIGH); if (v < hv - 0.01) { hv = v; ha = t; hr = r; } }
     if (hv < 3.4 && hv < least + 0.4) return { a: ha, r: hr, v: hv, high: true, none: false };
     if (least < 3.4) return { a: best, r: room, v: least, high: false, none: false };
+    if (mate) { const q = mate; mate = null; try { return bestView(); } finally { mate = q; } }      // (no place for the two of you: then you alone)
     return { a: 0, r: CLOSEST, v: 9, high: false, none: true };                          // nothing to be seen from anywhere: your own eyes
   }
   /** Free way outwards at the height of the high shot, m, with the dancer still in sight from there. */
