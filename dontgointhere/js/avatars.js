@@ -1,4 +1,4 @@
-// avatars.js — the makers' own two people you can play as: TENDHA, the night manager, and LALA, the relay runner.
+// avatars.js — the makers' own two people you can play as: TENDHA and LALA.
 // (Everybody in the story still says Casey: only the body, the hands and the emotes change.)
 //
 //   LOOKS                              sizes, files and colours
@@ -19,14 +19,14 @@ import { makeCharacter } from './characters.js';
 
 export const LOOKS = {
   tendha: {
-    key: 'tendha', name: 'TENDHA', line: 'the night manager', height: 1.84, build: 0.94, file: 'tendha', face: 'tendha',
+    key: 'tendha', name: 'TENDHA', height: 1.84, build: 0.94, file: 'tendha', face: 'tendha',
     hands: { file: 'hands_tendha', skin: 0xffeade, sleeve: null, cuff: null, extra: null },
     colors: { jacket: 0x232629, shirt: 0xece6da, trousers: 0x1b1b1e, shoes: 0x121214, hair: 0x2c2926 },
   },
   lala: {
-    key: 'lala', name: 'LALA', line: 'the relay runner', height: 1.73, build: 0.99, file: 'lala', face: 'lala',
-    hands: { file: 'hands_long', skin: 0xf6eae0, sleeve: 0x4a5063, cuff: 0x32353f, extra: null },
-    colors: { jacket: 0x3a3e4d, shirt: 0x3a3e4d, trousers: 0x21232c, shoes: 0x7a1f1d, hair: 0xbb7c7a },
+    key: 'lala', name: 'LALA', height: 1.73, build: 0.99, file: 'lala', face: 'lala',
+    hands: { file: 'hands_long', skin: 0xf6eae0, sleeve: 0x2e3447, cuff: 0x20242f, extra: null },
+    colors: { jacket: 0x30333d, shirt: 0x30333d, trousers: 0x1e1f25, shoes: 0x7a1f1d, hair: 0xbb7c7a },
   },
 };
 const CASEY_SLEEVE = [0x9fcdab, 0xd9963a, 0x6a9cd8, 0xd273a5];          // = cast.js casey, casey_1 … casey_3
@@ -82,7 +82,7 @@ const veins = (x, y) => {
   return Math.pow(1 - Math.abs(n), 9) * 0.55 + Math.pow(1 - Math.abs(m), 14) * 0.35;
 };
 /** The same picture in stone: its light and dark stay (folds, brows, buttons), its colours go. */
-function stonePicture(img, S, hair) {
+function stonePicture(img, S, hair, bare = null) {
   const cv = document.createElement('canvas'); cv.width = cv.height = S;
   const g = cv.getContext('2d', { willReadFrequently: true });
   g.drawImage(img, 0, 0, S, S);
@@ -94,13 +94,32 @@ function stonePicture(img, S, hair) {
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const o = (y * S + x) * 4, u = Math.min(bw - 1.001, Math.max(0, x / B - 0.5)), v = Math.min(bw - 1.001, Math.max(0, y / B - 0.5)), i = u | 0, j = v | 0, p = u - i, q = v - j;
     const m = (av[j * bw + i] * (1 - p) + av[j * bw + i + 1] * p) * (1 - q) + (av[(j + 1) * bw + i] * (1 - p) + av[(j + 1) * bw + i + 1] * p) * q;
-    const l = (a[o] * 0.3 + a[o + 1] * 0.59 + a[o + 2] * 0.11 + 10) / m;
+    let l = (a[o] * 0.3 + a[o + 1] * 0.59 + a[o + 2] * 0.11 + 10) / m;
+    if (bare) l = 1 + (l - 1) * (1 - 0.92 * bare[o + 3] / 255);
     let w = (hair ? 150 : 196) * (0.52 + 0.48 * Math.min(1.35, Math.max(0.25, l)));
     w *= 1 - 0.42 * veins(x * f, y * f);
     a[o] = w * 1.0; a[o + 1] = w * 0.985; a[o + 2] = w * 0.95;
   }
   g.putImageData(im, 0, 0);
   return cv;
+}
+/** Where the picture shows his neck and his arms: ink is no relief, the marble there is plain. */
+const INKED = /^(neck|shoulder|elbow|foreTw|hand|(th|in|mi|ri|pi)[AB])/;
+/** and the pieces of his picture that are the neck up to the jaw: left, top, right, bottom */
+const NECK = [[0.262, 0, 0.46, 0.385], [0.225, 0, 0.35, 0.1], [0.225, 0.3, 0.35, 0.39], [0.12, 0.345, 0.345, 0.46], [0.26, 0.45, 0.345, 0.66], [0.705, 0.545, 0.815, 0.725]];
+function inkedSkin(data, S) {
+  const idx = data.body.lods[0].idx, U = data.body.uv.array, si = data.body.skinIndex.array;
+  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d', { willReadFrequently: true }), ink = data.bones.map((n) => INKED.test(n));
+  const on = (i) => { const u = U[i * 2] / 65535, v = U[i * 2 + 1] / 65535; return ink[si[i * 4]] || NECK.some((r) => u > r[0] && v > r[1] && u < r[2] && v < r[3]); };
+  g.lineWidth = 3; g.beginPath();
+  for (let t = 0; t < idx.length; t += 3) {
+    if (!on(idx[t]) || !on(idx[t + 1]) || !on(idx[t + 2])) continue;
+    for (let c = 0; c < 3; c++) { const i = idx[t + c] * 2, x = U[i] / 65535 * S, y = U[i + 1] / 65535 * S; if (c) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.closePath();
+  }
+  g.fill(); g.stroke();
+  return g.getImageData(0, 0, S, S).data;
 }
 const like = (t, img) => { const c = new THREE.CanvasTexture(img); c.flipY = false; c.colorSpace = t.colorSpace; c.anisotropy = t.anisotropy; return c; };
 /** Everything the marble of one kind of body needs, made once and kept while somebody may turn to stone. */
@@ -113,7 +132,7 @@ function stoneOf(data) {
   for (let i = 0; i < high.length; i++) high[i] = pos[i * 3 + 1] / H + 0.012 * Math.sin(pos[i * 3] * 23 + pos[i * 3 + 2] * 17);
   for (let t = 0; t < n; t++) { const a = high[idx[t * 3]], b = high[idx[t * 3 + 1]], c = high[idx[t * 3 + 2]]; order[t] = t; top[t] = Math.max(a, b, c); low[t] = Math.min(a, b, c); }
   order.sort((a, b) => low[a] - low[b]);
-  s = { S, body: stonePicture(data.map.image, S, false), hair: data.hairMap ? like(data.hairMap, stonePicture(data.hairMap.image, data.low ? 256 : 512, true)) : null, order, top, low, high, idx, uv };
+  s = { S, body: stonePicture(data.map.image, S, false, data.file === 'tendha' ? inkedSkin(data, S) : null), hair: data.hairMap ? like(data.hairMap, stonePicture(data.hairMap.image, data.low ? 256 : 512, true)) : null, order, top, low, high, idx, uv };
   stones.set(data, s);
   return s;
 }

@@ -1,4 +1,4 @@
-// signature.js — "Made by TENDHA & Lala".
+// signature.js — "Made by TENDHA, Lala & Angelina".
 // The makers' signature: a badge in the menus, a small mark during play, and framed
 // portraits on the walls of the ward. Self-contained (brings its own CSS).
 
@@ -7,8 +7,9 @@ import { THREE, G, events } from './core.js';
 export const MAKERS = [
   { id: 'tendha', name: 'TENDHA', img: 'assets/tendha.jpg' },
   { id: 'lala', name: 'Lala', img: 'assets/lala.jpg' },
+  { id: 'angelina', name: 'Angelina', img: 'assets/angelina.jpg' },
 ];
-export const SIGNATURE_TEXT = 'Made by TENDHA & Lala';
+export const SIGNATURE_TEXT = 'Made by TENDHA, Lala & Angelina';
 
 const assetUrl = (rel) => new URL('../' + rel, import.meta.url).href;
 
@@ -39,6 +40,7 @@ const CSS = `
 #sigDock.mode-pause { left: 50%; transform: translateX(-50%); }
 #sigDock.mode-end { left: 50%; transform: translateX(-50%); }
 @media (max-height: 430px) { #sigDock .sig { font-size: 10px; } #sigDock.mode-play .sig { font-size: 7px; } #sigDock.mode-play.look .sig { font-size: 9px; } }
+@media (max-width: 350px) { #sigDock .sig { font-size: 10px; } }
 #boot .sig { margin-top: 18px; font-size: 11px; opacity: .9; }
 `;
 
@@ -51,7 +53,7 @@ function ensureCss() {
   document.head.appendChild(st);
 }
 
-/** A DOM badge: the two portraits and "Made by TENDHA & Lala". */
+/** A DOM badge: the three portraits and "Made by TENDHA, Lala & Angelina". */
 export function signatureBadge() {
   ensureCss();
   const el = document.createElement('div');
@@ -68,7 +70,7 @@ export function signatureBadge() {
   }
   const text = document.createElement('span');
   text.className = 'sig-text';
-  text.innerHTML = '<small>Made by</small><b>TENDHA</b> &amp; <b>Lala</b>';
+  text.innerHTML = '<small>Made by</small><b>TENDHA</b>, <b>Lala</b> &amp; <b>Angelina</b>';
   el.append(faces, text);
   return el;
 }
@@ -122,7 +124,7 @@ const FACE_YAW = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 };   // Pla
 let plaqueTex = null;
 function plaqueTexture() {
   if (plaqueTex) return plaqueTex;
-  const W = 1024, H = 200;
+  const W = 1662, H = 200;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
@@ -138,7 +140,7 @@ function plaqueTexture() {
     g.fillStyle = '#17130a'; g.fillText(text, W / 2, y);
   };
   engrave('MADE BY', 52, '700 40px Georgia, "Times New Roman", serif', '14px');
-  engrave('TENDHA & Lala', 128, '700 86px Georgia, "Times New Roman", serif', '3px');
+  engrave('TENDHA, Lala & Angelina', 128, '700 88px Georgia, "Times New Roman", serif', '3px');
   plaqueTex = new THREE.CanvasTexture(c);
   plaqueTex.colorSpace = THREE.SRGBColorSpace;
   plaqueTex.anisotropy = 8;
@@ -160,25 +162,25 @@ function sharedParts() {
     frameGeo: new THREE.BoxGeometry(0.44, 0.44, 0.035),
     mountGeo: new THREE.PlaneGeometry(0.39, 0.39),
     photoGeo: new THREE.PlaneGeometry(0.33, 0.33),
-    plaqueGeo: new THREE.PlaneGeometry(0.66, 0.13),
+    plaqueGeo: new THREE.PlaneGeometry(1.08, 0.13),
     frameMat: new THREE.MeshStandardMaterial({ color: 0x2a1c12, roughness: 0.6, metalness: 0.05 }),
     mountMat: new THREE.MeshStandardMaterial({ color: 0xd8d2bd, roughness: 0.95 }),
     plaqueMat: new THREE.MeshStandardMaterial({ map: plaqueTexture(), roughness: 0.45, metalness: 0.25 }),
-    photos: { tendha: photo('assets/tendha.jpg'), lala: photo('assets/lala.jpg') },
+    photos: { tendha: photo('assets/tendha.jpg'), lala: photo('assets/lala.jpg'), angelina: photo('assets/angelina.jpg') },
   };
   return shared;
 }
 
-/** One wall piece: two framed portraits side by side over a brass plate. Faces +z, centred on its origin. */
+/** One wall piece: the framed portraits side by side over a brass plate. Faces +z, centred on its origin. */
 export function makeSignatureFrames() {
   const s = sharedParts();
   const group = new THREE.Group();
   group.name = 'signature_frames';
   MAKERS.forEach((m, i) => {
-    const x = (i === 0 ? -1 : 1) * 0.27;
+    const x = (i - (MAKERS.length - 1) / 2) * 0.49;
     const frame = new THREE.Mesh(s.frameGeo, s.frameMat);
     frame.position.set(x, 0, 0.0175);
-    frame.rotation.z = (i === 0 ? 1 : -1) * 0.012;                 // hung a little crooked
+    frame.rotation.z = [0.012, -0.008, -0.013][i] || 0;                 // hung a little crooked
     const mount = new THREE.Mesh(s.mountGeo, s.mountMat);
     mount.position.set(0, 0, 0.0185);
     const pic = new THREE.Mesh(s.photoGeo, s.photos[m.id]);

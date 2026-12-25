@@ -77,6 +77,14 @@ body.dg-wheel-open .dg-tut, body.dg-emoting .dg-tut { opacity: 0 !important; tra
   .dg-hud.is-touch.has-roster-many .dg-items { top: calc(var(--st) + 150px); }
   body:has(#touch.is-on) #sigDock.mode-play { left: calc(env(safe-area-inset-left, 0px) + 12px); transform: none; }
 }
+/* three names are as wide as the space left of EMOTE on a narrow phone: two lines there ("TENDHA, Lala" / "& Angelina") */
+@media (orientation: portrait) and (max-width: 480px) {
+  body:has(#touch.is-on) #sigDock.mode-play .sig-text { width: 10.2em; white-space: normal; text-align: left; }
+  body:has(#touch.is-on) #sigDock.mode-play.look .sig { font-size: 9px; }
+}
+@media (orientation: portrait) and (max-width: 350px) {
+  body:has(#touch.is-on) #sigDock.mode-play .sig, body:has(#touch.is-on) #sigDock.mode-play.look .sig { font-size: 7px; }
+}
 
 /* ------------------------------------------------------------ who's on shift? */
 

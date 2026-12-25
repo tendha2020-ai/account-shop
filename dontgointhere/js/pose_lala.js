@@ -3,7 +3,7 @@
 import { registerAnims } from './characters.js';
 
 const T = { arm: [-0.056, 0.212, 0.066], pole: [-1, 0.10, -0.15], hand: [-0.6, 0.35, 0], other: [0.03, 0.10, 0.2, 0.22] };
-export const POSE = { anim: 'pose_lala', face: 'lala', yaw: -0.22, view: { top: 1.83, tall: 0.62, wide: 0.60, eye: 1.45, aside: 0 }, hands: { L: 'flat', R: 'loose' }, T };
+export const POSE = { anim: 'pose_lala', face: 'lala', yaw: -0.22, view: { top: 1.83, tall: 0.655, wide: 0.63, eye: 1.45, aside: 0.024 }, hands: { L: 'flat', R: 'loose' }, T };
 registerAnims((P) => ({
   pose_lala: { fn: (t) => {
     const k = P.C.k, b = Math.sin(t * 1.25), o = POSE.T;

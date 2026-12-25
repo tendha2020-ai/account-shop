@@ -22,7 +22,7 @@ import { THREE, G, events, saveSettings, loadSave, clamp, clamp01 } from './core
 
 const TITLE = 'Dont Go In There';
 const TAGLINE = 'You work nights. There is one rule.';
-const SIGN_TEXT = 'Made by TENDHA & Lala';          // signature.js SIGNATURE_TEXT (used if that module is missing)
+const SIGN_TEXT = 'Made by TENDHA, Lala & Angelina';          // signature.js SIGNATURE_TEXT (used if that module is missing)
 const NAME_KEY = 'dgit.name.v1';                     // duo panel: the player's name
 const NAME_DEFAULT = 'Birdie';                       // what the ward calls the new starter
 

@@ -162,7 +162,7 @@ export const CAST = {
     meta: { base: 'tendha', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'tendha' },
   },
   lala: {
-    role: 'doctor', height: 1.73, build: 0.99, headScale: 1.08, top: 0x3a3e4d, scrubs: 0x3a3e4d, pants: 0x21232c, shoes: 0x7a1f1d,
+    role: 'doctor', height: 1.73, build: 0.99, headScale: 1.08, top: 0x30333d, scrubs: 0x30333d, pants: 0x1e1f25, shoes: 0x7a1f1d,
     hair: 'short', hairColor: 0xbb7c7a, skin: 0xe2b795, mask: false, badge: false,
     meta: { base: 'lala', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'lala' },
   },

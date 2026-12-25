@@ -9,7 +9,7 @@
 //            wristband, the syringe and the cardigan → Gideon F-18 → the doors a crack, 46 m of dark hall → 20:47 at
 //            the kiosk (F-19..F-22) → the door (F-24) → 03:06 → Gideon, the mint, F-25/F-26, 03:07 → the long tone →
 //            the TIMEKEEPER printout (the door log, every row in Casey's name) → the clipping → the title card →
-//            credits ("Made by TENDHA & Lala") → the ending screen: "Clock in again" (Night 1) / "Title".
+//            credits ("Made by TENDHA, Lala & Angelina") → the ending screen: "Clock in again" (Night 1) / "Title".
 //   'early'  F2 "You went in there" (variant = the night, 2..4). The lovely room, Gideon's shadow on the curtain, his
 //            line for that night (N4: Aggie in the wheelchair first), the door clicks, Dani F2-05/F2-06, the hand,
 //            the long tone → the printout → "YOU WENT IN THERE. Night n of 5." → "Retry Night n" / "Title".
@@ -131,7 +131,7 @@ const CSS = `
 .dge-credits__small { font-size: .78em; letter-spacing: .32em; text-transform: uppercase; color: #77827a; margin: .9em 0 .35em; }
 .dge-credits__line { margin: .2em 0; }
 .dge-credits__sig { display: flex; justify-content: center; margin: .4em 0 .2em; }
-.dge-credits__sig .sig { font-size: clamp(15px, 2.6vw, 22px); }
+.dge-credits__sig .sig { font-size: min(clamp(15px, 2.6vw, 22px), 3.1vw); }
 .dge-credits__sig .sig-faces img { width: 3.4em; height: 3.4em; }
 .dge-credits__made { margin-top: 1.1em; font-size: 1.05em; letter-spacing: .26em; text-transform: uppercase; color: #e2ebdf; }
 .dge-credits__skip { position: absolute; right: calc(env(safe-area-inset-right, 0px) + 18px); bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
@@ -1277,7 +1277,7 @@ async function credits(ctx, K) {
   sigWrap.appendChild(signatureBadge());
   const cards = [
     card(mk('dge-credits__big', TEXT.TITLE), mk('dge-credits__line', 'Five nights on Larkspur Ward.')),
-    // the badge already reads "Made by TENDHA & Lala"; SIGNATURE_TEXT stays as its accessible label only
+    // the badge already reads "Made by TENDHA, Lala & Angelina"; SIGNATURE_TEXT stays as its accessible label only
     card(sigWrap),
     card(mk('dge-credits__small', 'The ward'), mk('dge-credits__line', 'was built in your browser as you played.'),
       mk('dge-credits__line', 'Voices are computer-generated.'),

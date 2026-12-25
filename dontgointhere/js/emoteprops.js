@@ -487,7 +487,7 @@ KITS.boxing = {
 /* ------------------------------------------------------------------------------------ LALA 3: the headphones */
 /** The band and the cups press the spikes down: which points of the hair, where they are and where they go (metres from the head joint). The numbers are those of the headphones in `step`. */
 const BAND = { z: -0.006, y: 0.130, a: 0.104, b: 0.111, cup: 0.070, in: 0.096 };
-function curls(body) {
+function spikes(body) {
   const h = body && body.hair; if (!h) return null;
   const sk = body.skeleton, m = sk.boneInverses[sk.bones.findIndex((b) => b.name === 'head')], attr = h.geometry.attributes.position, P = body.data.hair.pos, I = [], D = []; if (!m || attr.array === P) return null;
   for (let i = body.data.hair.nf; i < attr.count; i++) {
@@ -507,7 +507,7 @@ function press(c, k) {
 }
 KITS.quiet = {
   build(k) {
-    k.rest = () => { press(k.curls, 0); k.curls = null; };
+    k.rest = () => { press(k.spikes, 0); k.spikes = null; };
     const m = 0x7fd0b0, d = 0x2b3230, g = [tor(m, 0.092, 0.0085, 0, 0.030, 0, 0, 0, 0, 7, 20, PI)];
     for (const s of [-1, 1]) g.push(rod(m, [s * 0.092, 0.032, 0], [s * 0.093, -0.002, 0], 0.0075), turn(m, [[0, 0.018], [0.026, 0.017], [0.034, 0.008], [0.034, -0.002], [0.028, -0.010]], 16, s * 0.098, -0.016, 0, 0, 0, -s * PI / 2), turn(d, [[0.034, -0.002], [0.036, -0.012], [0.026, -0.019], [0, -0.016]], 16, s * 0.098, -0.016, 0, 0, 0, -s * PI / 2), box(0xf1e8d2, 0.003, 0.016, 0.016, s * 0.117, -0.016, 0, PI / 4));
     k.phones = k.mesh(g); k.soft(40); k.fx(16);
@@ -519,8 +519,8 @@ KITS.quiet = {
     W.position.set(mix(nx, h[0], up), mix(ny, h[1], up) + over, mix(nz, h[2], up) + over * 0.4);
     _q.set(J.chest.q[0], J.chest.q[1], J.chest.q[2], J.chest.q[3]).multiply(_q2.setFromAxisAngle(_p.set(1, 0, 0), 1.35)); W.quaternion.set(J.head.q[0], J.head.q[1], J.head.q[2], J.head.q[3]); _q.slerp(W.quaternion, up); W.quaternion.copy(_q);
     W.scale.setScalar(u * mix(1.12, 1.20, up)); W.scale.y *= 1 + 0.06 * up; W.scale.x *= 1 + 0.38 * sin(up * PI);
-    if (s.ch && s.ch.body && (!k.curls || k.curls.body !== s.ch.body)) k.curls = curls(s.ch.body);
-    press(k.curls, ss(0.45, 0.85, up));
+    if (s.ch && s.ch.body && (!k.spikes || k.spikes.body !== s.ch.body)) k.spikes = spikes(s.ch.body);
+    press(k.spikes, ss(0.45, 0.85, up));
     const S = k.S; S.begin(); _u.set(-0.095, -0.03, 0).applyQuaternion(W.quaternion).multiplyScalar(W.scale.x).add(W.position); on(J.chest, -0.115 * u, -0.15 * u, -0.085 * u);
     S.tube(hang(_u.x, _u.y, _u.z, v3[0], v3[1], v3[2], 0.10 * (1 - up) + 0.02, 7), 7, 0.0022, rgb(0x7fd0b0)); S.end();
     const F = k.F; F.begin();

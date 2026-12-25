@@ -1693,6 +1693,7 @@ class Character {
       sk['hand' + S].position.set(-side * 0.012 * m.k, -0.052 * m.k * this.spec.armScale, -0.004 * m.k);
     }
     sk.back.position.set(0, 0.03 * m.k, 0.078 * m.k * m.dz); sk.head.position.set(0, 0.28 * m.headH, -0.03 * m.headH);
+    if (this._armband && this._armband.visible) setArmband(this, this._slot);           // it was put on with the other person's measurements
   }
   /** Fingers of one hand: null = by what the hand is doing, or a name of people.js's CURL table. */
   setHand(side, name) { if (this.body) this.body.handSet[side] = name || null; return this; }

@@ -349,10 +349,12 @@ const GOLD = `
 		if ( dgM > 0.0 ) {
 			vec3 dgV = normalize( vViewPosition ), dgR = reflect( - dgV, normal );
 			float dgH = dgR.y * 0.82 - dgR.x * 0.58 + 0.10 * sin( dgR.x * 3.0 + dgR.z * 2.0 );      // a wide window above and to the left, a dim floor, a dark line between them
-			float dgA = 0.24 + 0.38 * ( 1.0 - smoothstep( -0.85, -0.10, dgH ) ) + 0.90 * smoothstep( 0.02, 0.60, dgH ), dgB = smoothstep( 0.52, 0.80, dgH );
+			float dgP = clamp( ( dgC.r - 0.25 ) / 0.75, 0.0, 1.0 );      // painted: bright along the backs of the fingers, deep in the creases and in the palm
+			float dgA = 0.26 + 0.30 * ( 1.0 - smoothstep( -0.90, -0.20, dgH ) ) + 0.48 * smoothstep( 0.0, 0.55, dgH ), dgB = smoothstep( 0.60, 0.86, dgH ) * ( 0.35 + 0.65 * dgP );
 			dgA *= 0.45 + 0.55 * smoothstep( 0.0, 0.35, dot( normal, dgV ) );
 			float dgL = min( dot( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3( 0.5, 0.4, 0.1 ) ) / max( 0.02, dot( dgC, vec3( 0.5, 0.4, 0.1 ) ) ), 1.0 );
-			vec3 dgG = mix( vec3( 0.075, 0.022, 0.0012 ), vec3( 1.0, 0.43, 0.012 ), clamp( dgA, 0.0, 1.0 ) ) + vec3( 0.55, 0.48, 0.12 ) * dgB;
+			dgA = dgA * ( 0.68 + 0.47 * dgP ) + 0.30 * smoothstep( 0.72, 1.0, dgP );
+			vec3 dgG = mix( mix( vec3( 0.070, 0.021, 0.0008 ), vec3( 0.67, 0.245, 0.007 ), smoothstep( 0.05, 0.58, dgA ) ), vec3( 1.15, 0.74, 0.14 ), smoothstep( 0.58, 0.98, dgA ) ) + vec3( 0.60, 0.50, 0.16 ) * dgB;
 			reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, dgG * ( 0.035 + 1.20 * dgL ), dgM );
 			reflectedLight.indirectDiffuse *= 1.0 - dgM;
 			reflectedLight.directSpecular *= mix( vec3( 1.0 ), vec3( 2.2, 1.35, 0.35 ), dgM );
@@ -473,7 +475,7 @@ export const FACES = {
   sad: { sad: 0.62, browUp: 0.75 }, cry: { sad: 0.9, browUp: 1, squint: 0.22, blink: 0.12, open: 0.12 }, fear: { browUp: 0.95, open: 0.22, blink: -0.22, sad: 0.2 },
   stern: { browDown: 1.15, sad: 0.30, squint: 0.28 }, sorry: { browUp: 0.7, sad: 0.32, smile: 0.08 }, asleep: { blink: 1, open: 0.05 },
   terror: { browUp: 1.6, sad: 0.35, open: 0.46, blink: -0.3 },      // held close, in bad light: it has to read through glasses
-  slack: { slack: 1, open: 0.05 }, tendha: { smile: 0.12, browUp: 0.05 }, lala: { smile: 0.36, browDown: 0.12 },
+  slack: { slack: 1, open: 0.05 }, tendha: { smile: 0.05, browUp: 0.05 }, lala: { smile: 0.42, browDown: 0.06 },
 };
 const FACE_KEYS = [...Object.keys(M), 'slack'];
 
@@ -708,6 +710,7 @@ class Body {
     w[2] = F[2] + sp * this.oo * 0.55;
     w[3] = F[3] * (1 - 0.35 * sp); w[4] = F[4] * (1 - 0.4 * sp);
     w[5] += sp * 0.10;
+    if (this.data.file === 'lala') w[7] = Math.min(w[7], 0.16);           // narrower than that, her drawn upper lid breaks into pieces
     this.morph(w, F[8]);
   }
   morph(w, slack) {
@@ -1102,7 +1105,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
     s.q1.setFromEuler(new THREE.Euler(v.r[0], sg * v.r[1], sg * v.r[2], 'YXZ'));
     s.curl = CURL[v.c];
   }
-  let want = 'hands', from = null, cuffs = null, cuffHex = null, extra = null, arms = null, sleeves = null, x = null, rest = null, own = null, blood = 0, bloodWas = -1, tremble = 0, time = 0, dataH = null, skel = null, disposed = false;
+  let want = 'hands', from = null, cuffs = null, cuffHex = null, extra = null, arms = null, sleeves = null, lent = null, x = null, rest = null, own = null, blood = 0, bloodWas = -1, tremble = 0, time = 0, dataH = null, skel = null, disposed = false;
   let sleeveHex = sleeve, lamp = null;
   const rigApi = {
     group, sockets, empty: true,
@@ -1116,7 +1119,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       return rigApi;
     },
     get pose() { return { L: st.L.name, R: st.R.name }; },
-    /** Whose arms (avatars.js dressHands): the file, the colours, and what is on the fingers ('ring' | 'plaster' | null). The arms worn now stay until the new ones are in. */
+    /** Whose arms (avatars.js dressHands): the file, the colours, and an extra part of the file, if it has one. The arms worn now stay until the new ones are in. */
     look(o = {}) {
       want = o.file || 'hands'; if (o.skin != null) { skin = o.skin; if (arms) arms.material.color.setHex(skin); }
       if (o.cuff !== undefined) cuffHex = o.cuff;
@@ -1125,6 +1128,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       loadPerson(want);
       return o.sleeve !== undefined ? rigApi.setSleeve(o.sleeve) : rigApi;
     },
+    /** The colour of the sleeves, null = none. Arms that have no sleeve (his are bare) borrow the knitted ones of the usual hands (update). */
     setSleeve(hex) { sleeveHex = hex; if (sleeves) { sleeves.visible = hex != null; if (hex != null) sleeves.material.color.setHex(hex); } return rigApi; },
     setBlood(k) { blood = clamp01(k || 0); return rigApi; },
     setTremble(k) { tremble = clamp01(k || 0); return rigApi; },
@@ -1135,6 +1139,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
   function strip() {
     if (!arms) return;
     for (const m of [arms, sleeves, cuffs]) if (m) { m.removeFromParent(); dropGeometry(m.geometry, dataH.body); m.material.dispose(); }
+    if (lent) { lent.dispose(); lent = null; const h = files.get('hands'); if (h) h.users--; }
     skel.dispose(); for (const b of loose) b.removeFromParent();
     const f = files.get(from); if (f) f.users--;
     arms = sleeves = cuffs = from = null; loose = []; bloodWas = -1; rigApi.empty = true;
@@ -1164,15 +1169,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       bones.push(b || idle);
     });
     skel = new THREE.Skeleton(bones, inv);
-    const mk = (g, col) => {
-      const geo = geometryFor(data.body); geo.setIndex(indexFor(data.body, HI, new Set(g === 'cuff' ? [g, extra] : [g])));
-      const mat = data.matBody.clone(); mat.color.setHex(col);
-      const m = new THREE.SkinnedMesh(geo, mat);
-      m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; m.raycast = () => {}; m.name = 'viewhands:' + g;
-      m.bindMode = 'attached';
-      group.add(m); m.bind(skel, new THREE.Matrix4());
-      return m;
-    };
+    const mk = (g, col) => wearOn(data, skel, g, col);
     arms = mk('arms', skin); if (data.body.lods[0].groups.sleeve) { sleeves = mk('sleeve', sleeveHex ?? 0xffffff); sleeves.visible = sleeveHex != null; }
     if (data.body.lods[0].groups.cuff) cuffs = mk('cuff', cuffHex ?? 0xffffff);
     const L = (n) => { const i = data.bones.indexOf(n); return new THREE.Vector3(data.pos[i * 3], data.pos[i * 3 + 1], data.pos[i * 3 + 2]); };
@@ -1181,12 +1178,32 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
     rigApi.empty = false;
     update(1e-3);
   }
+  function wearOn(data, bones, g, col) {
+    const geo = geometryFor(data.body); geo.setIndex(indexFor(data.body, HI, new Set(g === 'cuff' ? [g, extra] : [g])));
+    const mat = data.matBody.clone(); mat.color.setHex(col);
+    const m = new THREE.SkinnedMesh(geo, mat);
+    m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; m.raycast = () => {}; m.name = 'viewhands:' + g;
+    m.bindMode = 'attached';
+    group.add(m); m.bind(bones, new THREE.Matrix4());
+    return m;
+  }
+  /** The knitted sleeves of the usual hands on these arms: the same joints, a little larger if the arms are. */
+  function borrowSleeves() {
+    const f = files.get('hands');
+    if (!f) { loadPerson('hands'); return; }
+    if (f.state !== 'ready' || !f.data.body.lods[0].groups.sleeve) return;
+    const d = f.data, k = dataH.head.H / d.head.H, inv = d.bones.map((n, i) => new THREE.Matrix4().makeScale(k, k, k).multiply(restMatrix(d, i, _m).invert()));
+    lent = new THREE.Skeleton(d.bones.map((n) => skel.bones[Math.max(0, dataH.bones.indexOf(n))]), inv);
+    f.users++;
+    sleeves = wearOn(d, lent, 'sleeve', sleeveHex);
+  }
   function update(dt) {
     if (from !== want) {
       const f = files.get(want), h = files.get('hands');
       if (f && f.state === 'ready') { strip(); build(f.data, want); } else if (rigApi.empty && h && h.state === 'ready') build(h.data, 'hands');
     }
     if (rigApi.empty) return;
+    if (!sleeves && sleeveHex != null) borrowSleeves();
     time += dt;
     if (lamp) lamp.visible = st.R.name === 'torch' && st.R.k > 0.35;
     const lv = Math.ceil(blood * 5 - 1e-6);

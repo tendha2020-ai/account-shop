@@ -666,7 +666,7 @@ export function initPlayer() {
       vhTorch.visible = !!T;
       if (T) { const so = vh.sockets[T]; vhTorch.position.set(so.position.x, so.position.y + 0.004, so.position.z - 0.02); vhTorch.rotation.set(0.10, (T === 'R' ? 0.10 : -0.10), 0); }
     }
-    if (sleeveOn !== sleeveHex && sleeveHex != null) { sleeveOn = sleeveHex; try { vh.setSleeve(sleeveHex); } catch (err) { /* same */ } }
+    if (sleeveOn !== sleeveHex) { sleeveOn = sleeveHex; if (sleeveHex != null) try { vh.setSleeve(sleeveHex); } catch (err) { /* same */ } }
     try {
       vh.setTremble(clamp01(Math.max(trembleSet, holdingBreath ? 0.6 : 0, exertion * 0.5, ((fx.fear || 0) - 0.5) * 0.8)));
       vh.setBlood(bloodSet);

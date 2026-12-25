@@ -1,6 +1,6 @@
 # Credits and licences
 
-Dont Go In There is made by TENDHA & Lala. The game's code, story, pictures of the makers, level, music (composition) and drawn textures are their own.
+Dont Go In There is made by TENDHA, Lala & Angelina. The game's code, story, pictures of the makers, level, music (composition) and drawn textures are their own.
 This page lists everything in the game that came from somebody else. Every recording, instrument, face and surface below was released
 into the public domain (CC0 1.0 or the Public Domain Mark) by the people named; they did not have to be named, and we thank them.
 Nothing was shipped as downloaded: sounds were cut, layered, filtered and re-encoded, pictures resized, recoloured and re-encoded, bodies re-shaped and re-dressed.
@@ -30,9 +30,9 @@ All hair is our own: strips drawn and combed by our own code. `rosa.webp` is our
 
 The package also credits, for its community pieces: Margaret Toigo, Elvaerwyn, culturalibre, RehmanPolanski, aethelraed, mindfront and wdg (CC0 1.0).
 
-TENDHA and LALA (`tendha.*`, `lala.*`) and their first-person arms (`hands_long.*`) are designs of our own, built on the same package (all CC0 1.0): MakeHuman's base body, shapes and
-rig weights, skins (middleage_caucasian_male, young_african_female, young_caucasian_male), eyebrow001 and 009, eyes, teeth, eyelashes01, male_casualsuit03 and 06, male_elegantsuit01, shoes02 and 03,
-and the community suit `outfit_toigo_suit_with_dinner_jacket` (Margaret Toigo, going by its file name). Hair, spectacles, watch chain, headphones, plasters, ring, armband, marble and paint are ours.
+TENDHA and LALA (`tendha.*`, `lala.*`) and their first-person arms (`hands_tendha.*`, `hands_long.*`) are built by us on the same package (all CC0 1.0): MakeHuman's base body, shapes and rig weights,
+the skins young_caucasian_male_bare and young_caucasian_male, eyes, teeth, male_casualsuit06 and 02, male_elegantsuit01, shoes03 and 02. Faces, hair, brows, scar, tattoos, waistcoat, sleeves, collar, tie, gold, hood, zip and all paint are our own work.
+Their looks are unofficial fan-made looks after the makers' avatar pictures: the original figures belong to their owners, and this game is free and not connected with them.
 
 ## Surfaces (assets/tex)
 
@@ -766,10 +766,11 @@ Every file in assets/ is covered by one of these lines. `*` stands for the size 
 
 | Files | Made from |
 |---|---|
-| tendha.jpg, lala.jpg | the makers' own pictures |
+| tendha.jpg, lala.jpg, angelina.jpg | the makers' own pictures |
 | CREDITS.md | this page |
 | voice/*/*.mp3 (254 clips) | the two voice models above |
-| people/aggie.*, people/aggie_coat.*, people/casey_0.*, people/casey_1.*, people/casey_2.*, people/casey_3.*, people/dani.*, people/dani_n5.*, people/edie.*, people/gideon.*, people/hands.*, people/hands_long.*, people/lala.*, people/newstarter.*, people/okoro.*, people/pym.*, people/tendha.*, people/unknown.* | MakeHuman pieces above, re-shaped, re-dressed and re-painted by us; hair our own |
+| people/aggie.*, people/aggie_coat.*, people/casey_0.*, people/casey_1.*, people/casey_2.*, people/casey_3.*, people/dani.*, people/dani_n5.*, people/edie.*, people/gideon.*, people/hands.*, people/newstarter.*, people/okoro.*, people/pym.*, people/unknown.* | MakeHuman pieces above, re-shaped, re-dressed and re-painted by us; hair our own |
+| people/tendha.*, people/hands_tendha.*, people/lala.*, people/hands_long.* | MakeHuman pieces named under "People", re-shaped by us; faces, hair, clothes details and paint our own |
 | people/rosa.webp | our own render |
 | tex/*/ceiling.webp, tex/*/ceiling_n.webp | OfficeCeiling001, Leaking001, Leaking003, Leaking004 |
 | tex/*/floor_n.webp, tex/*/floor_r.webp, tex/*/lino.webp, tex/*/macro_floor.webp, tex/*/macro_wall.webp, tex/*/tile_floor.webp, tex/*/tile_floor_n.webp, tex/*/tile_floor_r.webp, tex/*/wall_tile.webp, tex/*/wall_tile_n.webp, tex/*/wall_tile_r.webp | Granite002A, Granite005A, Tiles133A, Plastic013A, Concrete036, Smear002, Fingerprints001, Fingerprints005, Scratches003, Scratches005, SurfaceImperfections003, 008, 013 |
