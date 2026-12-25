@@ -643,7 +643,7 @@ export function initView() {
   let saveT = 0;
   function save() { clearTimeout(saveT); saveT = setTimeout(saveSettings, 250); }
 
-  events.on('state', (e) => { if (e && (e.state === 'menu' || e.state === 'ending')) leave(); refreshButton(); });
+  events.on('state', (e) => { if (e && (e.state === 'menu' || e.state === 'ending')) leave(); if (e && e.state === 'menu' && G.camera) lens(1); refreshButton(); });
   events.on('night:start', () => { wantEmote = false; stayT = 0; leave(); if (G.settings.thirdPerson) ensureBody(); });
   events.on('night:stop', () => { wantEmote = false; leave(); });
   events.on('chase', (e) => { if (e && e.state === 'pursue') toEyes('threat'); });

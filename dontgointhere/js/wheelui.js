@@ -242,7 +242,7 @@ export function initWheel() {
   const mark = (on) => { const b = document.querySelector('.tc-emote'); if (b) b.classList.toggle('is-on', on); };
   function close() {
     if (!isOpen) return;
-    isOpen = false; keep = null;
+    isOpen = false; keep = null; hold = false;                                // G still down does not open it again: that takes a new press
     root.classList.remove('is-open');
     document.body.classList.remove('dg-wheel-open', 'dg-wheel-all');
     mark(false);
@@ -278,7 +278,7 @@ export function initWheel() {
   function toast(t) { if (t && G.hud && G.hud.toast) G.hud.toast(t, 1.4); }
   /** → 'on' | 'wait' | false. Nothing is lost by asking: what cannot be now, waits a moment (emotes.js). */
   function play(id) {
-    close();
+    hold = false; close();
     if (!emoteById(id)) return false;
     if (!G.emotes) {                                                         // its files are still on their way
       wanted = { id, till: now() + WAIT, still: !walking() }; if (G.wantEmotes) G.wantEmotes();
