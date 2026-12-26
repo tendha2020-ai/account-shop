@@ -11,6 +11,8 @@
 //   G.view.body           your own Character (made when first asked for in a night), else null
 //   G.view.auto           why the view is in first person by itself just now, or null
 //   G.view.cameraSees(v)  is that point in the camera's picture while the camera is not in your head (player.canSee asks: nobody goes in plain view)
+//   G.view.look()         { yaw, pitch } of the camera of an emote, or null: an emote that goes along (emotes.js `riding`) walks by it from then on, and
+//                         the camera follows from behind; the player looks round with it as in third person (rideView)
 //   G.view.mate           somebody { x, z } who belongs in the picture of your emote as well (glimpse.js: the other one of a dance-off), or null
 //   G.view.whyEyes()      why an emote is seen through your own eyes just now ('threat', 'scare', 'led', …), or null; whyFirst(): the same for third person
 //
@@ -29,6 +31,7 @@ const BACK = 2.3, SIDE = 0.45, SIDE_AIM = 0.78, UP = 0.12;   // the boom, m (SID
 const SKIN = 0.2, RING = 0.18;                                // how far the camera keeps off a wall; the fatness of the check
 const NEAR_OUT = 0.8, NEAR_IN = 1.1;                          // boom shorter than this: first person, until it is this long again
 const TOP = 2.3, LOW = 0.3;
+const RIDE = 2.7, RIDE_SIDE = 0.50, RIDE_DOWN = 0.21, RIDE_OUT = 1.0, RIDE_MIN = 0.32;      // the camera of an emote that goes along: its boom, a little to one side, looking a little down (rad); it gets as near as RIDE_MIN, looking down from above; nearer than that: your own eyes, until RIDE_OUT
 const SWING = 0.6, BACKIN = 0.25;
 const FRONT = 3.0, FRONT_Y = 1.35, CHEST = 1.12;
 const NEARER = { watch: 2.1, sharp: 2.1, quiet: 2.1, statue: 2.5, throne: 2.6, boxing: 2.6, sitcom: 2.6, consult: 2.6, bless: 2.4, bedside: 2.6, halo: 2.1, getwell: 2.5 };                      // small gestures want a camera that is closer
@@ -42,6 +45,9 @@ const EYES_STAY = { threat: 1.5, scare: 1, led: 0.5 };                          
 const AHEAD = { surf: 0.42, statue: 0.42 };                              // m: this one is danced that far in front of where you stand
 const BLINK = 0.45, STAY = 0.9;                               // s: a boom that is too short for a moment is put up with; once in first person it is for a while
 const SIDES = [0, 0.32, -0.32];
+const SOON = [0.12, 0.25, 0.4, 0.55, 0.75], CLOSER = 1.8, FASTEST = 4.5;      // s: how far ahead it looks where the boom will be; how fast it comes in for that, and at most, m/s
+const BELOW = 1.87;                                           // m: as high as the end of the boom may be where it goes through a door
+const WHISK = [[0.22, 0.5], [0.45, 1.1], [0.75, 1.9]];         // rad beside the boom, and how much longer it may be than the way there
 const TRY = [0, 20, -20, 35, -35, 52, -52, 70, -70, 105, -105, 140, -140, 180].map((d) => (d * Math.PI) / 180);
 const TRY2 = [40, -40, 60, -60, 80, -80, 100, -100, 120, -120, 138, -138, 152, -152, 164, -164].map((d) => (d * Math.PI) / 180);      // both of you: from the side, or past one of you
 const WAIT_BODY = 6;                                          // s: a body file that does not come: the plain figure will do
@@ -106,15 +112,15 @@ export function initView() {
   function stepBody(dt, show) {
     if (!body) return;
     const p = G.player, g = body.group, vel = p.vel, emoting = mode === 'emote' || !!(G.emotes && G.emotes.self);
-    if (!show && !emoting && bodyReady() && !g.visible) return;
+    if (!show && !emoting && bodyReady() && !g.visible) { g.rotation.z = 0; return; }
     g.visible = show;
     g.position.set(p.pos.x, p.pos.y || 0, p.pos.z);
-    g.rotation.set(0, p.yaw, 0);
+    const E0 = G.emotes, way = E0 ? E0.heading : null, face = way == null ? p.yaw : way; g.rotation.set(0, face, way == null ? 0 : E0.roll);
     if (!emoting) {
       const want = animOf(p), v = p.speed || 0;
       if (want === 'walk' || want === 'run') {
         const ss = (body.strideSpeed && body.strideSpeed[want]) || (want === 'run' ? 3.5 : 1.3);
-        if (vel && Math.hypot(vel.x, vel.z) > 0.25) body.setWay(angleDelta(p.yaw, Math.atan2(-vel.x, -vel.z)));      // backing away and side-stepping are steps of their own
+        if (vel && Math.hypot(vel.x, vel.z) > 0.25) body.setWay(angleDelta(face, Math.atan2(-vel.x, -vel.z)));      // backing away and side-stepping are steps of their own
         body.setAnim(want, { speed: clamp(v / ss, 0.35, 1.8), fade: 0.25 });
       } else if (body.anim !== 'idle') body.setAnim('idle', { fade: 0.3 });
     }
@@ -220,7 +226,7 @@ export function initView() {
     }
   }
   /* Friends (co-op) stand where a camera wants to be: upright posts, wider while they dance with something. */
-  let folk = [], minding = true, through = false;
+  let folk = [], minding = true, through = false, drapes = true;
   const pool = [];                                                                        // (their places are used again: nothing new per frame)
   const mind = (x, z, r) => { const n = folk.length, f = pool[n] || (pool[n] = { x: 0, z: 0, r: 0 }); f.x = x; f.z = z; f.r = r; folk.push(f); };
   function seeFolk(everybody = false) {
@@ -245,7 +251,7 @@ export function initView() {
       if (t <= 0 || q < r * r) continue;
       const h = r * r - (q - t * t); if (h > 0) f = Math.min(f, t - Math.sqrt(h));
     }
-    if (near.length) {
+    if (near.length && drapes) {                                                         // (dear: not for where it might be in a moment)
       RC.ray.origin.copy(o); RC.ray.direction.copy(dir); RC.near = 0; RC.far = f; hits.length = 0;
       for (const m of near) m.raycast(RC, hits);
       for (const h of hits) if (h.distance < f) f = h.distance;
@@ -259,6 +265,7 @@ export function initView() {
   const bk = new THREE.Vector3();
   /** How far sideways there is room, on that side. */
   function shoulder(sign, want) { if (!sign) return 0; b.copy(a).multiplyScalar(sign); return clamp(cast2(piv, b, want + SKIN + 0.05) - SKIN - 0.05, 0, want); }
+  let back = BACK;                                                                         // (how long the boom would like to be)
   function camAt(s, len, out) { out.copy(piv).addScaledVector(a, s).addScaledVector(bk, len); out.y = clamp(out.y + UP * clamp(len / BACK, 0, 1), LOW, TOP); return out; }
   /** Is your head in plain sight from there? */
   function sees(s, len) {
@@ -269,10 +276,10 @@ export function initView() {
   /** The longest boom over that shoulder: a fat ray back (the middle and four round it), and from its end you must still be seen. */
   function boomAt(s) {
     c.copy(piv).addScaledVector(a, s);
-    let free = cast2(c, bk, BACK + SKIN);
+    let free = cast2(c, bk, back + SKIN);
     for (let i = 0; i < 4; i++) {
       const u = i === 0 ? RING : i === 1 ? -RING : 0, v = i === 2 ? RING : i === 3 ? -RING : 0;
-      P0.copy(bk).multiplyScalar(BACK).addScaledVector(a, u).addScaledVector(d, v);
+      P0.copy(bk).multiplyScalar(back).addScaledVector(a, u).addScaledVector(d, v);
       const L = P0.length(); P0.divideScalar(L);
       free = Math.min(free, cast2(c, P0, L + SKIN));
     }
@@ -291,7 +298,7 @@ export function initView() {
   }
   /** The third-person picture into (P1, Q1); false when there is no room behind you. A friend at your heels is no wall: rather than lose the view, you look through him. */
   function third(dt) {
-    minding = true; seeFolk();
+    minding = true; back = BACK; seeFolk();
     if (folk.length) {
       const p = G.player, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), far = through ? 2.3 : 1.7;      // (once through, it stays so until he is well away)
       through = folk.some((q) => { const x = q.x - p.pos.x, z = q.z - p.pos.z, back = x * sy + z * cy, off = Math.abs(x * cy - z * sy); return back > 0 && back < far && off < q.r + 0.75; });
@@ -509,6 +516,111 @@ export function initView() {
     if (mate && em.drift && !em.high) { const [by, me, him] = pairFrom(P1); em.side = damp(em.side, (by + Math.sign(by) * (him - me)) / 2, 5, dt); } else if (em.side) { em.side = damp(em.side, 0, 5, dt); if (Math.abs(em.side) < 1e-4) em.side = 0; }
     aimAt(em.aim); M.lookAt(P1, P0, UPV); Q1.setFromRotationMatrix(M);
   }
+
+  /* ------------------------------------------- the camera of an emote that goes along */
+
+  let RL = RIDE, RY = 0;                                                       // the boom of this ride, and how much higher it is looked at (emotedata.js far, over)
+  const pv0 = new THREE.Vector3(), rv = { on: false, x: 0, z: 0, len: RIDE, want: RIDE, side: 0, up: 0, shortT: 0, closed: false, lamp: 0 };
+  const riding = () => !!(G.emotes && G.emotes.riding);
+  function startRide(fresh) {
+    const p = G.player;
+    rv.on = true; rv.x = p.pos.x; rv.z = p.pos.z; rv.side = 0; rv.up = 0; rv.shortT = 0; rv.want = RL; rv.len = RL; rv.first = true; rv.lamp = fresh ? 1 : 0;
+    lampOn = fresh ? true : lampOn; lampWas = p.flashlight; polar = false;
+    if (input.lookTo === orbit) input.lookTo = null;
+  }
+  /** Free way straight back from the pivot at that angle beside the boom, m. */
+  function whisker(ang) { const c0 = Math.cos(ang), s0 = Math.sin(ang); P0.set(bk.x * c0 + bk.z * s0, bk.y, bk.z * c0 - bk.x * s0); return cast2(piv, P0, RL + SKIN) - SKIN; }
+  /** How high it is over the boom, and just ahead of you: a high camera comes down for a lintel in good time, and stays down until it is through. */
+  function headroom(p) {
+    const sy = Math.sin(p.yaw), cy = Math.cos(p.yaw), v = p.vel || pv0.set(0, 0, 0); let h = 3; b.set(0, 1, 0);
+    for (const t of [0, 0.3, 0.6, 0.9]) { P0.set(rv.x + sy * rv.len * t, 1.3, rv.z + cy * rv.len * t); h = Math.min(h, 1.3 + cast(P0, b, 1.7)); }
+    for (const t of [0.2, 0.45]) { P0.set(rv.x + v.x * t, 1.3, rv.z + v.z * t); h = Math.min(h, 1.3 + cast(P0, b, 1.7)); }
+    return h;
+  }
+  /** The boom's three directions for a look (yaw, pitch): bk back along it, a to the right, d across both. */
+  function boomTo(yaw, pitch) { const cp = Math.cos(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw); a.set(cy, 0, -sy); bk.set(sy * cp, -Math.sin(pitch), cy * cp); d.crossVectors(bk, a).normalize(); }
+  /** Which share of the way from the head to the camera is really free (a thin line): farther out it never is, not for one frame. */
+  function tight() {
+    P0.copy(a).multiplyScalar(rv.side).addScaledVector(bk, rv.len); const L = P0.length(); if (L < 0.05) return 1; P0.divideScalar(L);
+    let f = cast(piv, P0, L + 0.12); c.copy(P0);
+    for (let i = 0; i < 4; i++) { P0.copy(c).multiplyScalar(L).addScaledVector(i < 2 ? a : d, i & 1 ? -0.07 : 0.07); const l = P0.length(); f = Math.min(f, cast(piv, P0.divideScalar(l), L + 0.12)); }
+    return clamp((f - 0.12) / L, 0, 1);
+  }
+  /**
+   * From behind, over the head of the one who goes: the player looks (yaw, pitch), the camera is at the end of a boom behind that look. What is about to
+   * come between is met before it does (SOON): under a lintel, past a door post, else nearer; only a wall that is there already (tight) counts at once.
+   * It gets longer again slowly. Where it is short the camera rises and looks down.
+   */
+  function rideView(dt) {
+    const p = G.player, yaw = p.yaw, look = clamp(p.pitch - RIDE_DOWN, -0.95, 0.42);
+    if (!rv.on) rv.first = true;
+    if (rv.first || Math.hypot(p.pos.x - rv.x, p.pos.z - rv.z) > 1.5) { rv.x = p.pos.x; rv.z = p.pos.z; }
+    rv.x = damp(rv.x, p.pos.x, 14, dt); rv.z = damp(rv.z, p.pos.z, 14, dt);
+    const go = (EMOTES.find((e) => G.emotes.self && e.id === G.emotes.self.id) || EMOTES[0]).go || {}; RL = rv.first ? RIDE + (go.far || 0) : damp(RL, RIDE + (go.far || 0), 4, dt); const ov = go.over ? Math.min(go.over, headroom(p) - 2.2) : 0, to = Math.max(0, ov); RY = rv.first ? to : damp(RY, to, to < RY ? 9 : 2, dt);
+    piv.set(rv.x, 1.45 + RY, rv.z); softNear(); back = RL;
+    const pref = G.settings.leftHanded ? -1 : 1, low = Math.max(look, -Math.asin(clamp((BELOW - piv.y) / RL, 0, 1)));
+    if (rv.first) { rv.dip = rv.v = rv.sv = rv.turn = 0; rv.yaw = yaw; }
+    const by = dt > 0 ? clamp(angleDelta(rv.yaw, yaw) / dt, -4, 4) : 0; rv.yaw = yaw; if (dt > 0.002) rv.turn = damp(rv.turn, by, 20, dt);
+    let pitch = look + (low - look) * rv.dip; boomTo(yaw, pitch);
+    // walls and doors now, and where the boom will be in a moment (he walks on, the look turns on): it comes in, down or to the middle in good time for them, not with a jump
+    minding = false;
+    const vx = p.vel ? p.vel.x : 0, vz = p.vel ? p.vel.z : 0, sp = Math.hypot(vx, vz), s1 = rv.first ? pref * RIDE_SIDE : rv.side; let r = shoulder(pref, RIDE_SIDE);
+    pv0.copy(piv); let on = 0; if (sp > 0.3) { v1.set(vx / sp, 0, vz / sp); on = Math.max(0, cast(piv, v1, sp * SOON[4] + 0.3) - 0.3); }
+    const ahead = (t, pt) => { const k = sp > 0.3 ? Math.min(on, sp * t) / sp : 0; piv.set(pv0.x + vx * k, pv0.y, pv0.z + vz * k); boomTo(yaw + clamp(rv.turn * t, -0.9, 0.9), pt); };
+    if (rv.first) rv.side = pref * r;
+    const at = rv.first ? rv.side : s1, now2 = boomAt(at); let len = now2, dip = 0;
+    if (now2 < RL - 0.25 && low > look + 0.01) { boomTo(yaw, low); if (boomAt(at) > now2 + 0.15) dip = 1; boomTo(yaw, pitch); }
+    drapes = false;
+    for (const t of SOON) {
+      ahead(t, pitch); const m0 = Math.abs(at), rt = shoulder(pref, RIDE_SIDE), m1 = Math.max(0, m0 - 1.6 * t); r = Math.min(r, rt + t * 0.9);
+      let st = pref * Math.max(m1, Math.min(m0, rt)), f = boomAt(st);
+      if (f < RL - 0.25 && Math.abs(st) > m1 + 0.03) { const q = boomAt(pref * m1); if (q > f + 0.2) { f = q; st = pref * m1; r = Math.min(r, m1 + t * 0.5); } }      // (a door post: past it, nearer to the middle)
+      if (low > look + 0.01 && (rv.dip > 0.02 || f < RL - 0.25)) { if (rv.dip > 0.02) ahead(t, look); const hi = rv.dip > 0.02 ? boomAt(st) : f; if (hi < RL - 0.25) { ahead(t, low); const lo = boomAt(st); if (lo > hi + 0.15) { dip = 1; f = Math.max(f, lo); } } }      // (a lintel: under it)
+      len = Math.min(len, f + t * CLOSER);
+    }
+    piv.copy(pv0); boomTo(yaw, pitch);
+    rv.dip = rv.first ? dip : damp(rv.dip, dip, dip ? 9 : 2.2, dt); if (rv.dip < 0.003) rv.dip = 0;
+    // over the shoulder, nearer to the middle where that shows more of the way back (a door post)
+    let want = r; if (len < RL - 0.3) for (const s of [0.5, 0.15]) if (s * RIDE_SIDE < want) { const h = boomAt(pref * s * RIDE_SIDE); if (h > Math.max(len, now2) + 0.3) { want = s * RIDE_SIDE; break; } }
+    if (!rv.first) { const was = Math.abs(rv.side), k = clamp((want - was) * (want < was ? 9 : 2.5), -1.8, 0.6); rv.sv = damp(rv.sv, k, 14, dt); let s = clamp(was + rv.sv * dt, 0, RIDE_SIDE); if (s > was && boomAt(pref * s) < Math.min(rv.len, now2) - 0.05) { s = was; rv.sv = 0; } rv.side = pref * s; }      // (out to the side again only where that does not put a door post in between)
+    for (const [t, k] of WHISK) len = Math.min(len, whisker(t) + k, whisker(-t) + k);      // (what is beside the boom, should the look turn)
+    minding = drapes = true;
+    if (folk.length) len = Math.min(len, Math.max(1.3, boomAt(rv.side)));
+    rv.want = len;
+    if (rv.first) rv.len = Math.min(now2, Math.max(1.4, len));
+    else { const w = Math.abs(rv.turn), by2 = len - rv.len, v = by2 < 0 ? Math.max(-FASTEST - 2.4 * w, by2 * (14 + 2 * w)) : Math.min(2.2, by2 * 2.4); rv.v += clamp(v - rv.v, -(45 + 40 * w) * dt, (rv.v < 0 ? 45 + 40 * w : 9) * dt); rv.len = clamp(rv.len + rv.v * dt, 0, RL); if (rv.v > 0 && by2 >= 0 && rv.len > len) { rv.len = len; rv.v = 0; } else if (by2 < 0 && rv.len < len) rv.len = len; }
+    const hard = now2, f = tight(); rv.f = f; if (f < 1) { rv.len *= f; rv.side *= f; if (rv.v > 0) rv.v = 0; }
+    if (rv.first && hard < RIDE_MIN) { rv.closed = true; rv.shortT = 0; } rv.first = false;
+    // not even that much room: your own eyes, until there is some again
+    if (rv.closed) { if (hard < RIDE_OUT) rv.shortT = 0.3; else rv.shortT -= dt; if (rv.shortT > 0) return false; rv.closed = false; rv.shortT = 0; rv.v = 0; rv.len = Math.min(hard, Math.max(1.0, len)); }
+    else if (rv.len < RIDE_MIN) { rv.closed = true; rv.shortT = 0.3; return false; }
+    P1.copy(piv).addScaledVector(a, rv.side).addScaledVector(bk, rv.len);
+    // short: up and over (never into a lintel)
+    const over = clamp((2.1 - rv.len) / 1.2, 0, 1); let up = 0.62 * over * over * (3 - 2 * over) + 0.5 * clamp((0.9 - rv.len) / 0.5, 0, 1);
+    P1.y = clamp(P1.y, LOW, TOP + 0.3 * RY); if (up > 0.01) { b.set(0, 1, 0); const most = up + 0.15; up = Math.min(up, TOP + 0.12 + 0.3 * RY - P1.y, cast(P1, b, most) - 0.15); for (const t of SOON) { v2.set(P1.x + vx * t, P1.y, P1.z + vz * t); up = Math.min(up, cast(v2, b, most) - 0.15 + t * 0.7); } up = Math.max(0, up); }
+    rv.up = damp(rv.up, up, up < rv.up ? 10 : 5, dt); P1.y += Math.min(rv.up, Math.max(0, cast(P1, b.set(0, 1, 0), rv.up + 0.1) - 0.1));
+    // under a sign that hangs from the ceiling, not through it, as long as it is anywhere between you two
+    let lo = 9; const L = G.level; if (L && L.signOver) for (const t of [-0.1, 0.12, 0.34, 0.56, 0.78, 1]) lo = Math.min(lo, L.signOver(P1.x + (rv.x - P1.x) * t, P1.z + (rv.z - P1.z) * t, 0.4));
+    const under = Math.max(0, P1.y - lo + 0.25); rv.under = damp(rv.under || 0, under, under > (rv.under || 0) ? 9 : 2.5, dt); if (rv.under < 1e-3) rv.under = 0; P1.y -= rv.under;
+    // the feet stay above the strip of buttons, and in the picture at all
+    const strip = stripTop(), t0 = Math.tan((G.camera.fov * Math.PI) / 360), foot = Math.atan2(P1.y, Math.max(0.5, Math.hypot(P1.x - rv.x, P1.z - rv.z))), lowest = Math.atan(t0 * (1 - 2 * (strip + 0.03)));
+    const steep = look + Math.max(0, pitch - look - 0.12); let down = -steep + Math.atan2(rv.up, Math.max(0.6, rv.len)) * 0.75; if (over < 0.5) down = Math.max(down, Math.min(foot - lowest, down + 0.16));
+    rv.down = rv.down === undefined || blend < 0.05 ? down : damp(rv.down, down, 14, dt);
+    E.set(-rv.down, yaw, 0); Q1.setFromEuler(E);
+    return true;
+  }
+  /** On the way your torch shines past you from behind, as if held up there: it lights you, and the way. */
+  function carryLamp(dt) {
+    const p = G.player, T = p.torch; rv.lamp = Math.min(1, rv.lamp + dt / 0.5);
+    if (floorLamp) floorLamp.visible = false;
+    if (!T) return;
+    if (p.flashlight !== lampWas) lampOn = lampWas = p.flashlight;
+    const k = rv.lamp * rv.lamp * (3 - 2 * rv.lamp), fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+    v1.set(P1.x, Math.min(P1.y + 0.05, TOP), P1.z); v2.set(p.pos.x + fx * 3.2, 0.75, p.pos.z + fz * 3.2);
+    if (k < 1 && lamp) { P0.set(p.pos.x - Math.sin(lamp.y) * lamp.r, 0.14, p.pos.z - Math.cos(lamp.y) * lamp.r); v1.lerpVectors(P0, v1, k); P0.set(p.pos.x, 1.25, p.pos.z); v2.lerpVectors(P0, v2, k); }
+    T.position.copy(v1); T.target.position.copy(v2); T.target.updateMatrixWorld();
+    if (p.hasFlashlight) T.intensity = lampOn ? 150 * clamp(Math.pow(rv.len / RL, 1.7), 0.08, 1) : 0;
+  }
   /** Where on the floor a torch lights somebody standing at (x, z): on the free floor in front, nothing between it and them. → { y, r } */
   function lampSpot(x, z, yaw, ang = 0) {
     const chest = v1.set(x, CHEST, z).clone(), foot = new THREE.Vector3(x, 0.14, z), dir = new THREE.Vector3();
@@ -550,11 +662,11 @@ export function initView() {
     const was = mode;
     mode = next;
     if (was === 'emote' && input.lookTo === orbit) input.lookTo = null;
-    if (next === 'emote') startEmoteView();
-    if (sharp) blend = 1; else if (soft()) { blend = 0; blendT = seconds; } else { blend = 1; if (next === 'emote' || was === 'emote') wink(); }
+    if (next === 'emote') { if (riding()) startRide(true); else startEmoteView(); } else rv.on = false;
+    if (sharp) blend = 1; else if (soft()) { blend = 0; blendT = seconds; } else { blend = 1; if ((next === 'emote' && !rv.closed) || was === 'emote') wink(); }
     if (next !== 'emote') polar = false;
     document.body.classList.toggle('dg-emoting', next === 'emote');
-    if (next === 'emote' || was === 'emote') putTorchDown(next === 'emote');
+    if (next !== 'emote' || !rv.on) { if (next === 'emote' || was === 'emote') putTorchDown(next === 'emote'); }
     refreshButton();
   }
   /** "Head bob" off: a quarter of a second through black instead of a swing. */
@@ -584,13 +696,18 @@ export function initView() {
     const ex = P0.x, ey = P0.y, ez = P0.z, qx = Q0.x, qy = Q0.y, qz = Q0.z, qw = Q0.w;
     let next = 'first';
     const dance = busy || (wantEmote && !G.emotes), eyes = dance ? stepEyes(dt) : null, own = cam.zoom;
-    if (dance) { auto = eyes; if (!eyes && !(em.none && mode !== 'emote' && !roomNow(dt))) next = 'emote'; }
+    if (dance) { auto = eyes; if (!eyes && (riding() || !(em.none && mode !== 'emote' && !roomNow(dt)))) next = 'emote'; }
     else if (view.third && !auto && !first) {
       ensureBody();
       if (bodyReady()) next = 'third'; else body.update(dt);
     }
     if (next !== 'third') { close = true; boom = 0; }
-    if (next === 'emote') { ensureBody(); if (mode !== 'emote') change('emote', SWING); else if (!input.grab && input.lookTo !== orbit) input.lookTo = orbit; emoteView(dt); if (em.none) { change('first', BACKIN); next = 'first'; } else putTorchDown(true); } else if (next === 'third') {
+    if (next === 'emote' && riding()) {
+      ensureBody();
+      const was = mode === 'emote' && !rv.on;
+      if (was) { change('emote', 0.7, false, true); if (!soft()) { blend = 0; blendT = 0.35; if (cut) cut.style.opacity = '0'; cutT = 0; } startRide(false); }      // from the front to behind it goes with the look it has: no swing
+      if (rideView(dt)) { if (mode !== 'emote') { change('emote', SWING * 0.8); rideView(0.001); } carryLamp(dt); } else { change('first', BACKIN); next = 'first'; }
+    } else if (next === 'emote') { ensureBody(); if (rv.on) fromRide(); if (mode !== 'emote') change('emote', SWING); else if (!input.grab && input.lookTo !== orbit) input.lookTo = orbit; emoteView(dt); em.look = Math.atan2(P1.x - p.pos.x, P1.z - p.pos.z); if (em.none) { change('first', BACKIN); next = 'first'; } else putTorchDown(true); } else if (next === 'third') {
       const ok = third(dt);
       if (ok) change('third', BACKIN); else { auto = 'wall'; change('first', BACKIN); next = 'first'; }
     } else change('first', BACKIN, eyes === 'threat' || eyes === 'scare');
@@ -611,21 +728,24 @@ export function initView() {
       }
     }
     away = mode !== 'first' || blend < 1;
-    { const z = mode === 'emote' ? em.zoom : own; lens(blend < 1 ? zoomWas + (z - zoomWas) * blend * blend * (3 - 2 * blend) : z); }
+    { const z = mode === 'emote' && !rv.on ? em.zoom : own; lens(blend < 1 ? zoomWas + (z - zoomWas) * blend * blend * (3 - 2 * blend) : z); }
     cam.position.copy(P1); cam.quaternion.copy(Q1);
     last.copy(P1).sub(e); lastQ.copy(Q1);
     const far = Math.hypot(P1.x - p.pos.x, P1.z - p.pos.z);
-    stepBody(dt, away && far > (mode === 'emote' ? 0.62 : 0.5));
+    stepBody(dt, away && far > (rv.on ? 0.24 : mode === 'emote' ? 0.62 : 0.5));
     if (!away) leave();
   }
   /** There was no place for a camera when the emote began: once a second, is there one now? */
   let roomT = 0;
+  /** From one that goes along to one that stands: the camera is where it is, and goes round to the front from there. */
+  function fromRide() { rv.on = false; change('emote', 0.4, false, true); const f = from.clone(), q = fromQ.clone(); startEmoteView(); from.copy(f); fromQ.copy(q); em.a = em.a0; polar = false; }
   function roomNow(dt) { roomT -= dt; if (roomT > 0) return false; roomT = 1; em.want = NEARER[G.emotes && G.emotes.self ? G.emotes.self.id : ''] || FRONT; softNear(true); if (bestView().none) return false; em.none = false; return true; }
   function leave() {
-    if (mode !== 'first' || away) { mode = 'first'; document.body.classList.remove('dg-emoting'); }
+    if (G.emotes == null || !G.emotes.self) rv.closed = false;
+    rv.on = false; if (mode !== 'first' || away) { mode = 'first'; document.body.classList.remove('dg-emoting'); }
     if (input.lookTo === orbit) input.lookTo = null;
     if (floorLamp && floorLamp.visible) floorLamp.visible = false;
-    if (body) body.group.visible = false;
+    if (body) { body.group.visible = false; body.group.rotation.z = 0; }
     away = false; blend = 1; polar = false; mate = null; boom = 0; close = true; through = false; last.set(0, 0, 0);
     if (G.camera) lastQ.copy(G.camera.quaternion);
   }
@@ -640,6 +760,7 @@ export function initView() {
     get body() { return body || (G.state === 'playing' ? ensureBody() : null); },
     get mate() { return mate; }, set mate(q) { mate = q || null; },
     get orbiting() { return input.lookTo === orbit; },
+    look() { if (mode !== 'emote' || !away || rv.on || blend < 0.5) return null; v1.set(0, 0, -1).applyQuaternion(lastQ); return { yaw: blend < 1 ? em.look : Math.atan2(-v1.x, -v1.z), pitch: clamp(Math.asin(clamp(v1.y, -1, 1)) + RIDE_DOWN, -0.35, 0.3) }; },
     ensureBody, bodyReady, whyFirst, whyEyes, cameraSees, lampSpot, hides,
     toggle() {
       G.settings.thirdPerson = !G.settings.thirdPerson;
@@ -667,7 +788,7 @@ export function initView() {
     /** An Object3D at the player's head, for whatever follows the camera to look at the player (actors.js). */
     head: new THREE.Object3D(),
     leave,
-    debug() { return { mode, auto, away, boom: +boom.toFixed(2), side: +side.toFixed(2), lane, blend, emote: { ...em }, eyes: eyesWhy, cam: G.camera ? G.camera.position.toArray().map((v) => +v.toFixed(3)) : null, ready: bodyReady(), real: !!(body && body.body) }; },
+    debug() { return { mode, auto, away, boom: +boom.toFixed(2), side: +side.toFixed(2), lane, blend, emote: { ...em }, ride: { ...rv }, eyes: eyesWhy, cam: G.camera ? G.camera.position.toArray().map((v) => +v.toFixed(3)) : null, ready: bodyReady(), real: !!(body && body.body) }; },
   };
   view.head.name = 'self:head';
   view.head.getWorldPosition = function (out) { return view.eye(out, null); };

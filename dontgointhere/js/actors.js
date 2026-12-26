@@ -1559,13 +1559,14 @@ export function initActors() {
       return;
     }
     if (a._move || a._follow && a._follow.state === 'follow' && a.speed > 0.2) { a._pushT = 0; return; }
-    const facing = d > 1e-3 ? (-Math.sin(player.yaw) * dx - Math.cos(player.yaw) * dz) / d : 0;
+    const ey = G.emotes && G.emotes.riding && !targetRemote ? G.emotes.heading : player.yaw;                     // (in a dance that goes along: where the dancer goes, not where the camera looks)
+    const facing = d > 1e-3 ? (-Math.sin(ey) * dx - Math.cos(ey) * dz) / d : 0;
     if (d < 0.86 && facing > 0.55) a._pushT += dt; else a._pushT = Math.max(0, a._pushT - dt * 2);
     if (a._pushT < 1.0) return;
     a._pushT = 0;
     const canWalk = !!YIELD_ANIMS[a.character.anim];
     if (canWalk) {
-      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw), rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
+      const fx = -Math.sin(ey), fz = -Math.cos(ey), rx = Math.cos(ey), rz = -Math.sin(ey);
       const side0 = (dx * rx + dz * rz) >= 0 ? 1 : -1;
       for (let n = 0; n < 6; n++) {
         const s = (n & 1 ? -side0 : side0), lat = n < 2 ? 0.95 : n < 4 ? 1.3 : 0.8, fw = n < 4 ? 0.15 : 1.3;

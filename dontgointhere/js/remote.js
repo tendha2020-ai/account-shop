@@ -628,7 +628,7 @@ export function initRemote() {
     av.atEye = dq < (av.atEye ? NEAR_HIDE + 0.08 : NEAR_HIDE);
     group.visible = !hide && !av.culled && !av.atEye && !!character && !(G.view && G.view.hides && G.view.hides(av.x, av.z));      // (or in the line of your third-person camera: view.js)
     group.position.set(av.x, 0, av.z);
-    group.rotation.set(0, av.yaw, 0);
+    group.rotation.set(0, av.yaw, av.lean = av.run ? av.run.roll : Math.abs(av.lean) > 0.002 ? damp(av.lean, 0, 12, dt) : 0);
 
     if (character) {
       // animation from the stream (walk / run speed-matched so the feet do not skate); only while drawn
@@ -674,10 +674,13 @@ export function initRemote() {
     const cy = Math.cos(av.pitch), sy = Math.sin(av.pitch);
     av.ld.set(-Math.sin(av.yaw) * cy, sy, -Math.cos(av.yaw) * cy);
     av.lp.set(av.x - av.ld.x * 0.05 + Math.cos(av.yaw) * 0.2, 1.3, av.z - av.ld.z * 0.05 - Math.sin(av.yaw) * 0.2);
-    if (av.run) {                                   // the torch is put down in front and lights them (as view.js does with your own)
+    const way = av.run && av.run.go ? av.run.go.w : 0;                       // (on the way they carry it)
+    if (way >= 1) av.lampAt = null;
+    else if (av.run) {                              // the torch is put down in front and lights them (as view.js does with your own)
       const L = av.lampAt && av.lampAt.run === av.run ? av.lampAt : (av.lampAt = { run: av.run, y: av.yaw + 0.62, r: 1.6, ...(G.view && G.view.lampSpot ? G.view.lampSpot(av.x, av.z, av.yaw) : null) });
-      av.lp.set(av.x - Math.sin(L.y) * L.r, 0.14, av.z - Math.cos(L.y) * L.r);
-      av.ld.set(av.x - av.lp.x, 0.9, av.z - av.lp.z).normalize();
+      const k = 1 - way * way * (3 - 2 * way);
+      av.lp.lerp(_v.set(av.x - Math.sin(L.y) * L.r, 0.14, av.z - Math.cos(L.y) * L.r), k);
+      av.ld.lerp(_v.set(Math.sin(L.y) * L.r, 0.9, Math.cos(L.y) * L.r).normalize(), k).normalize();
     }
 
     // the name: 2.2–12 m, a clear line, and the partner visible (lit, their torch on, or close); never over a scene

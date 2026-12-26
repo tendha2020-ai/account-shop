@@ -199,7 +199,7 @@ export function makeGlimpse() {
     if (G.view) G.view.mate = me && G.settings.headBob !== false ? (me === pair[0] ? pair[1] : pair[0]) : null;      // both in my picture
   }
   /** Only while my dance is seen from outside: in my own eyes a turn would take them off a scare, or fight a script that leads them. */
-  const mayTurn = () => !!(G.emotes && G.emotes.self && G.view && G.view.mode === 'emote' && !G.view.whyEyes());
+  const mayTurn = () => !!(G.emotes && G.emotes.self && G.view && G.view.mode === 'emote' && !G.emotes.riding && !G.view.whyEyes());
   function endDuel() { if (duel && G.view) G.view.mate = null; duel = null; }
   function startDuel() {
     const [a, b] = pair, me = a.me ? a : b.me ? b : null, first = a.since <= b.since ? a : b;

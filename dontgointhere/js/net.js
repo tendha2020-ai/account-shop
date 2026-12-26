@@ -593,7 +593,7 @@ export function initNet(opts = {}) {
       const p = G.player;
       if (p) {
         localView.pos = p.pos;
-        localView.yaw = p.yaw; localView.pitch = p.pitch; localView.room = p.room || null;
+        localView.yaw = facing(p); localView.pitch = p.pitch; localView.room = p.room || null;
         localView.torch = !!p.flashlight;
         localView.hidden = !!p.hidden; localView.seated = !!p.seated; localView.seat = seatId(p.seat);
         localView.anim = animOf(p);
@@ -1335,6 +1335,8 @@ function latchEmote(t) {
   wire.em = em; wire.t0 = t0; wire.at = t;
   return true;
 }
+/** Which way the body stands: in a dance that goes along (and for a moment after it) not where the player looks, but where it goes. */
+function facing(p) { const h = G.emotes ? G.emotes.heading : null; return h == null ? p.yaw : h; }
 function emoteAge(em) { const e = EMOTES[em - 1]; return e ? Math.round((Math.max(0, nowS() - wire.t0) % tuneSeconds(e)) * 10) : 0; }
 function r2(v) { return Math.round(v * 100) / 100; }
 /** The default avatar sample from the local player (1 cm / 0.01 rad is plenty after interpolation). */
@@ -1342,7 +1344,7 @@ function defaultAv() {
   const p = G.player;
   if (!p || !p.pos) return null;
   return {
-    x: r2(p.pos.x), z: r2(p.pos.z), yaw: r2(p.yaw), pitch: r2(p.pitch),
+    x: r2(p.pos.x), z: r2(p.pos.z), yaw: r2(facing(p)), pitch: r2(p.pitch),
     torch: !!p.flashlight, anim: animOf(p), room: p.room || null,
     seat: seatId(p.seat), hidden: !!p.hidden,
     ch: myCh() === 'casey' ? null : myCh(), em: wire.em || null, et: wire.em ? emoteAge(wire.em) : null,

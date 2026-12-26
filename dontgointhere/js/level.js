@@ -1965,6 +1965,12 @@ export function buildLevel() {
     return part;
   }
 
+  const hung = [];                                    // signs on rods: nothing bumps into them, but somebody on a trolley and a camera go under them
+  /** How high the lower edge of a hanging sign is within `r` metres of (x, z); 9 = there is none. */
+  function signOver(x, z, r = 0.3) {
+    let y = 9; for (const h of hung) { const dx = x - h.x, dz = z - h.z; if (Math.abs(dx * h.s + dz * h.c) < r && Math.abs(dx * h.c - dz * h.s) < h.w + 0.2) y = Math.min(y, h.y); }
+    return y;
+  }
   function placeProp(entry, { bake }) {
     if (entry.door && doors.has(entry.door)) {
       // hung on a door leaf (do-not-disturb signs, notices): swings with it, never batched
@@ -1989,6 +1995,7 @@ export function buildLevel() {
       const hit = snapToWall(g.position.x, g.position.z, 0.3, rooms.get(entry.room) || null) || snapToWall(g.position.x, g.position.z, 0.3);
       if (hit) { g.position.x = hit.x; g.position.z = hit.z; g.rotation.y = hit.yaw; }
     }
+    if (entry.type === 'sign_hanging') hung.push({ x: g.position.x, z: g.position.z, c: Math.cos(g.rotation.y), s: Math.sin(g.rotation.y), w: ((entry.opts && entry.opts.w) || 1.2) / 2, y: CEIL - 0.3 - ((entry.opts && entry.opts.w) || 1.2) / 4 });
     g.name = g.name || (entry.id ? 'prop:' + entry.id : 'prop:' + entry.type);
     registerProp(g, entry, room, { bake });
     byEntry.set(entry, g);
@@ -2918,7 +2925,7 @@ export function buildLevel() {
       warnOnce('anchor:' + name, 'unknown anchor "' + name + '"');
       return centreAnchor;
     },
-    roomAt,
+    roomAt, signOver,
     zoneContains(id, x, z) {
       const zn = zones.get(id);
       if (zn) return x >= zn.minX && x <= zn.maxX && z >= zn.minZ && z <= zn.maxZ;

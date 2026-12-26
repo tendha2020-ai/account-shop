@@ -819,13 +819,15 @@ export function initPlayer() {
   function updateMove(dt) {
     let mx = 0, my = 0, wantRun = false;
     const free = !player.frozen && !spot && !fallen && !fall && !glide.active;
-    if (free && !dancing()) { mx = input.moveX || 0; my = input.moveY || 0; wantRun = !!input.run; }      // (a key still held from before stops you; emotes.js says when it counts again)
+    const go = dancing() ? G.emotes.pace || 0 : 1, ride = go > 0 && dancing();      // (an emote that goes along: emotes.js says how fast just now; the others stand, and a key still held from before stops you)
+    if (free && go > 0) { mx = input.moveX || 0; my = input.moveY || 0; wantRun = !ride && !!input.run; }
     let mag = Math.hypot(mx, my);
     if (mag > 1) { mx /= mag; my /= mag; mag = 1; }
 
     running = wantRun && player.canRun !== false && !exhausted && mag > 0.5 && my > 0.25 * mag;
     let top = running ? PLAYER.run * Math.max(mag, 0.92) : PLAYER.walk * mag;
-    if (mag > 0.001) {
+    if (ride) top *= go;                                                      // (it turns to where it goes: no way is backwards)
+    else if (mag > 0.001) {
       const back = Math.max(0, -my) / mag, side = Math.abs(mx) / mag;
       top *= 1 - (1 - PLAYER.backMul) * back * back - (1 - PLAYER.strafeMul) * side * side * (my >= 0 ? 1 : 0);
     }
@@ -838,7 +840,7 @@ export function initPlayer() {
       tx = wx * top; tz = wz * top;
     }
     wishX = tx; wishZ = tz;
-    approachVel(tx, tz, mag > 0.001 ? (running ? PLAYER.runAccel : PLAYER.accel) : PLAYER.friction, dt);
+    approachVel(tx, tz, (mag > 0.001 ? (running ? PLAYER.runAccel : PLAYER.accel) : PLAYER.friction) * (ride ? 0.6 : 1), dt);
     integrate(dt);
     const reallyRunning = running && speed > PLAYER.walk * 0.6;
     updateStamina(dt, reallyRunning);
@@ -1248,14 +1250,14 @@ export function initPlayer() {
       const stepLen = 0.7 + 0.2 * speed;
       const before = Math.floor(stride);
       stride += (speed * dt) / stepLen;
-      if (Math.floor(stride) !== before) emitStep(speed > 3.5, false);
+      if (Math.floor(stride) !== before && !dancing()) emitStep(speed > 3.5, false);      // (a dance that goes along has its own steps, on the beat)
       if (stride > 1000) stride -= 1000;
     } else {
       stillFor += dt;
       if (stillFor > 0.14 && stride !== STEP_PHASE_REST) {
         // the trailing foot comes to rest
         const frac = stride - Math.floor(stride);
-        if (frac > 0.45 && frac < 0.9 && bobAmt > 0.2 && !spot) emitStep(false, true);
+        if (frac > 0.45 && frac < 0.9 && bobAmt > 0.2 && !spot && !dancing()) emitStep(false, true);
         stride = STEP_PHASE_REST;
       }
     }
@@ -1376,7 +1378,7 @@ export function initPlayer() {
     let best = null, text = null, exit = false;
     // out of a dance everything within reach can be used, wherever it is: the press ends the dance, turns you to it, and counts
     const dance = dancing();
-    if (!spot || spot.allowInteract) best = dance ? findBest(eye, dir, { round: true }) : findBest(eye, dir);
+    if (!spot || spot.allowInteract) best = dance && !(speed > 0.6 && G.emotes.riding) ? findBest(eye, dir, { round: true }) : findBest(eye, dir);      // (on the way it is what you look at, as when you walk)
     if (dance && press && best && !(best.hideAt && hideTaken(best.hideAt, best.hideR))) {
       G.emotes.stop('use');
       if (!dancing()) { lookAt(interactablePos(best, v4), 0.2); reach.h = best; reach.t = clock + 0.45; }

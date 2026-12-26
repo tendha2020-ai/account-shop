@@ -10,7 +10,7 @@
 
 import { THREE, G } from './core.js';
 import { emoteMats } from './avatars.js';
-import { J, ss, win, mix, c01, CHAIR, chairAt, dripAt, CART, cartAt, PLINTH, BELL, AIR, crutchAt, fitOf, AT, mopAt, ropeAt, hammerAt, penAt, BED, BLOWS, pillowBed, tableHop, HALO, haloAt, bunchOf, stemAt, wilt } from './emotemoves.js';
+import { J, ss, win, mix, c01, CHAIR, chairAt, dripAt, CART, cartAt, PLINTH, BELL, AIR, crutchAt, fitOf, AT, mopAt, mopLen, panNear, ropeAt, hammerAt, penAt, BED, BLOWS, pillowBed, tableHop, HALO, haloAt, bunchOf, stemAt, wilt } from './emotemoves.js';
 
 const PI = Math.PI, TAU = PI * 2, sin = Math.sin, cos = Math.cos;
 const hash = (n) => { const s = sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -344,7 +344,7 @@ const KITS = {
       m.position.set(o.x, 0, o.z); _q.setFromUnitVectors(UP, _u.set(ux, uy, uz)); m.quaternion.setFromAxisAngle(_p.set(0, 1, 0), o.yaw).premultiply(_q);
       const dt = Math.min(0.05, s.dt), side = [cos(o.yaw), 0, -sin(o.yaw)];
       // bag and drink swing on their own
-      const acc = ((o.x - k.x) * side[0] + (o.z - k.z) * side[2]) / Math.max(0.008, dt); k.x = o.x; k.z = o.z; const push = Math.max(-0.35, Math.min(0.35, -acc * 0.25));
+      const go = s.go && s.go.w ? s.go : null, acc = ((o.x - k.x) * side[0] + (o.z - k.z) * side[2]) / Math.max(0.008, dt) + (go ? (go.x * side[0] + go.z * side[2]) / J.s * 0.55 * go.w : 0); k.x = o.x; k.z = o.z; const push = Math.max(-0.35, Math.min(0.35, -acc * 0.25));
       k.v += ((o.lean * (o.dx * side[0] + o.dz * side[2] > 0 ? -1 : -1) * 0 + push - k.a) * 70 - k.v * 5) * dt; k.a += k.v * dt; k.slv += ((push * 1.4 - k.a - k.sl) * 110 - k.slv * 3) * dt; k.sl += k.slv * dt;
       // the bag hangs from the left hook, straight down whatever the pole does
       on({ p: [o.x, 0, o.z], q: m.quaternion.toArray(QA) }, -0.125, 1.600, 0); const hx = v3[0], hy = v3[1], hz = v3[2], a = k.a, dx = sin(a), dy = -cos(a), S = k.S; S.begin();
@@ -364,7 +364,7 @@ const KITS = {
       S.tube(hang(...e, ex, ey, ez, Math.max(0.0, 0.72 - far) * 0.35, 14), 14, 0.0032, rgb(0xcfd8d4)); if (w > 0.5) { for (let i = 0; i < 6; i++) { const u = i / 5; BUF[i * 3] = lx + 0.02 * u + 0.01 * sin(b * 4 + u * 3); BUF[i * 3 + 1] = ly - 0.17 * u; BUF[i * 3 + 2] = lz + 0.01 * u; } S.tube(BUF, 6, 0.0032, rgb(0xcfd8d4)); }
       S.end();
       const F = k.F; F.begin();
-      for (const [at, i] of [[17.35, 0], [18.05, 1]]) { const t2 = (b - at) * s.spb, y0 = e[1] - 0.02, y = y0 - 4.9 * t2 * t2; if (t2 > 0 && y > 0.01) { F.spot(e[0] + 0.01 * i, y, e[2], 0.016, [0.95, 0.80, 0.45], 0.95, 0); F.spot(e[0] + 0.01 * i, y + 0.02, e[2], 0.009, [0.95, 0.80, 0.45], 0.7, 0); } else { const t3 = t2 - Math.sqrt(Math.max(0, y0) / 4.9); if (t3 > 0 && t3 < 0.4) F.flat(e[0], 0.012, e[2], 0.02 + 0.16 * t3, 0.02 + 0.16 * t3, [0.9, 0.8, 0.55], 0.7 * (1 - t3 / 0.4), 0.7 * (1 - t3 / 0.4), 2); } }
+      for (const [at, i] of [[17.35, 0], [18.05, 1]]) { const t2 = (b - at) * s.spb, y0 = e[1] - 0.02, y = y0 - 4.9 * t2 * t2; const gx = go && t2 > 0 ? -go.x / J.s * t2 : 0, gz = go && t2 > 0 ? -go.z / J.s * t2 : 0; if (t2 > 0 && y > 0.01) { F.spot(e[0] + 0.01 * i + gx, y, e[2] + gz, 0.016, [0.95, 0.80, 0.45], 0.95, 0); F.spot(e[0] + 0.01 * i + gx, y + 0.02, e[2] + gz, 0.009, [0.95, 0.80, 0.45], 0.7, 0); } else { const t3 = t2 - Math.sqrt(Math.max(0, y0) / 4.9); if (t3 > 0 && t3 < 0.4) F.flat(e[0] + gx, 0.012, e[2] + gz, 0.02 + 0.16 * t3, 0.02 + 0.16 * t3, [0.9, 0.8, 0.55], 0.7 * (1 - t3 / 0.4), 0.7 * (1 - t3 / 0.4), 2); } }
       F.end();
     },
   },
@@ -382,16 +382,19 @@ KITS.surf = {
     for (const s of [-1, 1]) g.push(rod(c, [-L, T - 0.10, s * W], [L, T - 0.10, s * W], 0.014), rod(c, [-0.62, T - 0.11, s * W * 0.8], [0.30, 0.20, s * W * 0.8], 0.012), rod(c, [0.62, T - 0.11, s * W * 0.8], [-0.30, 0.20, s * W * 0.8], 0.012), rod(c, [-0.66, 0.20, s * W * 0.8], [0.66, 0.20, s * W * 0.8], 0.014));
     for (const [x, z] of [[-0.62, -0.25], [0.62, 0.25], [0.62, -0.25]]) g.push(tor(RUBBER, 0.058, 0.017, x, 0.075, z, 0, 0, 0, 6, 14), rod(c, [x, 0.13, z], [x, 0.21, z], 0.013), box(c, 0.03, 0.085, 0.008, x, 0.105, z - 0.026), box(c, 0.03, 0.085, 0.008, x, 0.105, z + 0.026));
     // two drip poles and a crossbar
-    g.push(rod(c, [0.70, T - 0.10, -W], [0.70, 1.96, -W], 0.011), rod(c, [0.80, T - 0.10, W], [0.80, 1.96, W], 0.011), rod(c, [0.69, 1.92, -W - 0.04], [0.81, 1.92, W + 0.04], 0.010), ...bars(c, 0.010, [-L, T - 0.10, -W], [-L - 0.03, T + 0.13, -W], [-L - 0.03, T + 0.13, W], [-L, T - 0.10, W]));
+    g.push(...bars(c, 0.010, [-L, T - 0.10, -W], [-L - 0.03, T + 0.13, -W], [-L - 0.03, T + 0.13, W], [-L, T - 0.10, W]));
     k.frame = k.mesh(g, true);
+    k.poles = k.mesh([rod(c, [0.70, 0, -W], [0.70, 1.96 - T + 0.10, -W], 0.011), rod(c, [0.80, 0, W], [0.80, 1.96 - T + 0.10, W], 0.011), rod(c, [0.69, 1.92 - T + 0.10, -W - 0.04], [0.81, 1.92 - T + 0.10, W + 0.04], 0.010)], true);      // (they let themselves down: on the way the sail is low, and whoever follows sees her over it)
     k.bad = k.mesh([tor(RUBBER, 0.058, 0.017, 0, -0.055, 0, 0, 0, 0, 6, 14), rod(c, [0, 0, 0], [0, 0.08, 0], 0.013), box(c, 0.03, 0.085, 0.008, 0, -0.025, -0.026), box(c, 0.03, 0.085, 0.008, 0, -0.025, 0.026)], true);
-    k.soft(110); k.fx(14); k.o = {}; k.P = new Float32Array(81 * 3);
+    k.soft(110); k.fx(14); k.o = {}; k.P = new Float32Array(81 * 3); k.sp = k.wind = 0;
   },
   step(k, b, s) {
     const o = cartAt(b, k.o), co = cos(o.roll), si = sin(o.roll), S = k.S, W = CART.w / 2, KX = s.sm ? s.sm.kx : 1, KZ = s.sm ? s.sm.kz : 1;      // (a short trolley, if there is no room for a long one)
     const at = (x, y, z) => { x *= KX; z *= KZ; v3[0] = x * co - y * si; v3[1] = o.y + x * si + y * co; v3[2] = CART.z + z; return v3; };
     k.frame.position.set(0, o.y, CART.z); k.frame.scale.set(KX, 1, KZ); k.frame.quaternion.setFromEuler(_e.set(0, 0, o.roll));
-    const go = ss(3.1, 4.0, b) * (1 - ss(22.6, 24, b)), roll = -b * 7.5;
+    const Y = s.go && s.go.w ? s.go : null, way = Y ? ss(0, 1, Y.w) : 0, low = 0.80 * way, go = mix(ss(3.1, 4.0, b) * (1 - ss(22.6, 24, b)), Math.min(1, Y ? Y.v / 2 : 0), way);
+    if (Y) { k.sp += way * (Math.min(0.6, Y.v * Y.h / 0.075) + 7.5 * (k.b9 === undefined || b < k.b9 ? 0 : b - k.b9)); k.wind += way * (Y.v * Y.h / 2.7 - 0.42 * Y.h / s.spb); } k.b9 = b; const roll = -b * 7.5 + k.sp;      // (under way the wheels turn as fast as the floor goes by)
+    k.poles.position.fromArray(at(0, CART.top - 0.10, 0)); k.poles.scale.set(KX, 1 - low / (1.96 - CART.top + 0.10), KZ); k.poles.quaternion.copy(k.frame.quaternion);
     at(-0.62, 0.13, W * 0.8); k.bad.position.set(v3[0], v3[1], v3[2]); k.bad.quaternion.setFromEuler(_e.set(0, go * (0.55 * sin(b * 19) + 0.2 * sin(b * 31)), o.roll));
     S.begin();
     const pale = rgb(0xd7dbd8), tie = rgb(0xb9b098);
@@ -402,21 +405,21 @@ KITS.surf = {
     const N = 8, P = k.P, full = 0.10 + 0.12 * go + 0.03 * sin(b * PI), t = b * s.spb;
     for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
       const u = i / N, v = j / N, belly = sin(PI * (0.12 + 0.88 * v) * 0.96) * (0.45 + 0.55 * sin(PI * u)), fl = v * v * 0.055 * sin(t * 17 + u * 6 - v * 4) * (0.3 + go);
-      let x = mix(0.70, 0.80, u) - full * belly - fl; const y = 1.915 - v * 0.86 + 0.035 * sin(PI * u) * v + 0.02 * sin(t * 11 + u * 9) * v * go, z = mix(-W - 0.02, W + 0.02, u) * (1 - 0.10 * v);
+      let x = mix(0.70, 0.80, u) - full * belly - fl; const y = 1.915 - low - v * (0.86 - 0.38 * way) + 0.035 * sin(PI * u) * v + 0.02 * sin(t * 11 + u * 9) * v * go, z = mix(-W - 0.02, W + 0.02, u) * (1 - 0.10 * v);
       // an arm that swings into it pushes it out (measured in the trolley's own frame, which hardly leans)
       if (push) for (let h = 0; h < 6; h++) { const e = AR[h * 3 + 1] - y, f = AR[h * 3 + 2] - CART.z - z * KZ, m = (AR[h * 3] + (h === 5 ? 0.05 : 0.075) - 3.2 * (e * e + f * f)) / KX; if (m > x) x += (m - x) * Math.min(1, v * 7); }
       at(x, y, z); const q = (j * (N + 1) + i) * 3; P[q] = v3[0]; P[q + 1] = v3[1]; P[q + 2] = v3[2];
     }
     const edge = (i, j) => j === N - 1 || i === 0; edge.c = tie; S.sheet(P, N, N, rgb(0xe9e3d3), edge);
-    for (const [i, x, z] of [[N * (N + 1), 0.70, -W], [N * (N + 1) + N, 0.80, W]]) { const q = i * 3; at(x, 0.98, z); S.tube(hang(P[q], P[q + 1], P[q + 2], v3[0], v3[1], v3[2], 0.02, 4), 4, 0.004, tie); }
+    for (const [i, x, z] of [[N * (N + 1), 0.70, -W], [N * (N + 1) + N, 0.80, W]]) { const q = i * 3; at(x, 0.98 - low * 0.42, z); S.tube(hang(P[q], P[q + 1], P[q + 2], v3[0], v3[1], v3[2], 0.02, 4), 4, 0.004, tie); }
     S.end();
     const F = k.F; F.begin();
     for (let i = 0; i < 9; i++) {
-      const v = 0.75 + 0.5 * hash(i), u = ((b * 0.42 * v + hash(i * 3)) % 1 + 1) % 1, a = go * 0.55 * sin(PI * u), z = CART.z + (i % 3 - 1) * 0.46 + 0.10 * (hash(i * 7) - 0.5), x = (-1.35 + 2.7 * u) * KX;
+      const v = 0.75 + 0.5 * hash(i), u = (((b * 0.42 + k.wind) * v + hash(i * 3)) % 1 + 1) % 1, a = go * 0.55 * sin(PI * u), z = CART.z + (i % 3 - 1) * 0.46 + 0.10 * (hash(i * 7) - 0.5), x = (-1.35 + 2.7 * u) * KX;
       F.flat(x, 0.012, z, 0.20 + 0.16 * hash(i * 5), 0.011, CREAMFX, a, a * 0.7, 3);
     }
     spark(F, b, 12.6, s.spb, k.bad.position.x, 0.03, k.bad.position.z - 0.03, 0.05); spark(F, b, 14.1, s.spb, k.bad.position.x, 0.03, k.bad.position.z - 0.03, 0.06);
-    dust(F, b, 3.32, s.spb, 0, CART.top, CART.z, 4, 0.3, DUST, 2, 0.35);
+    dust(F, b, 3.32, s.spb, Y ? way * Y.v / J.s * Math.max(0, b - 3.32) * s.spb : 0, CART.top, CART.z, 4, 0.3, DUST, 2, 0.35);
     F.end();
   },
 };
@@ -533,9 +536,9 @@ KITS.quiet = {
     S.tube(hang(_u.x, _u.y, _u.z, v3[0], v3[1], v3[2], 0.10 * (1 - up) + 0.02, 7), 7, 0.0022, rgb(0x7fd0b0)); S.end();
     const F = k.F; F.begin();
     for (const [a, z, r] of [[3, 8, 0.30], [13, 15, 0.13]]) for (let i = a; i <= z; i++) {
-      const t = (b - i) * s.spb, side = (i - a) % 2 ? 1 : -1; if (t < 0 || t > 1.0) continue;
-      const kr = s.sm ? s.sm.k : 1, x = side * 0.165 * u * kr, zz = -0.28 * (r > 0.2 ? 1 : 0.6) * u * kr;
-      for (let j = 0; j < 2; j++) { const w = t - j * 0.16; if (w <= 0) continue; const e = 1 - (1 - w) ** 2, sm = r * kr * (b > 13 ? 1 - 0.75 * ss(13, 13.6, b) * (i < 9 ? 1 : 0) : 1), R = 0.03 + sm * e, al = 0.60 * (1 - w) ** 1.5; F.flat(x, 0.012 + j * 0.001, zz, R, R, MINT, al, al, 2); }
+      const t = (b - i) * s.spb, W = s.go && s.go.w ? s.go : null, way = W ? ss(0, 1, W.w) : 0, side = mix((i - a) % 2 ? 1 : -1, 0.42, way); if (t < 0 || t > 1.0) continue;      // (on the way it is the right foot that comes down on the beat; its rings stay there)
+      const kr = s.sm ? s.sm.k : 1, x = side * 0.165 * u * kr, zz = -0.28 * (r > 0.2 ? 1 : 0.6) * u * kr, gx = W ? W.x / J.s * t : 0, gz = W ? W.z / J.s * t : 0;
+      for (let j = 0; j < 2; j++) { const w = t - j * 0.16; if (w <= 0) continue; const e = 1 - (1 - w) ** 2, sm = r * kr * (b > 13 ? 1 - 0.75 * ss(13, 13.6, b) * (i < 9 ? 1 : 0) : 1), R = 0.03 + sm * e, al = 0.60 * (1 - w) ** 1.5; F.flat(x - gx, 0.012 + j * 0.001, zz - gz, R, R, MINT, al, al, 2); }
     }
     if (b > 9 && b < 9.9) { on(J.hR, 0, 0.22, 0.06); spark(F, b, 9.0, s.spb, v3[0] + 0.10, v3[1], v3[2], 0.10, [1, 1, 1], 0.4); }
     F.end();
@@ -641,10 +644,11 @@ KITS.roundup = {
     k.mop = k.mesh(g);
     // the bedpan, upside down it is a hat: rim, dome, and the handle for a brim
     k.pan = k.mesh([turn(CHROME, [[0, 0.004], [0.080, 0.006], [0.104, 0.022], [0.112, 0.072], [0.138, 0.080], [0.140, 0.074], [0.118, 0.066], [0.110, 0.016], [0.084, -0.002], [0, -0.004]], 16, 0, 0, 0, 0, 0, 0, 1, 1, 1.10), part(new THREE.BoxGeometry(0.150, 0.010, 0.100), CHROME, 0, 0.076, -0.185), part(new THREE.CylinderGeometry(0.075, 0.075, 0.010, 14), CHROME, 0, 0.076, -0.228), turn(0xa9b2b6, [[0, 0.007], [0.076, 0.010]], 14, 0, 0, 0, 0, 0, 0, 1, 1, 1.10)], true);
-    k.soft(195); k.fx(14); k.m = {}; k.r = {}; k.q0 = new THREE.Quaternion(); k.h = [0, 0, 0, 0, 0, 0, 0];
+    k.soft(195); k.fx(24); k.dx = k.dz = 0; k.m = {}; k.r = {}; k.q0 = new THREE.Quaternion(); k.h = [0, 0, 0, 0, 0, 0, 0];
   },
   step(k, b, s) {
-    const S = k.S, F = k.F, H = J.hips.p, near = s.sm && s.sm.r < 1 ? Math.max(0.5, s.sm.k) : 1, o = mopAt(b, H[0], H[1], H[2], J.V[AT.g] + J.V[AT.r + 1], J.k, k.m), m = k.mop, len = (s.sm && s.sm.mop) || 1;
+    const S = k.S, F = k.F, H = J.hips.p, near = panNear(), W = s.go && s.go.w ? s.go : null, way = W ? ss(0, 1, W.w) : 0, vx0 = W ? W.x * way / J.s : 0, vz0 = W ? W.z * way / J.s : 0, o = mopAt(b, H[0], H[1], H[2], J.V[AT.g] + J.V[AT.r + 1], J.k, k.m), m = k.mop, len = mopLen();
+    const dst = (...r) => dustAt(F, W, ...r);
     m.position.set(o.x, o.y, o.z); m.scale.set(1, len, 1); _u.set(o.ux, o.uy, o.uz);
     const yaw = Math.atan2(-o.ux, -o.uz), pit = Math.atan2(Math.hypot(o.ux, o.uz), o.uy); m.quaternion.setFromEuler(_e.set(-pit, yaw, 0, 'YXZ'));
     const L = (x, y, z) => { _p.set(x, y * len, z).applyQuaternion(m.quaternion).add(m.position); return _p; };
@@ -652,10 +656,11 @@ KITS.roundup = {
     // the mane: a row of cloth strands along the neck, always a little behind
     const dt = Math.min(0.05, s.dt), h = k.h, vx = (o.x + o.ux * 0.6 - h[0]) / Math.max(dt, 0.008), vy = (o.y + o.uy * 0.6 - h[1]) / Math.max(dt, 0.008), vz = (o.z + o.uz * 0.6 - h[2]) / Math.max(dt, 0.008); h[0] = o.x + o.ux * 0.6; h[1] = o.y + o.uy * 0.6; h[2] = o.z + o.uz * 0.6;
     if (h[3] && dt > 0.001) { const e = 1 - Math.exp(-9 * dt), c = (v) => Math.max(-1.6, Math.min(1.6, v)); h[4] += (c(vx) - h[4]) * e; h[5] += (c(vy) - h[5]) * e; h[6] += (c(vz) - h[6]) * e; } else if (!h[3]) { h[3] = 1; h[4] = h[5] = h[6] = 0; }
+    const gx = W ? clip(vx0 - W.turn * 0.55, 3.2) * 0.050 : 0, gz = W ? clip(vz0, 3.2) * 0.050 : 0;                // the wind of the way in the mane; in a curve it swings out
     for (let i = 0; i < 22; i++) {
       const sd = i % 2 ? 1 : -1, y = 0.758 - 0.0125 * i, p = L(sd * 0.014, y, i < 6 ? -0.010 - 0.014 * (5 - i) : 0.036 - 0.0015 * i), x0 = p.x, y0 = p.y, z0 = p.z, ln = (i < 6 ? 0.045 : 0.20) + 0.06 * hash(i + 3), c = i % 3 ? MOPC : MOPD, w = 0.0095;
       const sx = cos(yaw) * sd, sz = -sin(yaw) * sd, bx = sin(yaw), bz = cos(yaw);
-      for (let j = 0; j < 5; j++) { const u = j / 4, out = (i < 6 ? 0.045 : 0.068) * sin(u * 1.9) + 0.016 * hash(i), a = j * 3; BUF[a] = x0 + sx * out + bx * 0.030 * u - h[4] * 0.045 * u * u; BUF[a + 1] = y0 + 0.034 * sin(u * PI) - ln * u * u * 0.95 - h[5] * 0.050 * u * u; BUF[a + 2] = z0 + sz * out + bz * 0.030 * u - h[6] * 0.045 * u * u; }
+      for (let j = 0; j < 5; j++) { const u = j / 4, out = (i < 6 ? 0.045 : 0.068) * sin(u * 1.9) + 0.016 * hash(i), a = j * 3; BUF[a] = x0 + sx * out + bx * 0.030 * u - h[4] * 0.045 * u * u; BUF[a + 1] = y0 + 0.034 * sin(u * PI) - ln * u * u * 0.95 - h[5] * 0.050 * u * u; BUF[a + 2] = z0 + sz * out + bz * 0.030 * u - h[6] * 0.045 * u * u; if (way) { const f = u * u * way * (0.85 + 0.15 * sin(b * TAU + i)); BUF[a] -= gx * f; BUF[a + 1] += 0.045 * f * Math.min(1, Math.hypot(gx, gz) * 9); BUF[a + 2] -= gz * f; } }
       S.tube(BUF, 5, w, c, 0.93);
     }
     // the loop of drip tube
@@ -678,15 +683,25 @@ KITS.roundup = {
         if (w > 0.5) S.tube(hang(ax, ay, az, ax + 0.10, Math.max(0.35, ay - 0.45), az + 0.10, 0.06, 6), 6, th, TUBE, 0.86);
       }
     }
-    // the pan
+    // the pan; once it has fallen off it stays behind
+    behind(k, s.go, 0, 0.5 * near, b >= 22.75);
     const pn = panAt(b, k, s, near); k.pan.visible = pn[3] > 0.02;
     if (k.pan.visible) { k.pan.position.set(pn[0], pn[1], pn[2]); k.pan.scale.setScalar(pn[3]); }
     S.end();
-    dust(F, b, 12.80, s.spb, P.x, 0, -0.87 * near, 4, 0.14, DUST, 2, 0.35); dust(F, b, 13.02, s.spb, 0.17, 0, -0.34, 3, 0.12, DUST, 5, 0.3); for (const n of [15, 16]) { dust(F, b, n, s.spb, 0.17, 0, -0.40, 4, 0.16, DUST, n, 0.45); dust(F, b, n, s.spb, -0.17, 0, 0.05, 3, 0.14, DUST, n + 4, 0.35); }
-    const c = J.head.p; spark(F, b, 18.0, s.spb, c[0] + 0.10, c[1] + 0.24, c[2] - 0.12, 0.13); spark(F, b, 20.05, s.spb, c[0] + 0.03, c[1] + 0.20, c[2] - 0.24, 0.10); dust(F, b, 22.98, s.spb, 0.14, 0, -0.05, 5, 0.24, DUST, 8, 0.5); dust(F, b, 23.5, s.spb, -0.05, 0, 0.42 * near, 4, 0.18, DUST, 9, 0.4);
+    dst(b, 12.80, s.spb, P.x, 0, -0.87 * near, 4, 0.14, DUST, 2, 0.35); dst(b, 13.02, s.spb, 0.17, 0, -0.34, 3, 0.12, DUST, 5, 0.3); for (const n of [15, 16]) { dst(b, n, s.spb, 0.17, 0, -0.40, 4, 0.16, DUST, n, 0.45); dst(b, n, s.spb, -0.17, 0, 0.05, 3, 0.14, DUST, n + 4, 0.35); }
+    if (way > 0.3 && W.v > 1) for (let i = 0; i < 2; i++) { const n = Math.floor(b) - i; dst(b, n, s.spb, n > 8 && n < 17 ? 0.1 : -0.1, 0, -0.10, 2, 0.13, DUST, n * 3, 0.26 * way); }
+    const c = J.head.p; spark(F, b, 18.0, s.spb, c[0] + 0.10, c[1] + 0.24, c[2] - 0.12, 0.13); spark(F, b, 20.05, s.spb, c[0] + 0.03, c[1] + 0.20, c[2] - 0.24, 0.10); dst(b, 22.98, s.spb, 0.14, 0, -0.05, 5, 0.24, DUST, 8, 0.5); dst(b, 23.5, s.spb, -0.05 + k.dx, 0, 0.42 * near + k.dz, 4, 0.18, DUST, 9, 0.4);
     F.end();
   },
 };
+const clip = (v, m) => (v > m ? m : v < -m ? -m : v);
+/** What has been let go stays where it is in the world while its dancer goes on: k.dx, k.dz from the place (x, z) the table gives it. on: is it let go? */
+function behind(k, W, x, z, on) {
+  if (!W || !on) { k.dx = k.dz = 0; return; }
+  const a = -W.turn * W.h, c = cos(a), q = sin(a), p = k.dx + x - W.x * W.h / J.s, r = k.dz + z - W.z * W.h / J.s; k.dx = p * c + r * q - x; k.dz = -p * q + r * c - z;
+}
+/** Dust in the kit's own frame stays where it was made. */
+function dustAt(F, W, b, at, spb, x, y, z, ...r) { const t = (b - at) * spb; if (t >= 0 && t < 0.9) dust(F, b, at, spb, W ? x - W.x / J.s * t : x, y, W ? z - W.z / J.s * t : z, ...r); }
 const MOPC = rgb(0xd9d4c4), MOPD = rgb(0xb9b3a2), TUBE = rgb(0xa9d8d2), PN = [0, 0, 0, 1];
 /** Where the pan is and how it lies (its turn goes straight into the mesh). It lies open side up on the floor and open side down on the head. */
 function panAt(b, k, s, near) {
@@ -702,7 +717,7 @@ function panAt(b, k, s, near) {
   const t = c01((b - 22.72) / 0.78), ring = Math.exp(-Math.max(0, b - 23.5) * 3.2), sp = (b - 23.5) * 15; on(J.head, 0, C0 + 0.07, C2 + 0.05);
   PN[0] = mix(v3[0], -0.06, t); PN[2] = mix(v3[2], 0.50 * near, t); PN[1] = Math.max(0.088, mix(k.offY = b < 22.8 ? v3[1] : k.offY || v3[1], 0.088, t * t)) + (b > 23.5 ? 0.030 * ring * Math.abs(sin(sp * 0.7)) : 0);
   q.setFromEuler(_e.set(0.2 + (TAU - 0.2) * t, 0.4 * t, PI)); if (t >= 1) q.setFromEuler(_e.set(0.20 * ring * sin(sp), 0.4, PI + 0.20 * ring * cos(sp)));
-  PN[3] = 1 - ss(24.55, 24.95, b); return PN;
+  PN[3] = 1 - ss(24.55, 24.95, b); PN[0] += k.dx; PN[2] += k.dz; return PN;
 }
 const hit9 = (b, n) => (b < n || b > n + 0.5 ? 0 : (1 - (b - n) / 0.5) ** 2 * Math.abs(sin((b - n) * 13)));
 
@@ -749,10 +764,10 @@ KITS.consult = {
     const g = [box(0x8a6238, 0.225, 0.315, 0.008, 0, 0, 0), box(0xf0ecdf, 0.198, 0.272, 0.002, 0, -0.012, 0.0052), box(CHROME, 0.085, 0.026, 0.012, 0, 0.146, 0.008), rod(CHROME, [-0.03, 0.160, 0.008], [0.03, 0.160, 0.008], 0.006, 6)];
     for (let i = 0; i < 6; i++) g.push(box(0x8f949c, 0.150 - 0.03 * (i % 3), 0.004, 0.0012, -0.010 * (i % 3), 0.092 - i * 0.020, 0.0066)); g.push(box(0x2a3350, 0.150, 0.0022, 0.0012, 0, -0.060, 0.0066));
     k.board = k.mesh(g); k.pen = k.mesh([rod(0x1d2b52, [0, -0.060, 0], [0, 0.070, 0], 0.0048, 7), rod(BRASS, [0, -0.078, 0], [0, -0.060, 0], 0.0012, 6, 0.0046), rod(BRASS, [0, 0.060, 0], [0, 0.074, 0], 0.0053, 7)]);
-    k.soft(28); k.S.thin = true; k.fx(12); k.o = {}; k.q1 = new THREE.Quaternion(); k.m4 = new THREE.Matrix4(); k.a = new THREE.Vector3(); k.b = new THREE.Vector3(); k.c = new THREE.Vector3();
+    k.soft(28); k.S.thin = true; k.fx(12); k.o = {}; k.q1 = new THREE.Quaternion(); k.m4 = new THREE.Matrix4(); k.a = new THREE.Vector3(); k.b = new THREE.Vector3(); k.c = new THREE.Vector3(); k.dx = k.dz = 0;
   },
   step(k, b, s) {
-    const B = k.board, F = k.F, S = k.S, near = s.sm ? s.sm.k : 1; F.begin(); S.begin();
+    const B = k.board, F = k.F, S = k.S, near = s.sm ? s.sm.k : 1; F.begin(); S.begin(); behind(k, s.go, 0.23 * near, 0.44 * near, b > 11.02 && b < 12.6);
     B.visible = b > 7.45 && b < 12.4; k.pen.visible = b > 8.75 && b < 10.75;
     if (B.visible) {
       const R = J.hR.p, a = 0.72, o = k.o; o.x = R[0] - 0.045; o.y = R[1] + 0.045; o.z = R[2] - 0.035;                        // (the same as boardAt)
@@ -763,7 +778,7 @@ KITS.consult = {
         const u = c01((b - 11.02) / 0.58), p0 = k.p0 || B.position, ex = 0.23 * near, ez = 0.44 * near, after = Math.max(0, b - 11.6), sl = 1 - Math.exp(-after * 5), top = Math.min(2.02, 2.05 / J.s);
         B.position.set(mix(p0.x, ex, u) + 0.05 * sl * near, u < 0.35 ? mix(p0.y, top, 1 - (1 - u / 0.35) ** 2) : mix(top, 0.030, ((u - 0.35) / 0.65) ** 2), mix(p0.z, ez, u) + 0.06 * sl * near); if (after) B.position.y = 0.012 + 0.05 * Math.exp(-after * 7) * Math.abs(sin(after * 16));
         _q2.setFromEuler(_e.set(-PI / 2, 0, 0.6)); if (u < 1) { B.quaternion.copy(k.q0 || k.q1).slerp(_q2, u).multiply(_q.setFromEuler(_e.set(0, 0, u * TAU * 2))).multiply(_q.setFromEuler(_e.set(sin(u * PI) * 2.2, 0, 0))); } else { B.quaternion.copy(_q2).multiply(_q.setFromEuler(_e.set(0.22 * Math.exp(-after * 7) * sin(after * 18), 0, 0))); }
-        B.scale.setScalar(1 - ss(12.15, 12.4, b));
+        B.scale.setScalar(1 - ss(12.15, 12.4, b)); B.position.x += k.dx; B.position.z += k.dz;                 // (it stays where it falls)
       }
       if (b > 9 && b < 11) {                                                       // the signature: one huge loop, and a dot
         const ink = INKC, n = 14, end = c01((b - 9) / 0.78), at = (u) => { const p = penAt(9 + 0.78 * u); _p.set(p[0], p[1] - 0.030, 0.0095).applyQuaternion(B.quaternion).add(B.position); return [_p.x, _p.y, _p.z]; };
@@ -773,7 +788,7 @@ KITS.consult = {
     }
     if (k.pen.visible) { on(J.hL, 0.012, -0.075, -0.030); k.pen.position.set(v3[0], v3[1], v3[2]); const p = penAt(b); _p.set(p[0], p[1] - 0.030, 0.012).applyQuaternion(B.quaternion).add(B.position); _u.set(v3[0] - _p.x, v3[1] - _p.y, v3[2] - _p.z).normalize(); if (b < 9 || b > 10.3) _u.lerp(UP, 0.4).normalize(); k.pen.quaternion.setFromUnitVectors(UP, _u); if (b > 8.95 && b < 10.3) k.pen.position.copy(_p).addScaledVector(_u, 0.078); k.pen.scale.setScalar(ss(8.75, 8.9, b) * (1 - ss(10.55, 10.75, b)) + 0.001); }
     S.end();
-    spark(F, b, 8.0, s.spb, B.position.x, B.position.y + 0.03, B.position.z, 0.12); spark(F, b, 10.02, s.spb, B.position.x + 0.05, B.position.y + 0.02, B.position.z + 0.03, 0.07); dust(F, b, 11.6, s.spb, 0.23 * near, 0, 0.44 * near, 5, 0.22, DUST, 4, 0.45); dust(F, b, 15.0, s.spb, 0.15, 0, -0.38, 4, 0.14, DUST, 7, 0.4);
+    spark(F, b, 8.0, s.spb, B.position.x, B.position.y + 0.03, B.position.z, 0.12); spark(F, b, 10.02, s.spb, B.position.x + 0.05, B.position.y + 0.02, B.position.z + 0.03, 0.07); dust(F, b, 11.6, s.spb, 0.23 * near + k.dx, 0, 0.44 * near + k.dz, 5, 0.22, DUST, 4, 0.45); dustAt(F, s.go, b, 15.0, s.spb, 0.15, 0, -0.38, 4, 0.14, DUST, 7, 0.4);
     F.end();
   },
 };
@@ -994,7 +1009,7 @@ class Kit {
   step(b, s, k = 1) {
     this.F.face(this.group); KITS[this.id].step(this, b, s);
     // built for one body, worn by all: the whole of it is as much bigger or smaller as the dancer, from the floor up
-    const g = this.group, z = this._z = J.s; if (g.position.x !== J.ox || g.position.z !== J.oz) g.position.set(J.ox, 0, J.oz);
+    const g = this.group, z = this._z = J.s; if (g.position.x !== J.ox || g.position.z !== J.oz || g.rotation.y !== J.turn) { g.position.set(J.ox, 0, J.oz); g.rotation.y = J.turn; }
     if (k * z !== this._k) { this._k = k * z; g.scale.setScalar(Math.max(0.001, k * z)); }
   }
   shrink(k) { this.group.scale.setScalar((this._z || 1) * k); this._k = -1; }

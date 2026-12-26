@@ -129,6 +129,7 @@ export const input = {
   moveX: 0,
   moveY: 0,
   run: false,
+  runKey: false,      // the run key or button itself (a touch stick pushed to its edge is `run`, but not this)
   mode: 'mouse',      // 'mouse' | 'touch' | 'gamepad' — whichever device was used last
   locked: false,
   fallback: false,
@@ -213,7 +214,7 @@ function setMode(mode) {
 
 function recompute() {
   if (!enabledFlag) {
-    input.moveX = 0; input.moveY = 0; input.run = false;
+    input.moveX = 0; input.moveY = 0; input.run = input.runKey = false;
     return;
   }
   let x = 0, y = 0;
@@ -228,7 +229,8 @@ function recompute() {
   if (m > 1) { x /= m; y /= m; }
   input.moveX = x;
   input.moveY = y;
-  input.run = mask.run !== 0 || stick.run || runLatch || pad.runToggle;
+  input.runKey = mask.run !== 0 || runLatch || pad.runToggle;
+  input.run = input.runKey || stick.run;
 }
 
 function clearEdges() {
@@ -1259,6 +1261,6 @@ export function disposeInput() {
   lookX = lookY = 0; drag.active = false; lockPending = null; expectUnlock = false;
   els.btn = {};
   if (canvasEl && canvasEl.style) canvasEl.style.cursor = '';
-  input.moveX = input.moveY = 0; input.run = false; input.locked = false;
+  input.moveX = input.moveY = 0; input.run = input.runKey = false; input.locked = false;
   inited = false;
 }

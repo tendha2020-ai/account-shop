@@ -14,7 +14,7 @@
 
 import { THREE, G, events, saveSettings } from './core.js';
 import { input, pressed, released, held, heldFor, vibrate } from './input.js';
-import { EMOTES, CHARACTERS, ownOf, placesOf, emoteById, loopSeconds } from './emotedata.js';
+import { EMOTES, CHARACTERS, ownOf, placesOf, emoteById, loopSeconds, goes } from './emotedata.js';
 import * as audio from './audio.js';
 
 const S = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + d + '</svg>';
@@ -42,6 +42,7 @@ export const ICONS = {
   getwell: S('<path d="m7.4 13 4.6 8.4 4.6-8.4z"/><path d="M12 13.4V9.6M9.6 13 7.4 9.8M14.4 13l2.2-3.2"/><circle cx="12" cy="6.4" r="2.6"/><circle cx="5.8" cy="7.8" r="2"/><path d="M18.4 9.4c1.8 0 2.6 1.2 2.2 3-1.4 0-2.4-1-2.2-3z"/>'),
   all: S('<path d="M4.5 4.5h3.4v3.4H4.5zM10.3 4.5h3.4v3.4h-3.4zM16.1 4.5h3.4v3.4h-3.4zM4.5 10.3h3.4v3.4H4.5zM10.3 10.3h3.4v3.4h-3.4zM16.1 10.3h3.4v3.4h-3.4zM4.5 16.1h3.4v3.4H4.5zM10.3 16.1h3.4v3.4h-3.4zM16.1 16.1h3.4v3.4h-3.4z"/>'),
 };
+const ALONG = ', comes with you when you walk';                            // (and a small » at its picture)
 const NAMES = { casey: 'CASEY', tendha: 'TENDHA', lala: 'LALA', angelina: 'ANGELINA' };
 const ROWS = [...CHARACTERS.filter((c) => c !== 'casey').slice(0, 2), 'casey', ...CHARACTERS.filter((c) => c !== 'casey').slice(2)].map((ch) => [ch, ch === 'casey' ? 'EVERYBODY' : NAMES[ch]]);      // fixed for good: a hand learns where things are
 /* The disc in units of 200: the middle, the inner ring (1-5), the outer ring (6-0). The same direction is the same column. */
@@ -108,7 +109,7 @@ export function initWheel() {
       + ten.map((i) => { const [a, b] = RING[i / 5 | 0], [x, y] = pt((a + b) / 2 + (i === 7 || i === 8 ? 8 : i > 0 && i < 5 ? 3 : 0), (i % 5) * STEP).split(' ').map(Number); return '<div class="dg-wheel__s' + (i > 4 ? ' is-out' : '') + (i % 5 === 2 || i % 5 === 3 ? ' is-low' : i % 5 === 4 ? ' is-west' : '') + '" role="menuitem" style="left:' + x / 4 + '%;top:' + y / 4 + '%"><em><i></i><b></b></em><span></span></div>'; }).join('')
       + '<div class="dg-wheel__mid"><b></b><i>' + ICONS.all + '</i><span></span></div><div class="dg-wheel__dot"></div></div>'
       + '<div class="dg-all" role="menu" aria-label="All emotes">'
-      + ROWS.filter(([ch]) => ownOf(ch).length).map(([ch, name]) => '<h4 data-ch="' + ch + '">' + name + '</h4><div class="dg-all__row">' + ownOf(ch).map((e) => '<div class="dg-all__c" role="menuitem" data-id="' + e.id + '" aria-label="' + e.name + '"><i></i><b>' + (ICONS[e.id] || '') + '</b><span></span></div>').join('') + '</div>').join('')
+      + ROWS.filter(([ch]) => ownOf(ch).length).map(([ch, name]) => '<h4 data-ch="' + ch + '">' + name + '</h4><div class="dg-all__row">' + ownOf(ch).map((e) => '<div class="dg-all__c' + (e.go ? ' is-go' : '') + '" role="menuitem" data-id="' + e.id + '" aria-label="' + e.name + (e.go ? ALONG : '') + '"><i></i><b>' + (ICONS[e.id] || '') + '</b><span></span></div>').join('') + '</div>').join('')
       + '<p class="dg-all__tip"></p><div class="dg-all__foot"><div data-do="ring" role="button">Back to the ten</div><div data-do="own" role="button">Own five again</div></div><div class="dg-wheel__dot"></div></div>';
     document.body.appendChild(root);
     const $ = (q) => root.querySelector(q), $$ = (q) => [...root.querySelectorAll(q)];
@@ -145,7 +146,7 @@ export function initWheel() {
     const ch = cur(), l = places(), on = nowOn(), mode = input.mode;
     list = l;
     if (forWhom !== ch) { forWhom = ch; els.heads.forEach((h) => h.classList.toggle('is-own', h.dataset.ch === ch)); }
-    els.slices.forEach((s, i) => { const e = emoteById(l[i]); if (s.dataset.id !== e.id) { s.dataset.id = e.id; s.querySelector('b').innerHTML = ICONS[e.id] || ''; text(s.lastChild, halves(e.name)); s.setAttribute('aria-label', e.name); } text(s.querySelector('i'), key(i)); s.classList.toggle('is-now', e.id === on); });
+    els.slices.forEach((s, i) => { const e = emoteById(l[i]); if (s.dataset.id !== e.id) { s.dataset.id = e.id; s.querySelector('b').innerHTML = ICONS[e.id] || ''; text(s.lastChild, halves(e.name)); s.setAttribute('aria-label', e.name + (e.go ? ALONG : '')); s.classList.toggle('is-go', !!e.go); } text(s.querySelector('i'), key(i)); s.classList.toggle('is-now', e.id === on); });
     els.cells.forEach((c) => { text(c.firstChild, key(l.indexOf(c.dataset.id))); c.classList.toggle('is-now', c.dataset.id === on); });
     root.classList.toggle('is-keep', !!keep);
     text(els.who, keep ? 'Keep it' : NAMES[ch] || ''); text(els.hint, keep ? 'where?' : mode === 'gamepad' ? 'X: ALL' : 'ALL');
@@ -291,6 +292,7 @@ export function initWheel() {
       return 'wait';
     }
     wanted = null;
+    if (goes(id) && self() && self().id === id && now() - startedAt > 0.7) { G.emotes.stop('key'); vibrate(12); return 'off'; }      // (one that goes along ends with no step: the same button again ends it)
     let r = false;
     try { r = G.emotes.play(id); } catch (err) { console.warn('[wheel]', err); }
     if (r && r !== 'wait') { vibrate(12); return 'on'; }
@@ -305,7 +307,7 @@ export function initWheel() {
     if (el && el.dataset.id) { put(el.dataset.id, n); flash(el.dataset.id); return true; }
     return play(places()[n - 1]);
   }
-  /** The last one again, from the top. */
+  /** The last one again, from the top; one that goes along: its end. */
   function tap() {
     const id = self() ? self().id : (G.settings.emoteLast || {})[cur()];
     return emoteById(id) ? play(id) : open();
@@ -340,8 +342,11 @@ export function initWheel() {
     let press = null;                                                        // sideways is the browser's (momentum, snap); a finger that moved is never a tap
     const drop = () => { if (press) { press.el.classList.remove('is-down'); press = null; } };
     strip.addEventListener('pointerdown', (e) => { const el = e.target.closest && e.target.closest('.dg-strip__b'); drop(); if (!el) return; press = { el, id: e.pointerId, x: e.clientX, y: e.clientY, s: strip.scrollLeft }; el.classList.add('is-down'); });
-    strip.addEventListener('pointermove', (e) => { if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) drop(); });
-    strip.addEventListener('pointercancel', drop);
+    let pull = null;                                                         // with the other thumb on the stick the browser does not scroll: then the finger pulls it itself
+    strip.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') pull = { id: e.pointerId, x: e.clientX, s: strip.scrollLeft, on: false }; });
+    const letGo = (e) => { if (pull && e.pointerId === pull.id) { if (pull.on) strip.style.scrollSnapType = ''; pull = null; } };
+    strip.addEventListener('pointermove', (e) => { if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) drop(); if (pull && e.pointerId === pull.id && (pull.on || Math.abs(e.clientX - pull.x) > 10)) { if (!pull.on) { pull.on = true; pull.x = e.clientX; strip.style.scrollSnapType = 'none'; } strip.scrollLeft = pull.s + pull.x - e.clientX; } });
+    strip.addEventListener('pointerup', letGo); strip.addEventListener('pointercancel', letGo); strip.addEventListener('pointercancel', drop);
     strip.addEventListener('pointerup', (e) => {
       if (!press || e.pointerId !== press.id) return;
       const { el, s } = press; drop();
@@ -356,7 +361,7 @@ export function initWheel() {
     if (o !== order) {
       order = o;
       const rest = EMOTES.map((e) => e.id).filter((id) => !l.includes(id));
-      strip.innerHTML = [...l, ...rest].map((id) => '<div class="dg-strip__b" role="button" data-id="' + id + '" aria-label="' + emoteById(id).name + '">' + (ICONS[id] || '') + '</div>').join('') + '<div class="dg-strip__b is-all" role="button" aria-label="All emotes">' + ICONS.all + '<span>ALL</span></div>';
+      strip.innerHTML = [...l, ...rest].map((id) => '<div class="dg-strip__b' + (goes(id) ? ' is-go' : '') + '" role="button" data-id="' + id + '" aria-label="' + emoteById(id).name + (goes(id) ? ALONG : '') + '">' + (ICONS[id] || '') + '</div>').join('') + '<div class="dg-strip__b is-all" role="button" aria-label="All emotes">' + ICONS.all + '<span>ALL</span></div>';
       chips = [...strip.children];
     }
     for (const c of chips) c.classList.toggle('is-now', !!on && c.dataset.id === on);

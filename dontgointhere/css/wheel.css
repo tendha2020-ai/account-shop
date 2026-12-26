@@ -50,6 +50,11 @@ body:has(#touch.is-on) { --etop: 64px; }
 .dg-wheel svg, .dg-strip svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .dg-wheel svg .is-fill, .dg-strip svg .is-fill { fill: currentColor; fill-opacity: .55; stroke: none; }
 .dg-wheel__s span { font-family: "Helvetica Neue", Arial, "Liberation Sans", system-ui, sans-serif; font-size: max(10px, calc(var(--disc) * .028)); line-height: 1.14; letter-spacing: -.015em; white-space: pre; text-shadow: 0 1px 2px #000; }
+/* it comes with you when you walk: a small double arrow at the lower right of its picture */
+.dg-wheel__s b, .dg-all__c b { position: relative; }
+.is-go b::after, .dg-strip__b.is-go::after { content: ''; position: absolute; right: -5px; bottom: -1px; width: 8px; height: 7px; background: #9fe0b4; opacity: .85; clip-path: polygon(0 0, 22% 0, 54% 50%, 22% 100%, 0 100%, 32% 50%, 0 0, 46% 0, 68% 0, 100% 50%, 68% 100%, 46% 100%, 78% 50%, 46% 0); }
+.dg-wheel__s.is-go b::after { right: -2px; }
+.dg-strip__b.is-go::after { right: 15%; bottom: 17%; }
 .dg-wheel__s.is-on { color: #f3fbef; }
 /* the one that runs: a lit dot, as in the chooser */
 .dg-wheel__s.is-now, .dg-all__c.is-now { color: #cfeedd; }

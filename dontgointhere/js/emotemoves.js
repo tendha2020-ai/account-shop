@@ -11,6 +11,10 @@
 //   g the whole trunk on the stage [yaw, x, y, z]   s shoulders up [left, right]   lk looks at the one who watches   br breath
 // Every body can do every move: body units fit by themselves, and what is in metres (props, and the places hands take on them)
 // was built for one body (`unit` of a move) and is scaled to the dancer (SC). Where there is little room a move gets smaller: sizeFor.
+// A move with a `go(b, spb, G, w)` can be done on the way (emotedata.js says that it may): after the table and `pre` it changes the channels for a body
+// that travels. G is what emotes.js knows of the way: v m/s, x z the same in the dancer's own frame (front = -z), turn rad/s (+ = to the left), free = metres
+// in front of the chest, w = 0 on the spot … 1 under way. `under(b, spb, G, w, steps)` is the footwork: a foot that stands stays where it stands, whatever the
+// speed. Post, faces, hands go on as always. `steps(was, b)` says which foot has just come down, for the ear.
 // Key flags: 'x' = arrives at full speed, stops dead, shivers a little; otherwise curves are smooth and never overshoot.
 
 import { handOnHair, POSE } from './pose_tendha.js';
@@ -113,8 +117,8 @@ const q0 = new Float32Array(4), q1 = new Float32Array(4), v0 = [0, 0, 0], keep =
 export const J = {
   hL: { p: new Float32Array(3), q: new Float32Array(4), e: new Float32Array(3) }, hR: { p: new Float32Array(3), q: new Float32Array(4), e: new Float32Array(3) },      // palm, its turn, and the elbow
   head: { p: new Float32Array(3), q: new Float32Array(4) }, chest: { p: new Float32Array(3), q: new Float32Array(4) }, hips: { p: new Float32Array(3), q: new Float32Array(4) },
-  V: null, k: 1.72, b: 1, s: 1, ox: 0, oz: 0, real: 1.72,
-};      // all of it in the metres of the body the props were built for: s = how much bigger the dancer is, ox oz = where the props' own middle stands (real metres)
+  V: null, k: 1.72, b: 1, s: 1, ox: 0, oz: 0, turn: 0, real: 1.72,
+};      // all of it in the metres of the body the props were built for: s = how much bigger the dancer is, ox oz = where the props' own middle stands (real metres), turn = how the stage is turned on the way (rad)
 /** Where the palm is with the pose so far. */
 function handAt(side, o) {
   const f = P.frame(), s = side < 0 ? A.SHL : A.SHR, q = o.q, p = o.p, arm = C.upper / (0.165 * C.k);
@@ -201,7 +205,12 @@ function joints(b) {
   headAt(J.head);
   if (SC !== 1) { small(J.chest.p); small(J.hips.p); small(J.head.p); small(J.hL.p); small(J.hL.e); small(J.hR.p); small(J.hR.e); }
   // a move that is done off the middle of the floor comes to it when there is little room, props and all
-  const x = J.ox = E.ox * SC, z = J.oz = E.oz * SC;
+  let x = J.ox = E.ox * SC, z = J.oz = E.oz * SC; const t = -stageTurn() * 2 / PI; J.turn = 0;
+  if (t) {                                                                       // the trolley: under way it points where it goes, and its middle is where the dancer is
+    const a = J.turn = stageTurn(), c = CART.z * SC, w = GO ? ss(0, 1, GO.w) : 0;
+    x = mix(x, (GO ? 0.20 * beside(b) * w : 0) * SC, t); z = mix(z + c, w * Math.max(0, Math.min(0.55, CART.len / 2 * E.kx * SC + 0.08 - (GO ? GO.free : 9))), t);
+    rigid(a, 0, 0, 0, c); z -= c; J.ox = x - sin(a) * c; J.oz = z + c - cos(a) * c;
+  }
   if (x || z) for (const o of [A.HP, A.FLP, A.FRP]) { W[o] += x; W[o + 2] += z; }
 }
 const small = (p) => { p[0] /= SC; p[1] /= SC; p[2] /= SC; };
@@ -254,6 +263,65 @@ const live = (b, beats, k = 1) => {
 };
 
 export const MOVES = {};
+
+/* ------------------------------------------------------------------------------------------------ on the way */
+
+let GO = null, WAY = null;                           // the way of the body that is being posed, or null: it stands (WAY: also when it stands)
+/** Footfalls [[side, first beat, beats on the floor, where its middle is under the body (metres, + = behind)], …] of a whole loop → what each foot does when. */
+export function treads(beats, list) {
+  const of = (S) => { const l = list.filter((q) => q[0] === S).map(([, a, d, z]) => ({ a, d, z })).sort((p, q) => p.a - q.a), n = l.length; return [{ ...l[n - 1], a: l[n - 1].a - beats }, ...l, { ...l[0], a: l[0].a + beats }]; };
+  const o = { L: of('L'), R: of('R'), beats };
+  /** The feet that came down between two moments: + right, − left, how hard (0 … 1). */
+  o.heard = (was, b) => { let k = 0; const hit = (a) => (was <= b ? a > was && a <= b : a > was || a <= b); for (const [S, a, , , loud = 1] of list) if (hit(a > beats + 1 ? a - beats : a)) k = S === 'R' ? loud : -loud; return k; };
+  return o;
+}
+const FA = { s: 0, at: 0, up: 0, pitch: 0, air: 0, p: null, q: null };
+/** A foot of `treads` at beat b, D metres of way in a beat: how far behind the body (m), how high off the floor (0 … 1), its pitch, how far through the air (0 = down). */
+function tread(l, b, D, spb) {
+  let i = 0; while (i < l.length - 2 && b >= l[i + 1].a) i++;
+  const p = FA.p = l[i], q = FA.q = l[i + 1], e = p.a + p.d;
+  if (b < e) { FA.at = b - p.a - p.d / 2; FA.s = p.z + D * FA.at; FA.up = FA.air = 0; const u = (b - p.a) / p.d; FA.pitch = 0.18 * (1 - ss(0, 0.22, u)) - 0.62 * ss(0.58, 1, u); return FA; }
+  const T = q.a - e, u = c01((b - e) / T), u2 = u * u, u3 = u2 * u, z0 = p.z + D * p.d / 2, z1 = q.z - D * q.d / 2, m0 = D * Math.min(T, 0.5) * 0.9, m1 = D * Math.min(T, 0.5) * 0.7;
+  FA.s = (2 * u3 - 3 * u2 + 1) * z0 + (u3 - 2 * u2 + u) * m0 + (3 * u2 - 2 * u3) * z1 + (u3 - u2) * m1;
+  FA.at = mix(p.d, -q.d, ss(0, 1, u)) / 2; FA.up = sin(PI * Math.pow(u, 0.85)); FA.air = Math.max(1e-4, u); FA.pitch = mix(-0.62, 0.18, ss(0.25, 0.95, u)) - 0.35 * sin(PI * c01(u * 1.6));
+  return FA;
+}
+/** How far the stage itself has come round to the way: the trolley, whose bow is at the dancer's left on the spot. */
+const stageTurn = () => (WAY && WAY.t ? -PI / 2 * ss(0, 1, WAY.t) : 0);
+const near = (a, b) => { const d = (b - a) % TAU; return d > PI ? d - TAU : d < -PI ? d + TAU : d; };      // from a to b the short way round
+const HOME = { x: 0, z: 0, yaw: 0 }, WP = { x: 0, z: 0, yaw: 0 }, WQ = { x: 0, z: 0, yaw: 0 };
+/**
+ * The footwork of the way into the channels, `w` of it. o: wide (body units from the middle line), lift, knee, out (yaw); tip: up on the toes, rad;
+ * kick(a): the leg is thrown out in front before it comes down on beat a (0 … 1); path(b, o): where the trunk is on the stage (as `g`) and which way it looks
+ * at a beat, for one that turns or keeps to one side on his way; side: the stage itself is turned that much against the way (rad).
+ */
+function under(b, spb, G, w, T, o) {
+  const D = G.v * spb, k = C.k, v = Math.max(G.v, 0.05), co = cos(o.side || 0), so = sin(o.side || 0), tx = (G.x * co - G.z * so) / v, tz = (G.z * co + G.x * so) / v, brisk = 0.35 + 0.65 * c01(G.v / 1.6);
+  for (const [S, s] of [['L', -1], ['R', 1]]) {
+    const f = tread(T[S], b, D, spb), n = -G.turn * f.at * spb, cn = cos(n), sn = sin(n), ch = cos(n / 2), sh = sin(n / 2); let at = HOME, kick = 0;
+    if (o.path) { at = o.path(f.p.a + f.p.d / 2, WP); if (f.air) { const q = o.path(f.q.a + f.q.d / 2, WQ), u = ss(0.05, 0.95, f.air); at.x = mix(at.x, q.x, u); at.z = mix(at.z, q.z, u); at.yaw = mix(at.yaw, q.yaw, u); } }
+    if (o.kick && f.air) kick = o.kick(f.q.a) * swell(f.air * 0.5, 0.36, 0.16);
+    const cy = cos(at.yaw), sy = sin(at.yaw), ax = E.ox * SC / k, az = E.oz * SC / k, x0 = at.x * E.kx + ax + s * o.wide * cy, z0 = at.z * E.kz + E.z0 + az - s * o.wide * sy, far = f.s - 0.17 * k * kick;
+    const x1 = -tx * far / k, z1 = -tz * far / k, x = x0 * cn + z0 * sn + x1 * ch + z1 * sh - ax, z = -x0 * sn + z0 * cn + z1 * ch - x1 * sh - az, a = O[S + 'f'], t = O[S + 't'], i = s < 0 ? 0 : 1, up = (f.up * o.lift + 0.075 * kick) * brisk - x * G.lean;      // (in a curve the body turns over a foot that stands, and leans)
+    V[a] = mix(V[a], x / E.kx, w); V[a + 1] = mix(V[a + 1], up, w); V[a + 2] = mix(V[a + 2], (0.012 + z - E.z0) / E.kz, w);
+    V[t] = mix(V[t], (o.tip ? o.tip + 0.35 * f.pitch : f.pitch + 0.30 * kick) * brisk, w); V[t + 1] += w * near(V[t + 1], at.yaw - s * o.out + n); V[t + 2] *= 1 - w; V[O.ku + i] = mix(V[O.ku + i], o.knee * f.up * brisk * (1 - 0.7 * kick), w);
+  }
+}
+const toward = (n, i, x, w) => { const c = O[n] + i; V[c] = mix(V[c], x, w); };
+/**
+ * What the trunk does over legs that walk. u: 0 when the right foot comes down, 0.5 the left one. o: keep (how much of the dance's own steps to and fro is
+ * left), drop, bob, sway, yaw, roll (body units, rad), fore (leans into the way).
+ */
+function gait(u, G, w, o) {
+  const k = 0.45 + 0.55 * c01(G.v / 1.2), s = sin(u * TAU) * k, c = cos(u * TAU) * k, c2 = cos(u * 2 * TAU) * k, q = o.keep, look = Math.max(-0.35, Math.min(0.35, G.turn * 0.13));
+  for (let i = 0; i < 4; i++) toward('g', i, 0, w);
+  toward('h', 0, V[O.h] * q + o.sway * s, w); toward('h', 1, V[hY] * q - o.drop * k - o.bob * c2, w); toward('h', 2, V[O.h + 2] * q, w);
+  toward('r', 0, V[O.r] * q - o.fore * k, w); toward('r', 1, V[O.r + 1] * q + o.yaw * c, w); toward('r', 2, V[O.r + 2] * q + o.roll * s, w);
+  add('b', 0, o.fore * 0.6 * k * w); add('b', 1, -o.yaw * 1.7 * c * w); add('b', 2, -o.roll * 1.6 * s * w); add('n', 1, (o.yaw * 0.7 * c + look) * w); add('n', 2, (o.roll * 0.6 * s - look * 0.25) * w);
+  V[O.lk] *= 1 - 0.8 * w;
+}
+/** A bump of the beat that comes round: 1 at `at`, 0 half `wide` away. */
+const swell = (u, at, wide) => { let d = abs(u - at) % 1; if (d > 0.5) d = 1 - d; return d >= wide ? 0 : 0.5 + 0.5 * cos(PI * d / wide); };
 
 /* ------------------------------------------------------------------ TENDHA 1: Time of Death */
 MOVES.watch = {
@@ -479,12 +547,12 @@ const spot = (a, x, z) => [(DR * TZ + z) * sin(a) + x * cos(a), DC * TZ + (DR * 
 const stepTo = (S, a, b, ang, x, z, yaw, ...rest) => { const p = spot(ang, x, z); return [S, a, b, p[0], p[1], ang + yaw, ...rest]; };
 /** The partner: base on the floor, lean (rad) and which way, turn. */
 export function dripAt(b, o, e = null) {
-  const a = turn3(b), ko = e && e.away !== undefined ? e : null, kk = ko ? ko.kx : 1;      // (with little room: closer, not so far away, not so low)
+  const way = GO ? ss(0, 1, GO.w) : 0, a = couple(b), ko = e && e.away !== undefined ? e : null, kk = ko ? ko.kx : 1;      // (with little room: closer, not so far away, not so low)
   let x = -DR * sin(a) * kk, z = DC - DR * cos(a) * kk;
   const out = ss(13.0, 14.0, b) * (1 - ss(14.6, 15.8, b));
   x += -0.60 * out * (ko ? ko.away : 1); z += 0.16 * out * (ko ? ko.away : 1);                           // sent away on its tube and called back
-  const dip = ss(16.15, 17.1, b) * (1 - ss(18.7, 19.7, b));
-  x += 0.30 * kk * ss(16.0, 16.7, b) * (1 - ss(19.0, 19.9, b)); z += 0.10 * dip * kk;
+  const dip = ss(16.15, 17.1, b) * (1 - ss(18.7, 19.7, b)) * (1 - 0.62 * way);
+  x += 0.30 * kk * (1 - way) * ss(16.0, 16.7, b) * (1 - ss(19.0, 19.9, b)); z += 0.10 * dip * kk;
   o.x = x; o.z = z; o.yaw = a; o.dip = dip;
   o.lean = 0.94 * dip * (ko ? ko.low : 1) + 0.05 * win(4, 4.6, 6.4, 7, b) * sin((b - 4) * TAU / 3) + 0.10 * win(7, 7.4, 12.6, 13, b) * sin((b - 7) * TAU / 3)
     - 0.16 * win(13, 13.3, 13.8, 14.3, b) + 0.14 * win(14.6, 14.9, 15.5, 16, b) + 0.07 * win(20, 20.4, 21, 21.3, b) - 0.05 * win(24.1, 24.2, 24.3, 24.7, b);
@@ -492,6 +560,11 @@ export function dripAt(b, o, e = null) {
   o.dx = -cos(a); o.dz = sin(a);
   return o;
 }
+/** On the way they go round twice: when he has it in his arm, and again after the dip. For any beat, the next time round as well. */
+const evenly = (a, z, b) => { const r = 0.2, u = c01((b - a) / (z - a)), k = 2 * r * (1 - r); return u < r ? u * u / k : u > 1 - r ? 1 - (1 - u) ** 2 / k : (u - r / 2) / (1 - r); };
+const wayTurn = (b) => { const n = Math.floor((b - 1) / 24); b -= n * 24; return 0.42 + TAU * (2 * n + evenly(5.6, 13, b) + evenly(18.0, 24.9, b)); };
+const couple = (b) => { const a = turn3(b); return GO ? a + near(a, wayTurn(b)) * ss(0, 1, GO.w) : a; };
+const WALTZ = treads(24, Array.from({ length: 24 }, (_, i) => [i % 2 ? 'R' : 'L', i + 1, [1.10, 0.98, 0.92][i % 3], i % 3 ? 0 : -0.02, i % 3 ? 0.28 : 0.6]));
 const drip = {};
 const dripSteps = () => {
   const o = [];
@@ -543,13 +616,22 @@ MOVES.drip = {
     add('b', 1, 0.20 * (win(3.7, 4.1, 13.0, 13.3, b) + win(19.8, 20.3, 20.9, 21.05, b)));                // the arm round its waist takes the shoulder along
     add('h', 1, 0.011 * w * -cos(u * TAU)); add('b', 2, 0.05 * w * sin(u * TAU)); add('n', 2, 0.04 * w * sin(u * TAU)); add('h', 0, 0.012 * w * sin(u * TAU));
   },
+  steps: (was, b) => WALTZ.heard(was, b),
+  go(b, spb, G, w) {
+    const k = C.k / SC, a = couple(b), u = ((b - 1) / 3) % 1, rise = swell(u, 0.62, 0.40);
+    V[O.g] = a; V[O.g + 1] = DR * sin(a) / k; V[O.g + 3] = (DC + DR * cos(a)) / k;
+    under(b, spb, G, w, WALTZ, { wide: 0.050, lift: 0.045, knee: 0.25, out: 0.10, path: (q, o) => { const y = o.yaw = wayTurn(q); o.x = DR * sin(y) / k; o.z = (DC + DR * cos(y)) / k; return o; } });
+    toward('h', 0, V[O.h] * 0.35, w); toward('h', 1, V[hY] * 0.2 - 0.052 + 0.036 * rise, w); toward('h', 2, V[O.h + 2] * 0.35, w);
+    for (let i = 0; i < 3; i++) toward('r', i, V[O.r + i] * 0.45, w);
+    toward('b', 0, V[O.b] * 0.65 + 0.03, w); add('b', 2, 0.05 * w * sin((b - 1) / 3 * PI)); add('n', 2, 0.04 * w * sin((b - 1) / 3 * PI)); V[O.lk] *= 1 - 0.8 * w; toward('kn', 0, 0.14, w); toward('kn', 1, 0.14, w);
+  },
   post(b) {
     dripAt(b, drip, E);
     const s = sin(drip.lean), c = cos(drip.lean), ux = drip.dx * s, uz = drip.dz * s, on = (d, side, w, px, py, pz) => grip(side, (drip.x + ux * d) * SC, c * d * SC, (drip.z + uz * d) * SC, ux, c, uz, w, px, py, pz);
     // the right hand at its waist, the left on its tube or, when it matters, on the pole
     const r = win(3.7, 4.1, 13.0, 13.25, b) + win(15.7, 16.0, 20.9, 21.05, b) + win(22.5, 22.9, 24.15, 24.5, b), dipW = win(16.0, 16.5, 19.3, 19.9, b);
     on(mix(1.24, 0.93, dipW), 1, c01(r));
-    on(1.36, -1, c01(dipW + win(22.7, 23.0, 24.2, 24.5, b)), 0.8, -0.5, 0.5);
+    on(1.36, -1, c01(dipW + win(22.7, 23.0, 24.2, 24.5, b) + (GO ? ss(0, 1, GO.w) * (b < 12 ? 1 - ss(3.7, 4.1, b) : ss(23.8, 24.2, b)) : 0)), 0.8, -0.5, 0.5);      // (on the way it does not roll by itself)
   },
   face: [[1, 'calm'], [2.5, 'warm'], [7, 'bliss'], [13.2, 'smug'], [15, 'brow'], [17, 'warm'], [20.2, 'brow'], [21.1, 'ooh'], [22.3, 'sorryish'], [22.9, 'kiss'], [23.6, 'warm'], [24.5, 'calm']],
   HR: [[1, 'flat'], [2.4, 'open'], [3.8, 'grip'], [13.1, 'open'], [15.7, 'grip'], [21, 'flat'], [22.7, 'grip'], [24.3, 'flat']],
@@ -568,6 +650,9 @@ export function cartAt(b, o) {
   return o;
 }
 const cart = {};
+/** On the way: a run beside it with a hand on its edge, three steps, and up again (24.4 to 2.6). 1 while she does. */
+const beside = (b) => (WAY && WAY.tight ? 0 : b > 12 ? ss(24.25, 24.6, b) : 1 - ss(2.45, 2.95, b));
+const PUSH = treads(24, [['L', 24.5, 0.42, 0, 0.9], ['R', 1.0, 0.72, 0, 0.9], ['L', 2.0, 0.70, 0, 1], ['R', 8, 1, 0, 0], ['L', 9, 1, 0, 0]]);
 const RUN = [0.155, -0.060, -0.130];
 MOVES.surf = {
   beats: 24, bpm: 160,
@@ -645,8 +730,31 @@ MOVES.surf = {
     const up = ss(3.2, 3.4, b) * (1 - ss(23.8, 24.2, b)), t = Math.tan(cart.roll);
     if (up > 0) { V[O.Lf + 1] += (V[O.Lf] * t + cart.y / k) * up; V[O.Rf + 1] += (V[O.Rf] * t + cart.y / k) * up; add('h', 1, (cart.y / k + V[O.h] * t) * up * 0.7); add('r', 2, cart.roll * 0.4 * up); }
   },
+  steps: (was, b) => (WAY && WAY.tight || b > 3 && b < 24 ? 0 : PUSH.heard(was, b)),
+  flow: (b) => (b < 3.3 ? 0.94 + 0.06 * ss(1, 3.3, b) : 1 - 0.13 * ss(5, 22, b) + 0.07 * ss(24.3, 25, b)),      // it runs out a little until the next push
+  go(b, spb, G, w) {
+    const fl = beside(b), f = b > 12 ? ss(24.30, 24.58, b) * (fl > 0 ? 1 : 0) : fl > 0 ? 1 - ss(2.62, 2.74, b) : 0, top = 1 - fl;
+    if (fl > 0) {
+      const y = b > 12 ? T2 + PI / 2 : PI / 2 * (1 - ss(2.60, 3.25, b)), up = b > 12 ? ss(24.0, 24.3, b) : 1, bob = f * w; toward('g', 0, y, w * up); toward('g', 1, 0.060, bob); toward('g', 3, 0.035, bob);
+      under(b, spb, G, f * w, PUSH, { wide: 0.045, lift: 0.150, knee: 0.7, out: 0.06, side: stageTurn(), path: (q, o) => { o.x = 0.060; o.z = 0.035; o.yaw = PI / 2; return o; } });
+      const c = cos(b * PI), r = O.L; toward('h', 0, 0, bob); toward('h', 1, -0.060 + 0.030 * sin((b - 0.25) * TAU), bob * (b > 12 ? 1 : 1 - ss(2.1, 2.4, b))); toward('r', 0, -0.20, bob); toward('b', 0, -0.12, bob); toward('b', 1, 0.12 * c, bob); toward('n', 0, 0.22, bob); toward('n', 1, 0, bob);
+      V[r] = mix(V[r], 0.150, bob); V[r + 1] = mix(V[r + 1], -0.090, bob); V[r + 2] = mix(V[r + 2], -0.030 - 0.110 * c, bob);
+    }
+    // on top: into the curve, on her heels to the left and on her toes to the right; and the start leaves her a little behind
+    const l = Math.max(-1, Math.min(1, G.turn * G.v * 0.17)) * top * w, up = b > 20.6 && b < 24.4 && !(WAY && WAY.tight) ? 0.3 : 1, q = Math.max(-1, Math.min(1, G.push * 0.16)) * top * w * up;
+    add('h', 2, 0.050 * l * up); add('h', 1, -0.030 * abs(l) * up); add('r', 0, 0.16 * l * up); add('b', 0, 0.16 * l * up); add('n', 0, -0.10 * l); add('n', 1, 0.20 * Math.max(-1, Math.min(1, G.turn * 0.5)) * top * w * up);
+    add('L', 1, 0.045 * abs(l) * up); add('R', 1, 0.045 * abs(l) * up); add('h', 0, 0.040 * q); add('b', 2, -0.12 * q); add('r', 2, 0.05 * q);
+  },
+  /** A lintel is lower than a girl on a trolley: down, and the arms in. */
+  duck(G) {
+    if (G.top > 2.6 || GO.w < 0.2) return;
+    headAt(HH); const over = HH.p[1] + FT.crown[0] + 0.05 - G.top; if (over <= 0) return;
+    const d = c01(over / 0.25), y = Math.min(over, 0.42) / C.k; V[hY] -= y * 0.62; add('b', 0, -1.1 * y); add('r', 0, -0.9 * y); add('n', 0, 1.6 * y); for (const S of ['L', 'R']) { V[O[S] + 1] = mix(V[O[S] + 1], Math.min(V[O[S] + 1], 0.02), d); V[O[S]] *= 1 - 0.15 * d; }
+    write();
+  },
   post(b) {
-    if (b > 23.35 && b < 24.2 && !E.up) { const u = c01((b - 23.35) / 0.85); rigid(0, TAU * (u * u * (3 - 2 * u)), 0, W[A.HP + 1], W[A.HP + 2]); }
+    if (WAY && WAY.w && b > 0.9 && b < 3 || WAY && b > 24) { const w = beside(b) * ss(0, 1, WAY.w) * (b > 12 ? ss(24.45, 24.75, b) : 1 - ss(2.40, 2.62, b)); if (w > 0) grip(1, -0.17 * SC, (CART.top + 0.035) * SC, (CART.z + CART.w / 2 * E.kz - 0.02) * SC, -1, 0.1, 0.1, w, 0.5, -0.4, 1); }
+    if (b > 23.35 && b < 24.2 && (WAY ? WAY.flip : !E.up)) { const u = c01((b - 23.35) / 0.85); rigid(0, TAU * (u * u * (3 - 2 * u)), 0, W[A.HP + 1], W[A.HP + 2]); }
   },
   face: [[1, 'grin'], [2.4, 'strain'], [3.3, 'grin'], [9.1, 'brow'], [11.2, 'worry'], [12.5, 'terror'], [15.1, 'worry'], [16.0, 'grin'], [21, 'smile'], [23, 'bliss'], [24, 'worry'], [24.6, 'grin']],
   HR: [[1, 'fist'], [2.7, 'open'], [9, 'flat'], [11, 'open'], [17, 'relax'], [19.6, 'open'], [20.8, 'flat'], [22.8, 'cup'], [23.9, 'open'], [24.8, 'fist']],
@@ -748,6 +856,8 @@ const tapFeet = (n0, n1, amp, tip) => {                      // heel out in fron
   }
   return o;
 };
+/* Two small steps to a beat, up on the toes, every foot lifted as if the floor were asleep too. */
+const TIPTOE = treads(16, Array.from({ length: 32 }, (_, i) => [i % 2 ? 'L' : 'R', 1 + i / 2, 0.54, -0.02, 0]));
 MOVES.quiet = {
   beats: 16, bpm: 84,
   keys: [
@@ -781,6 +891,12 @@ MOVES.quiet = {
     const sw = win(2.8, 3.2, 8.3, 8.7, b); add('h', 0, 0.020 * sw * sin((b - 2.75) * PI)); add('b', 2, 0.10 * sw * sin((b - 2.6) * PI)); add('n', 2, -0.12 * sw * sin((b - 2.5) * PI)); add('b', 1, 0.10 * sw * sin((b - 2.6) * PI));
     add('kn', 0, 0.12 * w); add('kn', 1, 0.12 * w * (side > 0 ? 1 : 0.6));
     const y = win(8.95, 9.05, 11.9, 12.1, b); add('Lf', 1, 0.004 * y * sin(b * 21)); add('b', 2, 0.012 * y * sin(b * 9));    // she is not a statue either
+  },
+  go(b, spb, G, w) {
+    const fr = win(8.8, 9.0, 11.95, 12.3, b);                                     // what was asleep: not a breath, only the toes go on
+    under(b, spb, G, w, TIPTOE, { wide: 0.040, lift: 0.105, knee: 0.62, out: 0.05, tip: -0.46 });
+    gait(b % 1, G, w, { keep: 0.4, drop: 0.012, bob: 0.007, sway: 0.012, yaw: 0.05, roll: 0.03, fore: 0.05 });
+    add('b', 0, -0.10 * w * (1 - fr)); add('n', 0, 0.10 * w * (1 - fr)); add('h', 1, -0.012 * fr * w); toward('kn', 0, 0.22, w); toward('kn', 1, 0.22, w);
   },
   post(b) { fingerTo(1, 0, 0.010, FT.lips, win(1.02, 1.26, 1.80, 2.02, b)); },
   gaze(b) { const u = win(10.0, 10.1, 11.7, 11.9, b); return u > 0.4 ? [b < 10.9 ? -3 : 3, 1.5, -1.6] : null; },
@@ -967,11 +1083,18 @@ const hit = (b, at, up = 0.10, down = 0.45) => (b < at - up || b > at + down ? 0
 /** The mop she rides: a point on it and its direction, from the hips (metres of whatever the hips are in). rear = up on its hind leg. */
 export function mopAt(b, hx, hy, hz, yaw, k, o) {
   const rear = win(20.75, 21.05, 22.45, 22.95, b), pull = win(13.6, 14, 16.4, 17, b), n = Math.floor(b + 0.35), u = b - n, ride = b < 12.6 || b > 24.6 ? 1 : 0;
-  const a = 0.74 + 0.36 * rear - 0.26 * pull + ride * 0.07 * sin((u + 0.35) * TAU + 0.6), c = cos(a);
+  let a = 0.74 + 0.36 * rear - 0.26 * pull + ride * 0.07 * sin((u + 0.35) * TAU + 0.6);
+  if (GO) { const w = ss(0, 1, GO.w), g = 0.50 + 0.30 * rear - 0.12 * pull + 0.10 * cos((u - 0.42) * TAU), up = Math.acos(c01((GO.free - 0.14) / 0.86)); a = mix(a, Math.max(g, up), w); yaw += w * (0.24 * sin((b - 1) * PI / 2) + Math.max(-0.22, Math.min(0.22, GO.turn * 0.10))); }      // (under way it stretches its neck, looks left and right of its rider, and into a curve first; in front of a wall it throws its head up)
+  const c = cos(a);
   o.x = hx; o.y = hy - 0.066 * k; o.z = hz; o.ux = -sin(yaw) * c; o.uy = sin(a); o.uz = -cos(yaw) * c;      // u: from the rear end to the mane
   return o;
 }
+/** A smaller horse where there is little room; on the way it is always the whole one. */
+export const mopLen = () => mix(E.mop || 1, 1, GO ? ss(0, 1, GO.w) : 0);
 const mop = {};
+/* The gallop: one foot leads and comes down on the beat, the other closes up behind it just before the next (da-DUM), a little flight between the two.
+   After eight beats the other foot leads: the beat before, the one behind does not close up but swings right through. */
+const GALLOP = treads(24, (() => { const l = []; for (let n = 1; n <= 24; n++) { const S = n > 8 && n < 17 ? 'R' : 'L', o = S === 'L' ? 'R' : 'L'; l.push([S, n, 0.38, -0.050, 1]); if (n !== 8 && n !== 16) l.push([o, n + 0.61, 0.36, 0.070, 0.55]); } return l; })());
 const RL = 0.085, REAR = { L: [0.300, 0.060, -0.030], R: [0.150, 0.345, 0.010] };
 const canter = (b) => (b < 8.7 ? 1 : b < 12.64 ? 1 - 0.40 * ss(8.7, 9.2, b) : b < 24.64 ? 0 : 1);
 MOVES.roundup = {
@@ -1025,9 +1148,20 @@ MOVES.roundup = {
     if (b > 8.9 && b < 12.8) { const w = win(8.9, 9.3, 12.2, 12.5, b), q = (b - 9) * TAU; add('R', 0, 0.040 * w * cos(q)); add('R', 2, -0.045 * w * sin(q)); }
     if (b > 21 && b < 22.7) { const w = win(21, 21.2, 22.3, 22.7, b); add('R', 0, 0.045 * w * sin((b - 21) * TAU)); add('Rq', 2, 0.30 * w * sin((b - 21) * TAU)); add('Rf', 1, 0.010 * w * sin((b - 21) * TAU * 1.5)); }
   },
+  steps: (was, b) => GALLOP.heard(was, b),
+  go(b, spb, G, w) {
+    under(b, spb, G, w, GALLOP, { wide: 0.072, lift: 0.150, knee: 0.75, out: 0.08 });
+    const u = b - Math.floor(b), M = MANNER[WHO] || MANNER.casey, k = 0.4 + 0.6 * c01(G.v / 2), fly = swell(u, 0.50, 0.34), rock = cos((u - 0.04) * TAU), lead = b > 8.5 && b < 16.5 ? 1 : -1;
+    const to = (n, i, x) => { const c = O[n] + i; V[c] = mix(V[c], x, w); };
+    to('g', 0, 0); to('g', 1, 0); to('g', 2, 0); to('g', 3, 0);
+    to('h', 0, lead * 0.010); to('h', 1, -0.062 + (0.074 * fly + 0.016 * swell(u, 0.96, 0.14)) * k * M.bounce); to('h', 2, 0);
+    to('r', 0, -0.06 - 0.075 * rock * k); to('r', 1, -lead * 0.10); to('r', 2, 0);
+    to('b', 0, V[O.b] * 0.55 - 0.05 + 0.055 * rock * k); to('b', 1, V[O.b + 1] * 0.6 + lead * 0.08); to('b', 2, V[O.b + 2] * 0.5);
+    add('n', 0, (0.05 + 0.04 * rock * k) * w); add('n', 1, Math.max(-0.35, Math.min(0.35, G.turn * 0.12)) * w); V[O.lk] *= 1 - 0.8 * w; to('kn', 0, 0.36); to('kn', 1, 0.36);
+  },
   post(b) {
     mopAt(b, W[A.HP], W[A.HP + 1], W[A.HP + 2], V[O.g] + V[O.r + 1], C.k, mop);
-    const n = Math.floor(b + 0.35), f = 0.55 * hit(b, n, 0.35, 0.6) * (b < 12.6 || b > 24.6 ? 1 : 0), on = (side, d, w) => grip(side, mop.x + mop.ux * d * SC * (E.mop || 1), mop.y + mop.uy * d * SC * (E.mop || 1), mop.z + mop.uz * d * SC * (E.mop || 1), mop.ux, mop.uy, mop.uz, w, 1, -0.45 + f, 0.25);
+    const n = Math.floor(b + 0.35), f = 0.55 * hit(b, n, 0.35, 0.6) * (b < 12.6 || b > 24.6 ? 1 : 0), ml = mopLen(), on = (side, d, w) => grip(side, mop.x + mop.ux * d * SC * ml, mop.y + mop.uy * d * SC * ml, mop.z + mop.uz * d * SC * ml, mop.ux, mop.uy, mop.uz, w, 1, -0.45 + f, 0.25);
     on(-1, 0.405, b < 13.5 ? 1 - ss(12.9, 13.35, b) : win(19.5, 19.9, 26, 27, b)); on(1, 0.305, b < 12 ? 1 - ss(8.45, 8.9, b) : ss(22.6, 22.98, b));
     if (b > 13.6 && b < 17.2) {                                                                              // hand over hand
       const w = win(13.6, 13.95, 16.6, 16.95, b); ropeAt(b, rope); for (const [side, S] of [[-1, 'L'], [1, 'R']]) {
@@ -1044,8 +1178,10 @@ MOVES.roundup = {
 };
 /** The tube from her hands (h) to the pan on the floor, metres: 13.4 to 17. */
 const rope = {};
+/** How far away the pan is, as a share of the full way: nearer in a small room, and when a wall comes nearer on the way. */
+export const panNear = () => { const n = E.r < 1 ? Math.max(0.5, E.k) : 1; return GO ? mix(n, Math.max(0.42, Math.min(1, (GO.free - 0.16) / 0.95)), ss(0, 1, GO.w)) : n; };
 export function ropeAt(b, o) {
-  const p1 = ss(14.6, 15.0, b), p2 = ss(15.6, 16.0, b), near = E.r < 1 ? Math.max(0.5, E.k) : 1;
+  const p1 = ss(14.6, 15.0, b), p2 = ss(15.6, 16.0, b), near = panNear();
   o.x = 0.20; o.y = 0.10; o.z = -(0.855 - 0.09 * p1 - 0.11 * p2) * near; o.hx = 0.07 + 0.03 * p1; o.hy = 1.16 - 0.10 * p1 - 0.05 * p2; o.hz = 0.10 + 0.06 * p1 + 0.07 * p2;
   return o;
 }
@@ -1216,6 +1352,9 @@ function handOnHip(side, w) {
 /** Kick n: which leg, how big. The foot goes out with the heel first and comes down where it was. */
 const STRUT = [[1, 1, 1], [2, -1, 1], [3, 1, 1], [4, -1, 1], [7, -1, 0.62], [13, 1, 1.18], [14, -1, 1.18], [17, 1, 1]];
 const WB = 0.058, BROAD = 0.205;
+/* The round: two long steps to a beat, heels first; where the dance kicks, every leg is thrown out on the way. */
+const ROUND = treads(16, Array.from({ length: 32 }, (_, i) => [i % 2 ? 'L' : 'R', 1 + i / 2, 0.55, 0, i % 2 ? 0.75 : 1]));
+const grand = (b) => (b < 6 ? 1 - ss(4.35, 4.85, b) : b < 16 ? win(12.55, 12.95, 14.45, 14.8, b) : ss(16.2, 16.75, b));
 MOVES.consult = {
   beats: 16, bpm: 84, unit: U9, manner: true,
   keys: [
@@ -1248,13 +1387,22 @@ MOVES.consult = {
       add('h', 0, -s * 0.040 * e); add('h', 1, -0.026 * e * a); add('b', 0, 0.08 * e * a); add('n', 0, -0.05 * e * a); add('r', 1, s * 0.14 * e); add('b', 1, -s * 0.30 * e * a); add('b', 2, s * 0.10 * e * a); add('n', 1, s * 0.16 * e * a); add('n', 2, -s * 0.08 * e * a);
     }
     // loose fists, the other way round than the legs
-    const w = b < 6 ? 1 - ss(4.35, 4.85, b) : b < 16 ? win(12.55, 12.95, 14.45, 14.8, b) : ss(16.2, 16.75, b), c = cos((b - 1) * PI), big = b > 12 && b < 15 ? 1.2 : 1;
+    const w = grand(b), c = cos((b - 1) * PI), big = b > 12 && b < 15 ? 1.2 : 1;
     if (w > 0) for (const [S, s] of [['L', 1], ['R', -1]]) { const f = c * s, o = O[S]; V[o] = mix(V[o], f > 0 ? 0.150 - 0.115 * f : 0.150 - 0.055 * f, w); V[o + 1] = mix(V[o + 1], -0.160 + (f > 0 ? 0.075 * f : -0.045 * f) * big, w); V[o + 2] = mix(V[o + 2], -0.040 - 0.130 * f * big, w); }
     // nods between the beats
     const nod = (n, k) => add('n', 0, -k * hit(b, n, 0.2, 0.35)); for (const n of [1.5, 2.5, 3.5, 4.5, 13.5, 14.5]) nod(n, 0.13);
     for (const n of [1.5, 2.5, 3.5, 4.5, 5, 13.5, 14.5]) add('h', 1, -0.022 * bounce * hit(b, n, 0.15, 0.4));
     // one shoulder, and the other
     for (const [n, i] of [[5.5, 1], [6.5, 0]]) { const u = (b - n) / 0.5; if (abs(u) < 1) { const e = (1 - u * u) ** 2, S = i ? 'R' : 'L', d = i ? 1 : -1, back = sin(u * PI) * e; add('s', i, 0.075 * e); add('s', 1 - i, -0.025 * e); add(S, 0, 0.055 * e); add(S, 1, 0.085 * e); add(S, 2, 0.070 * back); add('h', 0, d * 0.030 * e); add('b', 2, d * 0.13 * e); add('n', 2, -d * 0.16 * e); } }
+  },
+  steps: (was, b) => ROUND.heard(was, b),
+  go(b, spb, G, w) {
+    const g = grand(b), u = b % 1, c = cos(u * TAU), big = 0.75 + 0.35 * c01(G.v / 2);
+    under(b, spb, G, w, ROUND, { wide: 0.040, lift: 0.060, knee: 0.30, out: 0.14, kick: (a) => 0.22 + 0.60 * grand(a > 17 ? a - 16 : a) });
+    gait(u, G, w, { keep: 0.35, drop: 0.030, bob: 0.011, sway: 0.012, yaw: 0.11, roll: 0.035, fore: -0.02 });
+    // fists the other way round than the legs, as wide as the corridor; when the hands have something to do they do it
+    for (const [S, s] of [['L', 1], ['R', -1]]) { const f = c * s, o = O[S], q = g * w; V[o] = mix(V[o], f > 0 ? 0.150 - 0.100 * f : 0.150 - 0.050 * f, q); V[o + 1] = mix(V[o + 1], -0.160 + (f > 0 ? 0.085 * f : -0.050 * f) * big, q); V[o + 2] = mix(V[o + 2], -0.030 - 0.140 * f * big, q); }
+    add('b', 0, 0.04 * w); toward('kn', 0, 0.12, w); toward('kn', 1, 0.12, w);
   },
   post(b) {
     const sign = win(8.75, 9.0, 10.2, 10.5, b);
@@ -1516,11 +1664,14 @@ export function haloAt(b, fit, k, o) {
   // it slides off to the right and hangs on the horn; then it goes up again as if nothing had happened
   const hx = h[0] / k + 0.004, hy = h[1] / k + 0.016, hz = h[2] / k - 0.004, sw = b > 11 ? 0.34 * Math.exp(-(b - 11) * 2.2) * sin((b - 11) * 9) : 0;
   const hang = b < 12 ? ss(10.62, 11.0, b) ** 2 : 1 - ss(13.10, 13.75, b);
+  if (GO) { const w = ss(0, 1, GO.w) * (1 - hang), q = (b - 1) * PI; o.rx -= (0.10 + 0.03 * cos(q * 2)) * w; o.z += 0.012 * w; o.y += 0.004 * w * cos(q * 2 + 0.8); o.rz += (0.05 * sin(q) - Math.max(-0.25, Math.min(0.25, GO.turn * 0.09))) * w; }      // (it comes along a little late)
   if (hang > 0) { o.x = mix(o.x, hx + HALO.r * 0.62, hang); o.y = mix(o.y, hy - HALO.r * 0.74, hang); o.z = mix(o.z, hz, hang); o.rz = mix(o.rz, -0.98 + sw * 0.5, hang); o.rx = mix(o.rx, 0.10, hang); }
   return o;
 }
 const HA = {}, PRAY = { L: [0.006, 0.000, -0.150], R: [0.006, 0.000, -0.150], Lq: [0.0, -0.75, 0], Rq: [0.0, -0.75, 0], Lp: [1, -0.35, 0.1], Rp: [1, -0.35, 0.1] };
 const tip = (b0, b1, b2, p = -0.38) => [[b0, { Lt: [0, 0.10], Rt: [0, -0.10] }], [b1, { Lt: [p, 0.10], Rt: [p, -0.10] }], [b2, { Lt: [0, 0.10], Rt: [0, -0.10] }]];
+/* A step to a beat, one foot before the other as on a line. */
+const STROLL = treads(16, Array.from({ length: 16 }, (_, i) => [i % 2 ? 'L' : 'R', i + 1, 1.16, 0, 0.35]));
 MOVES.halo = {
   beats: 16, bpm: 104, unit: UA, manner: true,
   keys: [
@@ -1548,6 +1699,13 @@ MOVES.halo = {
     live(b, 16, 0.5 * (1 - win(10.9, 11, 12.6, 12.9, b)));
     for (const n of [5, 6, 7]) { const e = hit(b, n, 0.35, 0.5); add('h', 1, -0.014 * e * bounce); add('b', 2, (n === 6 ? -1 : 1) * 0.03 * e); }
     const w = win(15.0, 15.1, 15.4, 15.6, b); add('b', 2, 0.03 * w * sin(b * 24));                     // it wants out
+  },
+  steps: (was, b) => STROLL.heard(was, b),
+  go(b, spb, G, w) {
+    const joy = win(7.6, 7.95, 8.7, 9.2, b);
+    under(b, spb, G, w, STROLL, { wide: 0.022, lift: 0.040 + 0.05 * joy, knee: 0.20 + 0.3 * joy, out: 0.07 });
+    gait(((b - 1) / 2) % 1, G, w, { keep: 0.5, drop: 0.020, bob: 0.009, sway: 0.016, yaw: 0.09, roll: 0.055, fore: 0 });
+    toward('kn', 0, 0.02, w); toward('kn', 1, 0.02, w);
   },
   post(b) {
     const o = haloAt(b, FT, SC, HA), k = SC;
@@ -1756,23 +1914,23 @@ const between = (r, t) => { let i = 0; while (i < t.length - 2 && r > t[i + 1][0
 /**
  * What becomes of a move on `r` metres of floor (all of this is a pure function of r, so that friends see the same):
  *   kx kz: feet and trunk travel that much less; ox oz: the whole of it moves over (builder's metres), so that a chair or a trolley stands
- *   where the player stands; arm: how far from the chest a hand may go; and what each move's props need to know.
+ *   where the player stands; way: 1 = he is on his way; arm: how far from the chest a hand may go; and what each move's props need to know.
  */
 const LITTLE = {
   statue(r, o) { o.kx = o.kz = Math.min(1, (r - 0.03) / 0.70); },                                     // the plinth gets smaller, he does not
   throne(r, o) { o.oz = -CHAIR.z; o.stool = r < 0.65; },                                             // no room for wheels: a stool that turns
   drip(r, o) { const k = o.kx = o.kz = between(r, [[0.35, 0.5], [0.45, 0.75], [0.6, 1]]); o.cz = DC; o.oz = -DC; o.away = between(r, [[0.35, 0.08], [0.45, 0.2], [0.6, 0.5], [0.8, 0.8]]); o.low = Math.asin(Math.min(0.8, (r - 0.03 + 0.30 * k) / 1.70)) / 0.94; },
-  surf(r, o) { o.kx = between(r, [[0.35, 0.28], [0.45, 0.38], [0.6, 0.55], [0.8, 0.80], [1.2, 1]]); o.kz = between(r, [[0.35, 0.5], [0.45, 0.7], [0.6, 0.9], [0.8, 1]]); o.cz = CART.z; o.oz = -CART.z * c01((1.2 - r) / 0.4); o.up = o.kx < 0.9; },
+  surf(r, o, way) { o.kx = between(r, [[0.35, 0.28], [0.45, 0.38], [0.6, 0.55], [0.8, 0.80], [1.2, 1]]); o.kz = between(r, [[0.35, 0.5], [0.45, 0.7], [0.6, 0.9], [0.8, 1]]); o.cz = CART.z; o.oz = -CART.z * c01((1.2 - r) / 0.4); o.up = o.kx < 0.9; if (way) { o.kx = mix(o.kx, Math.max(0.8, o.kx), way); o.kz = mix(o.kz, Math.max(0.9, o.kz), way); } },      // (on the way it stays a trolley)
   boxing(r, o) { o.nobell = r < 0.75; o.bell = o.nobell ? -Math.min(0.5, r) : BELL.x; o.ox = o.nobell ? 0 : 0.10 * c01((0.9 - r) / 0.1); },
   roundup(r, o) { o.kx = o.kz = Math.max(0.6, o.k); o.mop = between(r, [[0.35, 0.55], [0.6, 0.72], [0.9, 1]]); },     // a smaller horse
   bedside(r, o) { o.nt = r < 0.65; if (o.nt) o.kx = o.kz = Math.max(0.55, o.k); },                    // no table: the pillow stays on the left arm, and has it there
   flip(r, o) { o.kx = o.kz = Math.max(0.6, o.k); o.round = r < 0.75; },                              // no somersault under a wall: once round in the air instead
 };
-export function sizeFor(id, room, space, arms, o) {
+export function sizeFor(id, room, space, arms, o, way = 0) {
   if (room >= space - 1e-6 && !arms) return null;
   o.r = room; o.k = Math.min(1, room / space); o.kx = o.kz = 1; o.ox = o.oz = 0; o.cz = 0;
   o.arm = Math.max(0.22, Math.min(arms ? arms - 0.10 : 9, room < 0.75 ? room - 0.10 : 9)); if (o.arm > 2) o.arm = 0;
-  if (room < space) { if (LITTLE[id]) LITTLE[id](room, o); else o.kx = o.kz = Math.max(0.5, o.k); }
+  if (room < space) { if (LITTLE[id]) LITTLE[id](room, o, way); else o.kx = o.kz = Math.max(0.5, o.k); }
   o.z0 = o.cz * (1 - o.kz) / MOVES[id].unit;
   return o;
 }
@@ -1810,6 +1968,18 @@ const MANNER = {
 };
 /** No room to lie down on a short trolley: instead of that it surfs on, and jumps off. */
 const V2 = new Float64Array(NC);
+/** The surf for this body and this way: 1 on the spot (the whole of it, or the little one), and the one on the way. */
+function surfAt(b) {
+  const m = MOVES.surf, w = GO ? ss(0, 1, GO.w) : 0; if (WAY) { if (b < 23.1 || b > 24.4) WAY.flip = w > 0.5 ? !WAY.tight : !E.up; if (!w ? b > 19 || b < 4.3 : b > 4.3 && b < 19.4) WAY.tight = !!w && WAY.side < 0.80; }
+  if (!w) return E.up ? littleSurf(b) : channels(m, b);
+  const u = !WAY.tight ? 0 : b > 12 ? ss(19.6, 20.2, b) : 1 - ss(3.45, 4.2, b);
+  if (u > 0) {                                                                   // no room beside it to jump off and on: she stays up, and looks out for land once more
+    const T = b > 12 ? TAU : 0; channels(m, b > 12 ? b - 16 : b + 8); V3.set(V); V3[O.g] += T; V3[O.Lt + 1] += T; V3[O.Rt + 1] += T;
+    if (u < 1) { channels(m, b); for (let i = 0; i < NC; i++) V3[i] = mix(V[i], V3[i], u); }
+  } else { channels(m, b); V3.set(V); }
+  if (w < 1 && (E.up || u > 0)) { if (E.up) littleSurf(b); else channels(m, b); for (let i = 0; i < NC; i++) V[i] = mix(V[i], V3[i], w); } else V.set(V3);
+}
+const V3 = new Float64Array(NC);
 function littleSurf(b) {
   const m = MOVES.surf; if (b < 19.8 || b > 24.7) return channels(m, b);
   const u = 1 - win(19.8, 20.25, 24.0, 24.6, b);
@@ -1821,12 +1991,14 @@ function littleSurf(b) {
 }
 function pose(m, t, ch) {
   W = P.W; C = P.C;
-  WHO = kindOf(ch); FT = fitOf(ch); E = (ch && ch.emo) || WHOLE;
+  WHO = kindOf(ch); FT = fitOf(ch); E = (ch && ch.emo) || WHOLE; WAY = m.go && ch && ch.go || null; GO = WAY && WAY.w > 0 ? WAY : null;
   SC = C.k / m.unit; if (abs(SC - 1) < 0.003) SC = 1;
   const len = m.beats * m.spb; t = ((t % len) + len) % len;
   const b = 1 + t / m.spb;
-  if (E.up) littleSurf(b); else channels(m, b);
+  if (m === MOVES.surf) surfAt(b); else channels(m, b);
+  if (GO) m.go(b, m.spb, GO, ss(0, 1, GO.w));
   write();
+  if (GO && m.duck) m.duck(GO);
   if (m.post) m.post(b, m.spb);
   joints(b);
 }
@@ -1836,7 +2008,7 @@ export function makeMoves(p) {
   const out = {};
   for (const id in MOVES) out['em_' + id] = { fn: (t, ch) => pose(MOVES[id], t, ch) };
   out.em_shade = { fn: (t, ch) => {
-    const m = MOVES.shadow, len = m.beats * m.spb, keepJ = J.b;
+    GO = null; const m = MOVES.shadow, len = m.beats * m.spb, keepJ = J.b;
     W = P.W; C = P.C; E = (ch && ch.emo) || WHOLE; SC = 1;
     const s = shadeAt(1 + (((t % len) + len) % len) / m.spb, shade);
     channels(m, s.b);
@@ -1845,7 +2017,7 @@ export function makeMoves(p) {
     write(); J.b = keepJ;
   } };
   out.em_shade_bless = { fn: (t, ch) => {
-    const m = MOVES.bless; W = P.W; C = P.C; E = (ch && ch.emo) || WHOLE; SC = C.k / m.unit; WHO = kindOf(ch);
+    GO = null; const m = MOVES.bless; W = P.W; C = P.C; E = (ch && ch.emo) || WHOLE; SC = C.k / m.unit; WHO = kindOf(ch);
     const s = blessShade(beatOf('bless', t), shade);
     channels(m, s.b);
     if (s.beck > 0) { const w = s.beck, u = sin((beatOf('bless', t) - 9.75) * TAU * 2); for (const [n, x] of [['R', [0.225, 0.130, -0.110]], ['Rq', [0.2, 0.25 + 0.35 * u, 0]], ['Rp', [0.6, -1, 0.3]]]) for (let i = 0; i < 3; i++) V[O[n] + i] = mix(V[O[n] + i], x[i], w); }

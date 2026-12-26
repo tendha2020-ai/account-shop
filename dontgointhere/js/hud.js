@@ -1203,7 +1203,7 @@ function buildHowTo() {
     [['F'], 'Torch.'],
     [['Shift'], 'Hold to run. You tire quickly.'],
     [['V'], 'See yourself, or look through your own eyes again.'],
-    [['1', { t: 'or', s: 'to' }, '0', 'G'], 'Emotes: 1 to 0, any time. Tap G: the last one again. Hold G: all ten, let go on one. Any step ends one.'],
+    [['1', { t: 'or', s: 'to' }, '0', 'G'], 'Emotes: 1 to 0, any time. Tap G: the last one again. Hold G: all ten, let go on one. Any step ends one, but those marked » come with you: press again to end.'],
     [['Esc', or, 'P'], 'Pause.'],
   ], 'If the mouse cannot be captured, hold the mouse button and drag to look, or turn with the left and right arrows.');
 
@@ -1214,7 +1214,7 @@ function buildHowTo() {
     [[zone('Torch')], 'Light.'],
     [[zone('Run')], 'Hold to run. You tire quickly.'],
     [[zone('View')], 'See yourself, or look through your own eyes again.'],
-    [[zone('Emote')], 'Tap EMOTE, then one. While you dance, tap another below. Any step ends it.'],
+    [[zone('Emote')], 'Tap EMOTE, then one. While you dance, tap another below. Any step ends it, but those marked » come with you: tap again to end.'],
     [[zone('Top corner')], 'Pause.'],
   ], 'Left-handed? Swap the sides in Settings.');
 
@@ -1225,7 +1225,7 @@ function buildHowTo() {
     [['Y'], 'Torch.'],
     [['LT', or, 'L3'], 'Run.'],
     [[zone('D-pad down')], 'See yourself, or look through your own eyes again.'],
-    [[zone('D-pad up')], 'Emotes: hold up on the D-pad, right stick, let go. LB and RB change it.'],
+    [[zone('D-pad up')], 'Emotes: hold up on the D-pad, right stick, let go. LB and RB change it. Any step ends it, but those marked » come with you: tap up to end.'],
     [['Start'], 'Pause.'],
   ]);
 
