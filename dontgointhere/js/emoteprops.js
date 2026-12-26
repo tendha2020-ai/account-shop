@@ -239,7 +239,7 @@ const KITS = {
       k.base.scale.set(n0, 1, n0); k.base.position.z = pz;
       // folded from a discharge letter
       if (b > 7.05 && b < 14.6) {
-        const top = fitOf(s.ch).crown[0] / J.s - 0.004, H = J.head; on(H, 0, top, -0.01); const hx = v3[0], hy = v3[1], hz = v3[2];
+        const fit = fitOf(s.ch), top = fit.crown[0] / J.s - (fit.skull ? 0.012 : 0.004), H = J.head; on(H, 0, top, fit.skull ? fit.crown[1] / J.s : -0.01); const hx = v3[0], hy = v3[1], hz = v3[2];
         let x = hx, y = hy, z = hz, yaw = 0.5, flap = 0, nod = 0, step = 0;
         if (b < 8) { const u = ss(7.05, 8.0, b), w = 1 - u; x = hx + 0.95 * w * n0; y = hy + 0.08 * w + 0.05 * sin(u * PI); z = hz - 0.75 * w * n0; yaw = 0.9; flap = Math.min(1, w * 3); }
         else if (b < 13.55) { const w = win(8.9, 9.1, 10.6, 10.9, b), u = (b - 9) * 2; x = hx + 0.035 * w * sin((b - 9) * PI); yaw = 0.5 + 1.9 * w * cos((b - 9) * PI) + (b > 11 ? -0.9 * ss(11, 11.3, b) : 0); step = w * Math.abs(sin(u * PI)); nod = w * Math.abs(sin(u * PI)) + win(11.6, 11.8, 12.4, 12.6, b) + win(12.9, 13.05, 13.6, 13.7, b) * 1.4; }
@@ -521,11 +521,11 @@ KITS.quiet = {
     k.phones = k.mesh(g); k.soft(40); k.fx(16);
   },
   step(k, b, s) {
-    const u = J.k / 1.709, up = ss(2.12, 2.5, b) * (1 - ss(15.55, 15.95, b)), W = k.phones, fit = fitOf(s.ch), own = fit.crown[0] > 0.26, fx = own ? 1 : (fit.side / J.s + 0.002) / 0.095, fy = own ? 1 : (fit.crown[0] / J.s - 0.063) / 0.155;
+    const u = J.k / 1.709, up = ss(2.12, 2.5, b) * (1 - ss(15.55, 15.95, b)), W = k.phones, fit = fitOf(s.ch), own = fit.crown[0] > 0.26, fx = own ? 1 : (fit.side / J.s + 0.002) / 0.095, fy = own ? 1 : ((fit.skull || fit.crown[0]) / J.s - 0.063) / 0.155;
     // round the neck, the cups forward on the folds of the hood → over the spikes, on the ears
     const n = on(J.chest, 0, 0.158 * u, -0.045 * u), nx = n[0], ny = n[1], nz = n[2], h = on(J.head, 0, (own ? 0.088 : 0.075) * u, -0.006 * u), over = sin(up * PI) * 0.11;
     W.position.set(mix(nx, h[0], up), mix(ny, h[1], up) + over, mix(nz, h[2], up) + over * 0.4);
-    _q.set(J.chest.q[0], J.chest.q[1], J.chest.q[2], J.chest.q[3]).multiply(_q2.setFromAxisAngle(_p.set(1, 0, 0), 1.35)); W.quaternion.set(J.head.q[0], J.head.q[1], J.head.q[2], J.head.q[3]); _q.slerp(W.quaternion, up); W.quaternion.copy(_q);
+    _q.set(J.chest.q[0], J.chest.q[1], J.chest.q[2], J.chest.q[3]).multiply(_q2.setFromAxisAngle(_p.set(1, 0, 0), 1.35)); W.quaternion.set(J.head.q[0], J.head.q[1], J.head.q[2], J.head.q[3]); _q.slerp(W.quaternion, up); W.quaternion.copy(_q); if (fit.skull) W.quaternion.multiply(_q.setFromAxisAngle(_p.set(1, 0, 0), -0.30 * up));      // the band in front of a bun
     W.scale.setScalar(u * mix(1.12, 1.20, up)); W.scale.y *= (1 + 0.06 * up) * mix(1, fy, up); W.scale.x *= (1 + 0.38 * sin(up * PI)) * mix(1, fx, up);
     if (own && s.ch && s.ch.body && (!k.spikes || k.spikes.body !== s.ch.body)) k.spikes = spikes(s.ch.body);
     press(k.spikes, ss(0.45, 0.85, up));

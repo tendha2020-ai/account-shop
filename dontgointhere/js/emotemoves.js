@@ -1637,14 +1637,14 @@ MOVES.sugar = {
   },
   post(b) {
     // the big heart: fingertips together over the head
-    const o = win(12.7, 13.0, 14.5, 14.8, b); for (const s of [-1, 1]) handTo(s, -s * 0.92, -0.40, 0.05, 0, 0.25, 1, o);
+    const o = win(12.7, 13.0, 14.5, 14.8, b); for (const s of [-1, 1]) { if (FT.skull && o > 0) { onHead(s * 0.038, FT.crown[0] + 0.024, FT.crown[1] - 0.085); layHand(s, v0[0], v0[1], v0[2], -s * 0.92, -0.40, 0.05, 0, 0.25, 1, o, 1, -0.15, 0); } else handTo(s, -s * 0.92, -0.40, 0.05, 0, 0.25, 1, o); }   // (over a bun: they meet above it)
     // claws, held up for you to see
     { const w = win(16.86, 17, 18.88, 18.99, b); if (w > 0) for (const s of [-1, 1]) { fromChest(s * 0.205, s > 0 ? 0.190 : 0.215, -0.190); layHand(s, v0[0], v0[1], v0[2], s * 0.22, 0.95, -0.22, -s, 0.2, -0.1, w, 1, -0.6, 0.15); } }
     // a finger in the dimple
     const c = (side, n) => win(n - 0.42, n - 0.06, n + 0.36, n + 0.62, b), dim = (side, w) => { if (w > 0) fingerTo(side, side * 0.047, 0.012, FT.lips + 0.028, w); };
     dim(1, Math.max(c(1, 1), c(1, 3), c(1, 21), c(1, 25))); dim(-1, Math.max(c(-1, 2), c(-1, 4), c(-1, 22)));
     handOnHip(-1, Math.max(c(-1, 1), c(-1, 3), c(-1, 21), win(23.92, 24.1, 25, 25.4, b))); handOnHip(1, Math.max(c(1, 2), c(1, 4), c(1, 22)));
-    const g = win(19.75, 20.0, 20.55, 20.82, b); if (g > 0) { onHead(0.022 * SC, -0.002, FT.lips - 0.030); grip(1, v0[0], v0[1], v0[2], -0.25, 0.85, 0.1, g, 0.8, -1, 0.1); }
+    const g = win(19.75, 20.0, 20.55, 20.82, b); if (g > 0) { onHead(0.022 * SC, -0.002, FT.lips - (FT.skull ? 0.050 : 0.030)); grip(1, v0[0], v0[1], v0[2], -0.25, 0.85, 0.1, g, 0.8, -1, 0.1); }
   },
   gaze: (b) => (b > 19.95 && b < 20.3 ? [-3, 1.4, -1] : b >= 20.4 && b < 20.7 ? [3, 1.4, -1] : null),
   face: [[1, 'sweet'], [5, 'beam'], [9, 'grin'], [13, 'bliss'], [15, 'warm'], [16, 'wink'], [16.55, 'sweet'], [16.93, 'toowide'], [18.92, 'sweet'], [19.18, 'asleep'], [19.34, 'sweet'], [19.52, 'asleep'], [19.68, 'sweet'], [19.95, 'sideeye'], [20.6, 'beam'], [24, 'wink'], [24.5, 'sweet']],

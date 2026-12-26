@@ -2,7 +2,7 @@
 // (whoscreen.js shows it for the first seconds after the card opens.)
 import { registerAnims } from './characters.js';
 
-const T = { arm: [0.032, 0.121, -0.226], pole: [0.2, -1, -0.3], hand: [-0.5, 0.58, 0], other: [0.05, 0.10, 0.12, 0.25], head: [-0.04, 0.05, 0.05] };
+const T = { arm: [0.030, 0.132, -0.104], pole: [0.2, -1, -0.3], hand: [-0.35, 0.55, 0], other: [0.05, 0.10, 0.12, 0.25], head: [-0.04, 0.05, 0.05] };
 export const POSE = { anim: 'pose_angelina', face: 'angelina', yaw: -0.04, view: { top: 1.86, tall: 0.70, wide: 0.63, eye: 1.47, aside: 0 }, hands: { L: 'relax', R: 'fist' }, T };
 registerAnims((P) => ({
   pose_angelina: { fn: (t) => {

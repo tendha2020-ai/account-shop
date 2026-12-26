@@ -1,9 +1,9 @@
-// pose_tendha.js — TENDHA's still in the chooser: the golden hand laid on his swept-back hair, chin up, half a smile.
+// pose_tendha.js — TENDHA's still in the chooser: neck and head upright in the middle of the collar, the golden hand laid flat on his swept-back hair, half a smile.
 // (whoscreen.js shows it for the first seconds after the card opens; the emote "sharp" ends on the same hand.)
 import { registerAnims } from './characters.js';
 
 /** Head space, metres for a man of 1.84 m, from the head joint: where the wrist is, where the fingers point, where the palm looks; turn: how the head is held and pole: which way the elbow goes (stage). */
-const T = { turn: [0.0435, 0.0231, 0.0666, 0.9966], wrist: [0.158, 0.088, -0.190], fingers: [-0.72, 0.70, 0.20], palm: [-0.45, -0.80, 0.0], pole: [0.7, -1.8, -0.9], chest: [-0.03, 0.17, -0.05], neck: [0.02, -0.31, -0.22], other: [0.05, 0.10, 0.2, 0.16], curl: [0, 0.05, 0, 0.05, 0, 0.05, 0.02, 0.06, -0.50, -0.42, 0.65] };
+const T = { turn: [0.026, 0.030, 0.0, 0.9992], wrist: [0.149, 0.166, -0.115], fingers: [-0.8, 0.51, 0.3], palm: [-0.198, -0.980, 0.004], pole: [0.42, -0.81, -0.41], chest: [-0.03, 0.08, 0.03], neck: [-0.05, 0, 0], other: [0.05, 0.10, 0.2, 0.16], curl: [0.2, -0.05, 0.27, -0.05, 0.33, -0.05, 0.24, -0.05, -0.63, -0.5, 0.16] };
 const v = [0, 0, 0], q = new Float32Array(4), h = new Float32Array(4), p = new Float32Array(3), a = new Float32Array(4), f3 = [0, 0, 0], p3 = [0, 0, 0], w3 = [0, 0, 0];
 const unit = (o) => { const l = Math.hypot(o[0], o[1], o[2]) || 1; o[0] /= l; o[1] /= l; o[2] /= l; return o; };
 /** The turn that takes −Y to the fingers and −Z to the thumb's side (right hand, palm along −X). */
@@ -15,13 +15,13 @@ function basis(out, f, n) {
   else if (Y[1] > Z[2]) { const s = Math.sqrt(1 + Y[1] - X[0] - Z[2]) * 2; out[3] = (Z[0] - X[2]) / s; out[0] = (Y[0] + X[1]) / s; out[1] = s / 4; out[2] = (Z[1] + Y[2]) / s; }
   else { const s = Math.sqrt(1 + Z[2] - X[0] - Y[1]) * 2; out[3] = (X[1] - Y[0]) / s; out[0] = (Z[0] + X[2]) / s; out[1] = (Z[1] + Y[2]) / s; out[2] = s / 4; }
 }
-/** The right hand flat on the hair, with the pose of the head as it is; lift: metres away from it. */
+/** The right hand flat on the hair, with the pose of the head as it is; lift: metres away from it, back: metres over it towards the back of the head (it is a little higher there). */
 export function handOnHair(P, o = T, lift = 0, back = 0) {
   const C = P.C, W = P.W, A = P.at, u = C.k / 1.848, f = P.frame(), s = A.SHR;
   P.qRot(f.q, 0, 0, C.neckOff, -0.004 * C.k, v); p[0] = f.p[0] + v[0]; p[1] = f.p[1] + v[1]; p[2] = f.p[2] + v[2];
   P.qMul(q, 0, f.q, 0, W, A.NK); P.qRot(q, 0, 0, C.headOff, 0.004 * C.k, v); p[0] += v[0]; p[1] += v[1]; p[2] += v[2];
   P.qMul(h, 0, q, 0, W, A.HD);
-  P.qRot(h, 0, o.wrist[0] * u, (o.wrist[1] + lift) * u, (o.wrist[2] + back) * u, w3); P.qRot(h, 0, o.fingers[0], o.fingers[1], o.fingers[2], f3); P.qRot(h, 0, o.palm[0], o.palm[1], o.palm[2], p3);
+  P.qRot(h, 0, o.wrist[0] * u, (o.wrist[1] + lift + 0.08 * back) * u, (o.wrist[2] + back) * u, w3); P.qRot(h, 0, o.fingers[0], o.fingers[1], o.fingers[2], f3); P.qRot(h, 0, o.palm[0], o.palm[1], o.palm[2], p3);
   P.armIKRoot(1, p[0] + w3[0], p[1] + w3[1], p[2] + w3[2], o.pole[0], o.pole[1], o.pole[2], 0.55);
   // the hand: turned as wished, whatever the forearm does
   const g = P.frame(); P.qMul(q, 0, g.q, 0, W, s); P.qMul(q, 0, q, 0, W, s + 4); q[0] = -q[0]; q[1] = -q[1]; q[2] = -q[2];

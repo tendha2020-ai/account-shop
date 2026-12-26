@@ -39,7 +39,7 @@ const now = () => performance.now() / 1000;
 export function initWho() {
   let el = null, scr = null, kit = null, cards = [], opened = null, at = 0, open_ = false, latched = null, dressed = false;
   let stage = null, body = null, bodyKey = '', bodyAt = 0, act = null, actT = 0, yaw = 0, dragging = false, playing = null, startEmote, tapped = null, space = 0, base = 0, eyeY = 1.2, aside = 0;
-  let shift = null, posing = null;
+  let shift = null, posing = null, laid = null;
 
   /* ------------------------------------------------------------ the choice */
 
@@ -118,7 +118,7 @@ export function initWho() {
   }
   function pose(P) {
     posing = P; yaw = P.yaw;
-    body.setAnim(P.anim, { fade: 0 }); body.setFace(P.face, 1, 0); for (const S of ['L', 'R']) body.setHand(S, P.hands[S]);
+    laid = null; body.setAnim(P.anim, { fade: 0 }); body.setFace(P.face, 1, 0); for (const S of ['L', 'R']) body.setHand(S, P.hands[S]);
     body.lookAt(G.camera.getWorldPosition(new THREE.Vector3()));
   }
   function unpose() {
@@ -189,6 +189,7 @@ export function initWho() {
     body.group.rotation.set(0, Math.PI + yaw, 0);                             // (a body looks along -z: the picture is taken from +z)
     if (ok) stepAct(dt);
     stepTail(dt);
+    if (posing && body.body && laid !== body.body) { laid = body.body; for (const S of ['L', 'R']) if (Array.isArray(posing.hands[S])) laid.curl[S].set(posing.hands[S]); }      // fingers laid on something lie there from the first picture, also when the real body comes late
     body.update(Math.max(dt, 1e-3));
     if (body.body) for (const m of body.body.mats) if (m.emissiveMap && m.emissive.r !== FILL) m.emissive.setScalar(FILL);      // (its own materials, and gone with it)
     lights(true);

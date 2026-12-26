@@ -34,9 +34,9 @@ export const LOOKS = {
     key: 'angelina', name: 'ANGELINA', height: 1.70, build: 0.90, file: 'angelina', face: 'angelina',
     hands: { file: 'hands_angelina', skin: 0xffffff, sleeve: null, cuff: null, extra: null },
     colors: { jacket: 0x1e252a, shirt: 0x1e252a, trousers: 0x2c1f1d, shoes: 0x191c1d, hair: 0xe01b37 },
-    band: { y: 0.60, z: 0, rx: 0.0360, rz: 0.0346 },                    // her bare upper arm, between shoulder and glove (setArmband)
+    band: { y: 0.60, z: 0, rx: 0.0318, rz: 0.0290 },                    // her bare upper arm, between shoulder and glove (setArmband)
     // head space, metres, R then L (measured)
-    horns: [[0.068, 0.172, -0.050], [-0.068, 0.172, -0.050]], eyes: [[0.035, 0.071, -0.122], [-0.035, 0.071, -0.122]],
+    horns: [[0.058, 0.158, -0.035], [-0.058, 0.158, -0.035]], eyes: [[0.033, 0.066, -0.090], [-0.033, 0.066, -0.090]],
   },
 };
 const CASEY_SLEEVE = [0x9fcdab, 0xd9963a, 0x6a9cd8, 0xd273a5];          // = cast.js casey, casey_1 … casey_3
@@ -55,7 +55,7 @@ export const FIT = {
   casey_3: { ...caseyFit, crown: [0.196, -0.036], side: 0.108, back: 0.088, ears: [0.050, 0.108] },
   tendha: { unit: 1.848, crown: [0.204, -0.066], brow: [0.130, -0.155], side: 0.093, back: 0.061, lips: -0.124, belt: [0.040, 0.170, -0.158], chest: -0.172, knee: -0.103, thigh: 0.082, sleeve: 0.030, ears: [0.050, 0.093], horn: [0.060, 0.152, -0.100, 0.096], stroke: 0 },
   lala: { unit: 1.709, crown: [0.272, -0.047], brow: [0.130, -0.170], side: 0.125, back: 0.088, lips: -0.137, belt: [0.040, 0.165, -0.156], chest: -0.155, knee: -0.100, thigh: 0.077, sleeve: 0.032, ears: [0.050, 0.098], horn: [0.076, 0.200, -0.088, 0.118], stroke: 0.030 },
-  angelina: { unit: 1.683, crown: [0.262, 0.006], brow: [0.122, -0.175], side: 0.090, back: 0.146, lips: -0.128, belt: [0.040, 0.158, -0.134], chest: -0.142, knee: -0.092, thigh: 0.100, sleeve: 0.030, ears: [0.045, 0.092], horn: [0.066, 0.158, -0.060, 0.100], stroke: 0.030 },      // (crown: her bun)
+  angelina: { unit: 1.699, crown: [0.235, 0.009], skull: 0.188, brow: [0.114, -0.135], side: 0.086, back: 0.078, lips: -0.099, belt: [0.040, 0.158, -0.134], chest: -0.142, knee: -0.092, thigh: 0.100, sleeve: 0.030, ears: [0.045, 0.091], horn: [0.056, 0.146, -0.035, 0.094], stroke: 0.030 },      // (crown: her bun; skull: the top of her head in front of it)
 };
 
 /** The one place that turns a choice into a person of cast.js. Anything unknown is Casey. */
