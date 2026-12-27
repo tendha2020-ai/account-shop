@@ -157,18 +157,18 @@ export const CAST = {
   },
   // The makers' own two (js/avatars.js): bodies a player can choose. To the story they are Casey. Never spawned as actors.
   tendha: {
-    role: 'doctor', height: 1.84, build: 0.94, top: 0x26292c, scrubs: 0xece6da, pants: 0x1b1b1e, shoes: 0x121214,
-    hair: 'short', hairColor: 0x2c2926, skin: 0xe6c79f, mask: false, badge: false,
+    role: 'doctor', height: 1.84, build: 0.94, top: 0x2e3843, scrubs: 0xdee0e2, pants: 0x252c35, shoes: 0x1a1d23,
+    hair: 'short', hairColor: 0x26262a, skin: 0xc9c4c6, mask: false, badge: false,
     meta: { base: 'tendha', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'tendha' },
   },
   lala: {
-    role: 'doctor', height: 1.73, build: 0.99, headScale: 1.08, top: 0x30333d, scrubs: 0x30333d, pants: 0x1e1f25, shoes: 0x7a1f1d,
+    role: 'doctor', height: 1.73, build: 1.05, headScale: 1.08, top: 0x53556f, scrubs: 0x53556f, pants: 0x8d848d, shoes: 0x77211c,
     hair: 'short', hairColor: 0xbb7c7a, skin: 0xe2b795, mask: false, badge: false,
     meta: { base: 'lala', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'lala' },
   },
   angelina: {
-    role: 'doctor', height: 1.70, build: 0.90, headScale: 1.06, top: 0x1e252a, scrubs: 0x1e252a, pants: 0x2c1f1d, shoes: 0x191c1d,
-    hair: 'bun', hairColor: 0xe01b37, skin: 0xcf937a, mask: false, badge: false,
+    role: 'doctor', height: 1.70, build: 0.90, headScale: 1.06, top: 0x24262a, scrubs: 0x24262a, pants: 0x262629, shoes: 0x1e1f22,
+    hair: 'bun', hairColor: 0x43403f, skin: 0xd08b6e, mask: false, badge: false,
     meta: { base: 'angelina', speaker: 'CASEY', walkSpeed: 1.3, extras: [], face: 'angelina' },
   },
 };
@@ -844,7 +844,7 @@ function makeDrape(ch, sheet) {
     const hip = ch.bones.hips.position.z;
     const top = kind === 'lap' ? hip + 0.235 * ch.m.k / 1.72 : kind === 'mound' ? H * 0.27 : H * 0.235;
     const names = b.data.bones, on = (S) => { const a = P['arm' + S]; return !!a; };
-    const skip = names.map((n) => { const S = n.slice(-1); return /^(head|neck|eye)/.test(n) || (/^(shoulder|elbow|foreTw|hand|th[AB]|in[AB]|mi[AB]|ri[AB]|pi[AB])/.test(n) && on(S)); });
+    const skip = names.map((n) => { const S = n.slice(-1); return /^(head|neck|eye)/.test(n) || (/^(shoulder|elbow|foreTw|hand|th[ABC]|in[ABC]|mi[ABC]|ri[ABC]|pi[ABC])/.test(n) && on(S)); });
     const si = geo.attributes.skinIndex, dz = (top - foot) / (NZ - 1), dx = 2 * HALF / (NX - 1);
     ch.group.updateMatrixWorld(true); inv.copy(ch.group.matrixWorld).invert();
     b.skeleton.update();

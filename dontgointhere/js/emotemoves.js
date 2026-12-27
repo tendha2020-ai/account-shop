@@ -17,7 +17,7 @@
 // speed. Post, faces, hands go on as always. `steps(was, b)` says which foot has just come down, for the ear.
 // Key flags: 'x' = arrives at full speed, stops dead, shivers a little; otherwise curves are smooth and never overshoot.
 
-import { handOnHair, POSE } from './pose_tendha.js';
+import { handOnHair, POSE } from './still_tendha.js';
 import { FIT } from './avatars.js';
 
 const PI = Math.PI, TAU = PI * 2, sin = Math.sin, cos = Math.cos, abs = Math.abs;
@@ -530,7 +530,7 @@ MOVES.sharp = {
     handOnHair(P, undefined, FT.stroke + 0.035 * (1 - ss(13.3, 13.62, b)) + 0.03 * ss(14.4, 14.8, b), 0.075 * ss(13.75, 14.5, b)); blend(A.SHR, w);
   },
   face: [[1, 'smug'], [4.7, 'calm'], [7.1, 'smug'], [13, 'brow'], [13.6, 'tendha'], [15, 'calm'], [16, 'smug']],
-  HR: [[1, 'relax'], [1.5, 'pinch'], [2, 'snap'], [2.7, 'relax'], [4.6, 'pinch'], [5.5, 'relax'], [6.5, 'pinch'], [7.7, 'relax'], [8.5, 'pinch'], [9, 'snap'], [10.5, 'pinch'], [11, 'snap'], [12.4, 'relax'], [13.0, 'open'], [13.35, POSE.hands.R], [14.75, 'open'], [15.2, 'pinch'], [15.7, 'relax']],
+  HR: [[1, 'relax'], [1.5, 'pinch'], [2, 'snap'], [2.7, 'relax'], [4.6, 'pinch'], [5.5, 'relax'], [6.5, 'pinch'], [7.7, 'relax'], [8.5, 'pinch'], [9, 'snap'], [10.5, 'pinch'], [11, 'snap'], [12.4, 'relax'], [13.0, 'open'], [13.35, POSE.hair], [14.75, 'open'], [15.2, 'pinch'], [15.7, 'relax']],
   HL: [[1, 'relax'], [3.5, 'pinch'], [4, 'snap'], [4.6, 'relax'], [5.5, 'pinch'], [6.5, 'pinch'], [7.7, 'relax'], [9.5, 'pinch'], [10, 'snap'], [11.5, 'pinch'], [12, 'snap'], [12.6, 'relax']],
 };
 
@@ -1796,6 +1796,8 @@ MOVES.sugar = {
   post(b) {
     // the big heart: fingertips together over the head
     const o = win(12.7, 13.0, 14.5, 14.8, b); for (const s of [-1, 1]) { if (FT.skull && o > 0) { onHead(s * 0.038, FT.crown[0] + 0.024, FT.crown[1] - 0.085); layHand(s, v0[0], v0[1], v0[2], -s * 0.92, -0.40, 0.05, 0, 0.25, 1, o, 1, -0.15, 0); } else handTo(s, -s * 0.92, -0.40, 0.05, 0, 0.25, 1, o); }   // (over a bun: they meet above it)
+    // the small heart, made of both hands before the breast: bent fingers above, the thumbs together below
+    { const w = Math.max(win(14.68, 14.96, 16.72, 16.92, b), win(18.92, 19.05, 19.62, 19.82, b)); if (w > 0) for (const s of [-1, 1]) { fromChest(s * 0.040, 0.075, -0.170); layHand(s, v0[0], v0[1], v0[2], -s * 0.50, 0.86, -0.05, 0, 0.05, 1, w, 1, -0.45, 0.1); } }
     // claws, held up for you to see
     { const w = win(16.86, 17, 18.88, 18.99, b); if (w > 0) for (const s of [-1, 1]) { fromChest(s * 0.205, s > 0 ? 0.190 : 0.215, -0.190); layHand(s, v0[0], v0[1], v0[2], s * 0.22, 0.95, -0.22, -s, 0.2, -0.1, w, 1, -0.6, 0.15); } }
     // a finger in the dimple

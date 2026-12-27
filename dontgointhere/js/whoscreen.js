@@ -32,7 +32,7 @@ const SPACE = { watch: [2.6, 1.9], statue: [2.5, 2.2], throne: [2.3, 2.7], sharp
   bless: [2.25, 1.9], bedside: [2.2, 1.8], halo: [2.35, 1.6], sugar: [2.4, 1.95], getwell: [2.3, 1.9] };
 const TURN = 0.35, IDLE = 4, WALK = 4, FILL = 0.16;
 /** How somebody stands for the first seconds after the card opens: a module with POSE { anim, face, yaw, hands }; view { top, tall, wide, eye, aside } (metres), if there is one: a portrait first, then the step back. */
-const STILL = { tendha: () => import('./pose_tendha.js'), lala: () => import('./pose_lala.js'), angelina: () => import('./pose_angelina.js') }, stills = {}, HOLD = 5;
+const STILL = { tendha: () => import('./still_tendha.js'), lala: () => import('./still_lala.js'), angelina: () => import('./still_angelina.js') }, stills = {}, HOLD = 5;
 const known = (ch) => (CHARACTERS.includes(ch) ? ch : 'casey');
 const now = () => performance.now() / 1000;
 
@@ -189,7 +189,7 @@ export function initWho() {
     body.group.rotation.set(0, Math.PI + yaw, 0);                             // (a body looks along -z: the picture is taken from +z)
     if (ok) stepAct(dt);
     stepTail(dt);
-    if (posing && body.body && laid !== body.body) { laid = body.body; for (const S of ['L', 'R']) if (Array.isArray(posing.hands[S])) laid.curl[S].set(posing.hands[S]); }      // fingers laid on something lie there from the first picture, also when the real body comes late
+    if (posing && body.body && laid !== body.body) { laid = body.body; for (const S of ['L', 'R']) { body.setHand(S, posing.hands[S]); if (Array.isArray(posing.hands[S])) laid.curl[S].set(posing.hands[S]); } }      // fingers laid on something lie there from the first picture, also when the real body comes late
     body.update(Math.max(dt, 1e-3));
     if (body.body) for (const m of body.body.mats) if (m.emissiveMap && m.emissive.r !== FILL) m.emissive.setScalar(FILL);      // (its own materials, and gone with it)
     lights(true);
@@ -324,7 +324,7 @@ export function initWho() {
 const F = (d) => '<svg viewBox="0 0 60 120" aria-hidden="true">' + d + '</svg>';
 const FIGURE = {
   casey: F('<path d="M30 8c6 0 9 4 9 10s-3 11-9 11-9-5-9-11 3-10 9-10z"/><path d="M17 34h26c4 1 6 4 7 9l4 26-6 1-6-20v22H18V50l-6 20-6-1 4-26c1-5 3-8 7-9z"/><path d="M18 74h24l1 41H33l-3-30-3 30H17z"/>'),
-  tendha: F('<path d="M21 13c0-6 5-9 10-9 5 0 9 3 9 8l-1 3c0 6-4 11-9 11s-9-5-9-11z"/><path d="M8 7l12-5 6 1-7 5-6 4-1 14 6 5 5-1h14c5 1 8 4 9 9l3 30-5 1-5-19 2 27H19l2-34-6-3c-5-3-8-6-8-10z"/><path d="M19 77h22l1 39h-9l-3-32-3 32h-9z"/>'),
+  tendha: F('<path d="M21 13c0-6 5-9 10-9 5 0 9 3 9 8l-1 3c0 6-4 11-9 11s-9-5-9-11z"/><path d="M22 32h16c5 1 8 4 9 9l3 30-5 1-5-19 2 25H18l1-25-3 8c-1 3-5 4-7 1L4 42l-3-9 2-7 2 4 1-6 2 6 3-4 0 6-2 4 5 14 3-10c1-4 2-7 5-8z"/><path d="M19 77h22l1 39h-9l-3-32-3 32h-9z"/>'),
   lala: F('<path d="M20 22l-6-1 5-4-5-4 7 0-4-6 7 3-1-7 5 5 2-7 3 7 5-6-1 7 7-3-4 6 7 0-5 4 5 4-6 1c0 6-4 11-10 11s-11-5-11-10z"/><path d="M19 32c4 4 18 4 22 0l4 4c5 2 7 5 8 10l3 26-8 2-3-18v22H15V56l-3 18-8-2 3-26c1-5 3-8 8-10z"/><path d="M17 80h26l-1 28H32l-2-22-2 22H18zM16 110h12v6H15zM32 110h12l1 6H32z"/>'),
   angelina: F('<path d="M30 2c6 0 9 3 9 7l-1 4c3 2 5 5 5 9l-1 5h-3c0 5-4 9-9 9s-9-4-9-9h-3l-1-5c0-4 2-7 5-9l-1-4c0-4 3-7 9-7z"/><path d="M16 28l2 6-2 6-2-6zM44 28l2 6-2 6-2-6z"/><path d="M22 37h16l5 4c3 6 5 13 6 20l1 14-6 1-3-14-2-7v7l3 20H18l3-20v-7l-2 7-3 14-6-1 1-14c1-7 3-14 6-20z"/><path d="M20 84h9l-1 32H17v-5l3-3zM31 84h9v24l3 3v5H32z"/>'),
 };

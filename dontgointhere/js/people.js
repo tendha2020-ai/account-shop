@@ -1,4 +1,4 @@
-// people.js — the real bodies: skinned people with faces, hands and cloth, loaded from assets/people and worn by the
+// people.js — the real bodies: skinned people with faces, hands and cloth, loaded from assets/people and assets/people2 and worn by the
 // skeletons of characters.js. Until a file has come (or if it never does) the plain figure of characters.js stays.
 //
 //   initPeople()                      registers the files with G.assets and the warm-up materials (called by initActors)
@@ -36,6 +36,7 @@ const GROUPS = {
 };
 const LATER = new Set(['unknown']);                       // bed 8, behind a door of his own: the night does not wait for him
 const BLOODY = /^(dani|dani_n5|gideon|casey_\d|hands|hands_long|hands_tendha|hands_angelina|tendha|lala|angelina)$/;
+const REMADE = /^(hands|hands_long|hands_tendha|hands_angelina|tendha|lala|angelina)$/;        // their newest files are in assets/people2: a page still running the older scripts finds the older files in assets/people, and never a mix
 const CHOSEN = /^(casey|tendha|lala|hands_long|hands_tendha|angelina|hands_angelina)/;        // the players' own bodies: in no night's group, fetched when somebody has chosen them
 const HANDS = /^hands/;
 
@@ -136,7 +137,7 @@ async function loadFile(file, load, priority = 1) {
   f = { file, state: 'loading', data: null, users: 0, promise: null };
   files.set(file, f);
   f.promise = (async () => {
-    const lo = tier() === 'low', p = 'people/' + file + '.', s = lo ? 'lo' : 'hi';
+    const lo = tier() === 'low', p = (REMADE.test(file) ? 'people2/' : 'people/') + file + '.', s = lo ? 'lo' : 'hi';
     const get = (n, as) => load(p + n, { as, priority });
     const [bin, c, n, r, h, b] = await Promise.all([
       get(s + '.bin', 'buffer'), get('c.' + s + '.webp', 'image'), lo ? null : get('n.hi.webp', 'image'), lo ? null : get('r.hi.webp', 'image'),
@@ -377,7 +378,7 @@ const GOLD = `
 			dgA *= 0.45 + 0.55 * smoothstep( 0.0, 0.35, dot( normal, dgV ) );
 			float dgL = min( dot( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3( 0.5, 0.4, 0.1 ) ) / max( 0.02, dot( dgC, vec3( 0.5, 0.4, 0.1 ) ) ), 1.0 );
 			dgA = dgA * ( 0.68 + 0.47 * dgP ) + 0.30 * smoothstep( 0.72, 1.0, dgP );
-			vec3 dgG = mix( mix( vec3( 0.070, 0.021, 0.0008 ), vec3( 0.67, 0.245, 0.007 ), smoothstep( 0.05, 0.58, dgA ) ), vec3( 1.15, 0.74, 0.14 ), smoothstep( 0.58, 0.98, dgA ) ) + vec3( 0.60, 0.50, 0.16 ) * dgB;
+			vec3 dgG = mix( mix( vec3( 0.034, 0.012, 0.0008 ), vec3( 0.52, 0.215, 0.007 ), smoothstep( 0.16, 0.66, dgA ) ), vec3( 1.20, 0.82, 0.17 ), smoothstep( 0.60, 0.98, dgA ) ) + vec3( 0.80, 0.68, 0.24 ) * dgB;      // dark brown in the creases, white-hot where a window shines in it
 			reflectedLight.directDiffuse = mix( reflectedLight.directDiffuse, dgG * ( 0.035 + 1.20 * dgL ), dgM );
 			reflectedLight.indirectDiffuse *= 1.0 - dgM;
 			reflectedLight.directSpecular *= mix( vec3( 1.0 ), vec3( 2.2, 1.35, 0.35 ), dgM );
@@ -479,6 +480,27 @@ export const CURL = {
   held: [0.28, 0.40, 0.30, 0.42, 0.34, 0.46, 0.40, 0.50, 0.15, -0.05, -0.10],
   claw: [0.45, 0.75, 0.42, 0.78, 0.45, 0.80, 0.50, 0.80, -0.10, -0.40, 0.2],
 };
+/* The players' own hands (their files have a third joint per finger: ..C). The fingers lie straight and side by side in the file, so these are the real angles of the joints:
+   [knuckle, middle joint] for index, middle, ring, little; the thumb [root, joint, across the palm]; how far the fingers spread. The last joint follows the middle one. */
+export const FINGERSET = {
+  relax: [0.24, 0.32, 0.32, 0.40, 0.40, 0.46, 0.48, 0.50, 0.06, 0.22, 0.02, 0],
+  flat: [0.03, 0.03, 0.03, 0.03, 0.04, 0.04, 0.05, 0.05, -0.02, 0.05, -0.05, 0.02],
+  open: [-0.06, 0.08, -0.02, 0.10, 0.02, 0.13, 0.05, 0.16, -0.18, 0, -0.10, 0.15],
+  grip: [1.02, 1.15, 1.10, 1.20, 1.16, 1.22, 1.20, 1.22, 0.29, 0.28, 0.13, 0],
+  loose: [0.62, 0.80, 0.72, 0.86, 0.80, 0.90, 0.88, 0.90, 0.12, 0.25, -0.05, 0],
+  point: [0, 0.04, 1.35, 1.55, 1.40, 1.55, 1.42, 1.50, 0.29, 0.52, -0.03, 0],
+  pinch: [0.68, 1.02, 0.78, 1.00, 0.62, 0.70, 0.50, 0.58, 0.38, 0.03, 0.02, 0],
+  cup: [0.52, 0.60, 0.58, 0.64, 0.64, 0.66, 0.70, 0.68, 0, 0.42, 0.02, 0],
+  fist: [1.45, 1.62, 1.48, 1.64, 1.50, 1.62, 1.52, 1.55, 0.18, 0.67, -0.02, 0],
+  plate: [-0.05, 0.08, -0.05, 0.08, -0.03, 0.10, 0, 0.12, -0.05, 0.10, 0.30, 0.12],
+  held: [0.22, 0.30, 0.27, 0.34, 0.33, 0.38, 0.40, 0.42, -0.08, 0.10, -0.05, 0.02],
+  claw: [0.28, 0.66, 0.28, 0.70, 0.32, 0.72, 0.38, 0.70, 0.05, 0.40, 0.05, 0.07],
+  snap: [0.40, 0.80, 0.88, 1.05, 1.30, 1.45, 1.35, 1.45, 0.50, 0.22, 0.03, 0],
+  gun: [0, 0.03, 1.40, 1.55, 1.42, 1.55, 1.45, 1.50, -0.35, -0.05, -0.25, 0],
+  two: [0.02, 0.05, 0.02, 0.05, 1.40, 1.55, 1.42, 1.50, 0.53, 0.50, -0.10, 0.20],
+  thumb: [1.45, 1.62, 1.48, 1.64, 1.50, 1.62, 1.52, 1.55, -0.80, -0.15, -0.30, 0],
+  heart: [0.70, 0.95, 0.74, 0.97, 0.80, 1.00, 0.88, 1.02, -0.20, 0.05, 0.85, 0],
+};
 const ANIM_HANDS = {        // [left, right]
   push: ['grip', 'grip'], drag: ['grip', 'grip'], mop: ['grip', 'grip'], phone: ['relax', 'grip'], stab: ['grip', 'grip'],
   work_bent: ['open', 'pinch'], reach: ['relax', 'open'], wave: ['relax', 'open'], point: ['relax', 'point'], beckon: ['relax', 'relax'],
@@ -498,12 +520,14 @@ export const FACES = {
   sad: { sad: 0.62, browUp: 0.75 }, cry: { sad: 0.9, browUp: 1, squint: 0.22, blink: 0.12, open: 0.12 }, fear: { browUp: 0.95, open: 0.22, blink: -0.22, sad: 0.2 },
   stern: { browDown: 1.15, sad: 0.30, squint: 0.28 }, sorry: { browUp: 0.7, sad: 0.32, smile: 0.08 }, asleep: { blink: 1, open: 0.05 },
   terror: { browUp: 1.6, sad: 0.35, open: 0.46, blink: -0.3 },      // held close, in bad light: it has to read through glasses
-  slack: { slack: 1, open: 0.05 }, tendha: { smile: 0.05, browUp: 0.05 }, lala: { smile: 0.42, browDown: 0.06 }, angelina: { smile: 0.22, squint: 0.12, browUp: 0.08 },
+  slack: { slack: 1, open: 0.05 }, tendha: { smile: 0.05, browUp: 0.05 }, lala: { smile: -0.22, browDown: 0.10 }, angelina: { smile: 0.22, squint: 0.12, browUp: 0.08 },
 };
 const FACE_KEYS = [...Object.keys(M), 'slack', 'wink'];          // (wink: the lid of the right eye alone)
 
 /* =================================================================================================== body */
 
+/** How far relaxed shoulders hang below and inside the pose the skin was fitted in (parts of the body's length). TENDHA carries his broad and straight, LALA square. */
+const SHOULDERS = { all: [0.028, 0.014], tendha: [0.021, 0.006], lala: [0.022, 0.008] };
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0), AZ = new THREE.Vector3(0, 0, 1);
 const HELPER_PARENT = (n) => {
@@ -515,6 +539,7 @@ const HELPER_PARENT = (n) => {
   if (n.startsWith('eye') || n.startsWith('hr')) return 'head';
   if (/^(th|in|mi|ri|pi)A/.test(n)) return 'hand' + s;
   if (/^(th|in|mi|ri|pi)B/.test(n)) return n.slice(0, 2) + 'A' + s;
+  if (/^(th|in|mi|ri|pi)C/.test(n)) return n.slice(0, 2) + 'B' + s;
   return null;
 };
 
@@ -604,7 +629,7 @@ class Body {
     // relaxed shoulders hang lower and closer than where the skin was fitted, with the arms held out
     if (!ch._shoulders) {
       ch._shoulders = true;
-      const m = ch.m; m.shY -= 0.028 * m.k; m.shX -= 0.014 * m.k; m.abd = 0.05;
+      const m = ch.m, [dy, dx] = SHOULDERS[data.file] || SHOULDERS.all; m.shY -= dy * m.k; m.shX -= dx * m.k; m.abd = 0.05;
       ch.bones.shoulderL.position.set(-m.shX, m.shY, 0); ch.bones.shoulderR.position.set(m.shX, m.shY, 0);
     }
     for (const S of ['L', 'R']) R.extra['shMid' + S].position.copy(ch.bones['shoulder' + S].position);
@@ -614,7 +639,7 @@ class Body {
     this.w = new Float32Array(8); this.last = new Float32Array(10).fill(-9);
     this.blinkAt = 1 + Math.random() * 3; this.blinkT = -1; this.t = Math.random() * 100;
     this.eyeY = 0; this.eyeP = 0; this.sacY = 0; this.sacP = 0; this.sacAt = 0; this.mouth = 0; this.mouthTo = 0; this.oo = 0;
-    this.curl = { L: new Float32Array(CURL.relax), R: new Float32Array(CURL.relax) }; this.handSet = { L: null, R: null };
+    this.curl = { L: new Float32Array(12), R: new Float32Array(12) }; this.curl.L.set(posesOf(this.x).relax); this.curl.R.set(this.curl.L); this.handSet = { L: null, R: null };
     this.breath = 0; this.kind = [];
     const make = (part, mat, name) => {
       const g = geometryFor(part), mesh = new THREE.SkinnedMesh(g, mat);
@@ -644,7 +669,7 @@ class Body {
   redress() {
     const body = this.data.body, apron = this.wear.has('apron');
     this.mesh.geometry.setIndex(indexFor(body, this.lod, this.wear));
-    this.ch.m.abd = apron ? 0.19 : 0.05;                         // the skirt of the apron stands out: his hands hang beside it, not in it
+    this.ch.m.abd = apron ? 0.19 : this.data.file === 'lala' ? 0.15 : 0.05;                         // the skirt of the apron stands out: his hands hang beside it, not in it
     if (apron !== !!this.tucked && body.lods[0].groups.nobib) { this.tucked = apron; tuckCoat(this.mesh.geometry, body, apron); }
     if (this.hair) this.hair.geometry.setIndex(indexFor(this.data.hair, this.lod, this.wear));
   }
@@ -746,7 +771,7 @@ class Body {
     if (this.hair) apply(this.hair.geometry.attributes.position, this.data.hair, w, slack, this.slackSide, wink);
   }
   fingers(dt) {
-    const ch = this.ch, k = 1 - Math.exp(-9 * dt), A = ANIM_HANDS[ch.anim];
+    const ch = this.ch, k = 1 - Math.exp(-9 * dt), A = ANIM_HANDS[ch.anim], P = posesOf(this.x);
     for (const S of ['L', 'R']) {
       const sock = ch.sockets['hand' + S];
       let name = this.handSet[S];
@@ -755,8 +780,8 @@ class Body {
         for (const c of sock.children) if (c.visible) { held = c; break; }
         name = held ? (held.name === 'pad' || held.name === 'paper' || held.userData?.type === 'clipboard' ? 'pinch' : 'grip') : A ? A[S === 'L' ? 0 : 1] : 'relax';
       }
-      const to = Array.isArray(name) ? name : CURL[name] || CURL.relax, c = this.curl[S], n = name === 'relax' ? 0.05 : 0.015;
-      for (let i = 0; i < 11; i++) c[i] += (to[i] + n * Math.sin(this.t * 0.7 + i * 1.7 + ch.seed) - c[i]) * k;
+      const to = Array.isArray(name) ? name : P[name] || P.relax, c = this.curl[S], n = name === 'relax' ? 0.04 : 0.015;
+      for (let i = 0; i < 12; i++) c[i] += ((to[i] || 0) + (i > 10 ? 0 : n) * Math.sin(this.t * 0.7 + i * 1.7 + ch.seed) - c[i]) * k;
       curlHand(this.x, this.rest, S, c);
     }
   }
@@ -874,8 +899,23 @@ function swing(out, q, keep) {
   out.copy(q).multiply(_q2);
   return out.multiply(_qi.identity().slerp(_q, keep));
 }
+const posesOf = (x) => (x && x.inCR ? FINGERSET : CURL), FAN = [-1, -0.1, 0.75, 1.6], CLOSE = [-0.03, 0, 0.07, 0.17];
 function curlHand(x, rest, S, c) {
   const sg = S === 'R' ? -1 : 1;
+  if (x['inC' + S]) {
+    FINGERS.forEach((f, i) => {
+      const a = c[i * 2], b = c[i * 2 + 1];
+      // spread first, then bend; bent fingers do not spread, they close towards the root of the thumb
+      x[f + 'A' + S].quaternion.copy(rest[f + 'A' + S]).multiply(_q.setFromAxisAngle(AZ, FAN[i] * c[11])).multiply(_q.setFromAxisAngle(AY, sg * CLOSE[i] * Math.max(0, a))).multiply(_q.setFromAxisAngle(AX, sg * a));
+      x[f + 'B' + S].quaternion.copy(rest[f + 'B' + S]).multiply(_q.setFromAxisAngle(AX, sg * b));
+      x[f + 'C' + S].quaternion.copy(rest[f + 'C' + S]).multiply(_q.setFromAxisAngle(AX, sg * (b > 0 ? b * 0.62 : b * 0.3)));
+    });
+    // the root of the thumb: across the palm it turns its pulp to the fingers
+    x['thA' + S].quaternion.copy(rest['thA' + S]).multiply(_q.setFromAxisAngle(AZ, -c[10])).multiply(_q.setFromAxisAngle(AY, sg * 0.75 * c[10])).multiply(_q.setFromAxisAngle(AX, sg * c[8]));
+    x['thB' + S].quaternion.copy(rest['thB' + S]).multiply(_q.setFromAxisAngle(AX, sg * c[9] * 0.8));
+    x['thC' + S].quaternion.copy(rest['thC' + S]).multiply(_q.setFromAxisAngle(AX, sg * c[9]));
+    return;
+  }
   FINGERS.forEach((f, i) => {
     x[f + 'A' + S].quaternion.copy(rest[f + 'A' + S]).multiply(_q.setFromAxisAngle(AX, sg * c[i * 2]));
     x[f + 'B' + S].quaternion.copy(rest[f + 'B' + S]).multiply(_q.setFromAxisAngle(AX, sg * c[i * 2 + 1]));
@@ -928,12 +968,26 @@ export function undress(ch) {
   if (ch._onUndress) { const f = ch._onUndress; ch._onUndress = null; f(); }
 }
 
+/** A body with proportions of its own brings its measurements along: the skeleton takes them over exactly. */
+function measure(ch, given) {
+  const m = Object.assign(ch.m, given), b = ch.bones, sk = ch.sockets;
+  ch._shoulders = false; m.abd = undefined; ch.spec.build = -1;                                // (-1: whoever wears this skeleton next is measured again)
+  b.hips.position.y = m.hipY; b.spine.position.y = m.spineOff; b.chest.position.y = m.chestOff; b.neck.position.set(0, m.neckOff, -0.004 * m.k); b.head.position.set(0, m.headOff, 0.004 * m.k);
+  for (const [S, side] of [['L', -1], ['R', 1]]) {
+    b['shoulder' + S].position.set(side * m.shX, m.shY, 0); b['elbow' + S].position.y = -m.upper; b['hand' + S].position.y = -m.fore;
+    b['thigh' + S].position.x = side * m.hipX; b['knee' + S].position.y = -m.thigh; b['foot' + S].position.y = -m.shin;
+    sk['hand' + S].position.set(-side * 0.012 * m.k, -0.052 * m.k, -0.004 * m.k);
+  }
+  sk.back.position.set(0, 0.03 * m.k, 0.072 * m.k); sk.head.position.set(0, 0.28 * m.headH, -0.03 * m.headH);
+}
+
 function finish(job) {
   const f = files.get(job.file), ch = job.ch;
   waiting.delete(job);
   if (ch._dressJob !== job || !f || !f.data) return;
   let body;
   if (ch.refit && CHOSEN.test(job.file)) ch.refit(f.data.head.H, f.data.head.build);          // (a pooled avatar may have been somebody of another size)
+  if (ch.refit && f.data.head.m) measure(ch, f.data.head.m);
   try { body = new Body(ch, f.data, job.wear); } catch (err) { console.warn('[people] dress ' + job.key, err); return; }
   f.users++;
   if (ch.body) ch.body.dispose();
@@ -1103,19 +1157,19 @@ const _q3 = new THREE.Vector3(), worn = new Set();
 const D = PI / 180;
 const VIEW = {
   none: { p: [0.30, -0.62, -0.22], r: [70 * D, 0, 0], c: 'relax' },
-  torch: { p: [0.235, -0.205, -0.40], r: [52 * D, 10 * D, -6 * D], c: 'grip' },
-  tray: { p: [0.17, -0.27, -0.42], r: [80 * D, -20 * D, 74 * D], c: 'cup' },
+  torch: { p: [0.235, -0.205, -0.40], r: [50 * D, -13 * D, -16 * D], c: 'grip' },
+  tray: { p: [0.17, -0.27, -0.42], r: [29 * D, -68 * D, -97 * D], c: 'cup' },
   cup: { p: [0.15, -0.235, -0.41], r: [84 * D, 10 * D, 8 * D], c: 'cup' },
   phone: { p: [0.205, -0.10, -0.27], r: [128 * D, 24 * D, -26 * D], c: 'grip' },
-  reach: { p: [0.10, -0.16, -0.50], r: [92 * D, 6 * D, 62 * D], c: 'open' },
-  press: { p: [0.045, -0.105, -0.50], r: [94 * D, 8 * D, 60 * D], c: 'point' },
+  reach: { p: [0.10, -0.16, -0.50], r: [44 * D, 126 * D, 119 * D], c: 'open' },
+  press: { p: [0.045, -0.105, -0.50], r: [23 * D, 110 * D, 104 * D], c: 'point' },
   hold_hand: { p: [0.11, -0.215, -0.46], r: [86 * D, 14 * D, -58 * D], c: 'cup' },
   held: { p: [0.05, -0.17, -0.63], r: [0.28, -1.294, -1.675], c: 'held' },          // offered palm up, and somebody has it (higher: clear of the words)
-  grip_rail: { p: [0.17, -0.225, -0.44], r: [82 * D, 4 * D, 82 * D], c: 'grip' },
-  wall_palm: { p: [0.17, -0.10, -0.47], r: [138 * D, 0, 88 * D], c: 'flat' },
-  wall_knock: { p: [0.10, -0.075, -0.46], r: [120 * D, 0, 70 * D], c: 'fist' },
+  grip_rail: { p: [0.17, -0.225, -0.44], r: [9 * D, 104 * D, 99 * D], c: 'grip' },
+  wall_palm: { p: [0.17, -0.10, -0.47], r: [-21 * D, 89 * D, 170 * D], c: 'flat' },
+  wall_knock: { p: [0.10, -0.075, -0.46], r: [12 * D, 116 * D, 129 * D], c: 'fist' },
   ring_palm: { p: [0.075, -0.17, -0.40], r: [88 * D, 16 * D, -84 * D], c: 'open' },
-  reader: { p: [0.085, -0.13, -0.50], r: [98 * D, 4 * D, 66 * D], c: 'pinch' },
+  reader: { p: [0.085, -0.13, -0.50], r: [37 * D, 121 * D, 112 * D], c: 'pinch' },
 };
 
 /** The rig exists at once and is empty; the arms come into it when their file has. */
@@ -1128,14 +1182,14 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
   const st = {};
   for (const S of ['L', 'R']) {
     const v = VIEW.none;
-    st[S] = { name: 'none', from: null, k: 1, rate: 5, p: new THREE.Vector3(), r: new THREE.Quaternion(), p0: new THREE.Vector3(), q0: new THREE.Quaternion(), p1: new THREE.Vector3(), q1: new THREE.Quaternion(), c: new Float32Array(CURL.relax), t: Math.random() * 9 };
+    st[S] = { name: 'none', from: null, k: 1, rate: 5, p: new THREE.Vector3(), r: new THREE.Quaternion(), p0: new THREE.Vector3(), q0: new THREE.Quaternion(), p1: new THREE.Vector3(), q1: new THREE.Quaternion(), c: new Float32Array(12), t: Math.random() * 9 };
     target(st[S], S, v); st[S].p.copy(st[S].p1); st[S].r.copy(st[S].q1);
   }
   function target(s, S, v) {
     const sg = S === 'R' ? 1 : -1;
     s.p1.set(sg * v.p[0], v.p[1], v.p[2]);
     s.q1.setFromEuler(new THREE.Euler(v.r[0], sg * v.r[1], sg * v.r[2], 'YXZ'));
-    s.curl = CURL[v.c];
+    s.curl = v.c;
   }
   let want = 'hands', from = null, cuffs = null, cuffHex = null, extra = null, arms = null, sleeves = null, lent = null, x = null, rest = null, own = null, blood = 0, bloodWas = -1, tremble = 0, time = 0, dataH = null, skel = null, disposed = false;
   let sleeveHex = sleeve, lamp = null;
@@ -1190,7 +1244,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       restMatrix(data, i, _m); inv.push(new THREE.Matrix4().copy(_m).invert());
       let b = own[n];
       if (!b && n.startsWith('foreTw')) { b = new THREE.Object3D(); group.add(b); loose.push(b); x[n] = b; }
-      if (!b && /^(th|in|mi|ri|pi)[AB]/.test(n)) {
+      if (!b && /^(th|in|mi|ri|pi)[ABC]/.test(n)) {
         const pn = HELPER_PARENT(n);
         b = new THREE.Object3D(); b.name = 'v' + n;
         _m.premultiply(restMatrix(data, data.bones.indexOf(pn), _m2).invert());
@@ -1249,7 +1303,7 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       h.position.set(s.p.x + n * Math.sin(time * 61 + sg) + 0.0016 * Math.sin(time * 1.1 + sg), s.p.y + n * Math.sin(time * 53 + sg * 2) + 0.0022 * Math.sin(time * 1.45), s.p.z);
       h.quaternion.copy(s.r).multiply(_q.setFromAxisAngle(AZ, tremble * 0.02 * Math.sin(time * 47)));
       // the forearm comes from an elbow below the edge of the picture
-      _v.set(sg * 0.34, -0.50, -0.06); if (s.p.z > -0.3) _v.set(sg * 0.36, -0.36, 0.02);
+      _v.set(sg * 0.34, -0.50, -0.06); if (s.p.z > -0.3) _v.set(sg * 0.36, -0.36, 0.02); if (s.name === 'torch') _v.set(sg * 0.36, -0.36, 0.02);
       _w.copy(h.position).sub(_v).normalize();
       const el = own['elbow' + S];
       el.position.copy(h.position).addScaledVector(_w, -own.fore);
@@ -1258,8 +1312,8 @@ export function buildViewHands({ skin = 0xffffff, sleeve = null, torch = null } 
       const Y = _v.copy(_w).negate(), X = new THREE.Vector3().crossVectors(Y, zx).normalize(), Z = new THREE.Vector3().crossVectors(X, Y);
       el.quaternion.setFromRotationMatrix(_m.makeBasis(X, Y, Z));
       x['foreTw' + S].position.copy(el.position); x['foreTw' + S].quaternion.copy(el.quaternion);
-      const k = 1 - Math.exp(-14 * dt);
-      for (let i = 0; i < 11; i++) s.c[i] += (s.curl[i] + (0.03 + tremble * 0.05) * Math.sin(time * (0.9 + tremble * 20) + i * 1.3 + sg) * 0.5 - s.c[i]) * k;
+      const k = 1 - Math.exp(-14 * dt), P = posesOf(x), to = P[s.curl] || P.relax;
+      for (let i = 0; i < 12; i++) s.c[i] += ((to[i] || 0) + (i > 10 ? 0 : 1) * (0.03 + tremble * 0.05) * Math.sin(time * (0.9 + tremble * 20) + i * 1.3 + sg) * 0.5 - s.c[i]) * k;
       curlHand(x, rest, S, s.c);
       // whatever is held sits in the palm
       const so = sockets[S];

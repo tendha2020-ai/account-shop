@@ -21,20 +21,22 @@ import { makeCharacter } from './characters.js';
 export const LOOKS = {
   tendha: {
     key: 'tendha', name: 'TENDHA', height: 1.84, build: 0.94, file: 'tendha', face: 'tendha',
-    hands: { file: 'hands_tendha', skin: 0xffeade, sleeve: null, cuff: null, extra: null },
-    colors: { jacket: 0x232629, shirt: 0xece6da, trousers: 0x1b1b1e, shoes: 0x121214, hair: 0x2c2926 },
+    hands: { file: 'hands_tendha', skin: 0xc9c4c6, sleeve: null, cuff: null, extra: null },
+    colors: { jacket: 0x2e3843, shirt: 0xdee0e2, trousers: 0x252c35, shoes: 0x1a1d23, hair: 0x26262a },
+    band: { y: 0.46, x: 0.016, z: -0.002, rx: 0.0760, rz: 0.0780 },     // round his rolled-up cuff (setArmband)
   },
   lala: {
-    key: 'lala', name: 'LALA', height: 1.73, build: 0.99, file: 'lala', face: 'lala',
-    hands: { file: 'hands_long', skin: 0xf6eae0, sleeve: 0x2e3447, cuff: 0x20242f, extra: null },
-    colors: { jacket: 0x30333d, shirt: 0x30333d, trousers: 0x1e1f25, shoes: 0x7a1f1d, hair: 0xbb7c7a },
+    key: 'lala', name: 'LALA', height: 1.73, build: 1.05, file: 'lala', face: 'lala',
+    hands: { file: 'hands_long', skin: 0xf6eae0, sleeve: 0x686c8d, cuff: 0x44475c, extra: null },
+    colors: { jacket: 0x53556f, shirt: 0x53556f, trousers: 0x8d848d, shoes: 0x77211c, hair: 0xbb7c7a },
+    band: { y: 0.60, x: -0.008, z: 0, rx: 0.0770, rz: 0.0770 },
   },
   // ---- ANGELINA ----
   angelina: {
     key: 'angelina', name: 'ANGELINA', height: 1.70, build: 0.90, file: 'angelina', face: 'angelina',
     hands: { file: 'hands_angelina', skin: 0xffffff, sleeve: null, cuff: null, extra: null },
-    colors: { jacket: 0x1e252a, shirt: 0x1e252a, trousers: 0x2c1f1d, shoes: 0x191c1d, hair: 0xe01b37 },
-    band: { y: 0.60, z: 0, rx: 0.0318, rz: 0.0290 },                    // her bare upper arm, between shoulder and glove (setArmband)
+    colors: { jacket: 0x24262a, shirt: 0x24262a, trousers: 0x262629, shoes: 0x1e1f22, hair: 0x43403f },
+    band: { y: 0.66, x: 0, z: 0.003, rx: 0.0350, rz: 0.0360 },                   // round the ribbed sleeve, below the padded shoulder (setArmband)
     // head space, metres, R then L (measured)
     horns: [[0.058, 0.158, -0.035], [-0.058, 0.158, -0.035]], eyes: [[0.033, 0.066, -0.090], [-0.033, 0.066, -0.090]],
   },
@@ -53,9 +55,9 @@ export const FIT = {
   casey_1: { ...caseyFit, crown: [0.202, -0.032], back: 0.075 },
   casey_2: { ...caseyFit, crown: [0.204, -0.039], side: 0.092, back: 0.078 },
   casey_3: { ...caseyFit, crown: [0.196, -0.036], side: 0.108, back: 0.088, ears: [0.050, 0.108] },
-  tendha: { unit: 1.848, crown: [0.204, -0.066], brow: [0.130, -0.155], side: 0.093, back: 0.061, lips: -0.124, belt: [0.040, 0.170, -0.158], chest: -0.172, knee: -0.103, thigh: 0.082, sleeve: 0.030, ears: [0.050, 0.093], horn: [0.060, 0.152, -0.100, 0.096], stroke: 0 },
-  lala: { unit: 1.709, crown: [0.272, -0.047], brow: [0.130, -0.170], side: 0.125, back: 0.088, lips: -0.137, belt: [0.040, 0.165, -0.156], chest: -0.155, knee: -0.100, thigh: 0.077, sleeve: 0.032, ears: [0.050, 0.098], horn: [0.076, 0.200, -0.088, 0.118], stroke: 0.030 },
-  angelina: { unit: 1.699, crown: [0.235, 0.009], skull: 0.188, brow: [0.114, -0.135], side: 0.086, back: 0.078, lips: -0.099, belt: [0.040, 0.158, -0.134], chest: -0.142, knee: -0.092, thigh: 0.100, sleeve: 0.030, ears: [0.045, 0.091], horn: [0.056, 0.146, -0.035, 0.094], stroke: 0.030 },      // (crown: her bun; skull: the top of her head in front of it)
+  tendha: { unit: 1.848, crown: [0.199, -0.064], brow: [0.127, -0.151], side: 0.088, back: 0.060, lips: -0.121, belt: [0.040, 0.146, -0.145], chest: -0.155, knee: -0.078, thigh: 0.078, sleeve: 0.032, ears: [0.049, 0.088], horn: [0.058, 0.149, -0.098, 0.092], stroke: 0 },
+  lala: { unit: 1.709, crown: [0.249, -0.043], spikes: true, brow: [0.119, -0.156], side: 0.113, back: 0.081, lips: -0.125, belt: [0.040, 0.174, -0.172], chest: -0.164, knee: -0.090, thigh: 0.084, sleeve: 0.037, ears: [0.046, 0.089], horn: [0.070, 0.183, -0.081, 0.108], stroke: 0.030 },
+  angelina: { unit: 1.699, crown: [0.238, 0.010], skull: 0.184, brow: [0.112, -0.132], side: 0.083, back: 0.076, lips: -0.097, belt: [0.040, 0.172, -0.126], chest: -0.120, knee: -0.068, thigh: 0.094, sleeve: 0.033, ears: [0.044, 0.086], horn: [0.055, 0.143, -0.034, 0.090], stroke: 0.030 },      // (crown: her bun; skull: the top of her head in front of it)
 };
 
 /** The one place that turns a choice into a person of cast.js. Anything unknown is Casey. */
@@ -95,10 +97,8 @@ export function setArmband(character, slot) {
     b.name = 'armband'; b.castShadow = false; b.receiveShadow = true; b.raycast = () => {};
     character.bones.shoulderL.add(b);
   }
-  const k = character.m.k / 1.85, big = character.height > 1.75;
-  b.position.set(big ? 0.008 : 0.004, -character.m.upper * (big ? 0.46 : 0.60), 0.002); b.scale.set((big ? 0.075 : 0.072) * k, 0.030, (big ? 0.082 : 0.077) * k);   // round the sleeve as measured (his is rolled up)
-  if (character.height === LOOKS.lala.height) { b.position.z = -0.007; b.scale.set(0.080 * k, 0.030, 0.087 * k); }                       // a wide sleeve
-  if (character.height === LOOKS.angelina.height) { const f = LOOKS.angelina.band; b.position.set(0, -character.m.upper * f.y, f.z); b.scale.set(f.rx, 0.030, f.rz); }   // her bare arm
+  const f = (Object.values(LOOKS).find((l) => l.height === character.height) || LOOKS.tendha).band;
+  b.position.set(f.x, -character.m.upper * f.y, f.z); b.scale.set(f.rx, 0.030, f.rz);                             // round the sleeve as measured
   b.material.color.setHex(SLOT_COLOR[slot] ?? SLOT_COLOR[0]); b.visible = true;
 }
 
@@ -163,7 +163,7 @@ function stonePicture(img, S, hair, bare = null) {
   return cv;
 }
 /** Where the picture shows his neck and his arms: ink is no relief, the marble there is plain. */
-const INKED = /^(neck|shoulder|elbow|foreTw|hand|(th|in|mi|ri|pi)[AB])/;
+const INKED = /^(neck|shoulder|elbow|foreTw|hand|(th|in|mi|ri|pi)[ABC])/;
 /** and the pieces of his picture that are the neck up to the jaw: left, top, right, bottom */
 const NECK = [[0.262, 0, 0.46, 0.385], [0.225, 0, 0.35, 0.1], [0.225, 0.3, 0.35, 0.39], [0.12, 0.345, 0.345, 0.46], [0.26, 0.45, 0.345, 0.66], [0.705, 0.545, 0.815, 0.725]];
 function inkedSkin(data, S) {

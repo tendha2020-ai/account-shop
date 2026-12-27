@@ -241,7 +241,7 @@ export function pinchAt(actor, side, point, way, out = new THREE.Vector3()) {
 const _pa = new THREE.Vector3(), _pb = new THREE.Vector3();
 /** The end of one of somebody's fingers ('in' 'mi' 'ri' 'pi' 'th'), in the world; null while they have no hands to speak of. */
 export function fingertip(actor, side, finger, out = new THREE.Vector3()) {
-  const x = actor && actor.character && actor.character.body && actor.character.body.x, b = x && x[finger + 'B' + side];
+  const x = actor && actor.character && actor.character.body && actor.character.body.x, b = x && (x[finger + 'C' + side] || x[finger + 'B' + side]);
   return b ? b.localToWorld(out.set(0, -0.022, 0)) : null;
 }
 const _pp = new THREE.Vector3();

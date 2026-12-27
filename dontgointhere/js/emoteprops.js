@@ -497,7 +497,7 @@ KITS.boxing = {
 
 /* ------------------------------------------------------------------------------------ LALA 3: the headphones */
 /** The band and the cups press the spikes down: which points of the hair, where they are and where they go (metres from the head joint). The numbers are those of the headphones in `step`. */
-const BAND = { z: -0.006, y: 0.130, a: 0.104, b: 0.111, cup: 0.070, in: 0.096 };
+const BAND = { z: -0.006, y: 0.119, a: 0.095, b: 0.1015, cup: 0.064, in: 0.088 };
 function spikes(body) {
   const h = body && body.hair; if (!h) return null;
   const sk = body.skeleton, m = sk.boneInverses[sk.bones.findIndex((b) => b.name === 'head')], attr = h.geometry.attributes.position, P = body.data.hair.pos, I = [], D = []; if (!m || attr.array === P) return null;
@@ -524,9 +524,9 @@ KITS.quiet = {
     k.phones = k.mesh(g); k.soft(40); k.fx(16);
   },
   step(k, b, s) {
-    const u = J.k / 1.709, up = ss(2.12, 2.5, b) * (1 - ss(15.55, 15.95, b)), W = k.phones, fit = fitOf(s.ch), own = fit.crown[0] > 0.26, fx = own ? 1 : (fit.side / J.s + 0.002) / 0.095, fy = own ? 1 : ((fit.skull || fit.crown[0]) / J.s - 0.063) / 0.155;
+    const u = J.k / 1.709, up = ss(2.12, 2.5, b) * (1 - ss(15.55, 15.95, b)), W = k.phones, fit = fitOf(s.ch), own = !!fit.spikes, fx = own ? 0.915 : (fit.side / J.s + 0.002) / 0.095, fy = own ? 0.915 : ((fit.skull || fit.crown[0]) / J.s - 0.063) / 0.155;
     // round the neck, the cups forward on the folds of the hood → over the spikes, on the ears
-    const n = on(J.chest, 0, 0.158 * u, -0.045 * u), nx = n[0], ny = n[1], nz = n[2], h = on(J.head, 0, (own ? 0.088 : 0.075) * u, -0.006 * u), over = sin(up * PI) * 0.11;
+    const n = on(J.chest, 0, 0.158 * u, -0.045 * u), nx = n[0], ny = n[1], nz = n[2], h = on(J.head, 0, (own ? 0.081 : 0.075) * u, -0.006 * u), over = sin(up * PI) * 0.11;
     W.position.set(mix(nx, h[0], up), mix(ny, h[1], up) + over, mix(nz, h[2], up) + over * 0.4);
     _q.set(J.chest.q[0], J.chest.q[1], J.chest.q[2], J.chest.q[3]).multiply(_q2.setFromAxisAngle(_p.set(1, 0, 0), 1.35)); W.quaternion.set(J.head.q[0], J.head.q[1], J.head.q[2], J.head.q[3]); _q.slerp(W.quaternion, up); W.quaternion.copy(_q); if (fit.skull) W.quaternion.multiply(_q.setFromAxisAngle(_p.set(1, 0, 0), -0.30 * up));      // the band in front of a bun
     W.scale.setScalar(u * mix(1.12, 1.20, up)); W.scale.y *= (1 + 0.06 * up) * mix(1, fy, up); W.scale.x *= (1 + 0.38 * sin(up * PI)) * mix(1, fx, up);
@@ -705,7 +705,7 @@ function dustAt(F, W, b, at, spb, x, y, z, ...r) { const t = (b - at) * spb; if 
 const MOPC = rgb(0xd9d4c4), MOPD = rgb(0xb9b3a2), TUBE = rgb(0xa9d8d2), PN = [0, 0, 0, 1];
 /** Where the pan is and how it lies (its turn goes straight into the mesh). It lies open side up on the floor and open side down on the head. */
 function panAt(b, k, s, near) {
-  const q = k.pan.quaternion, P = k.r, fit = fitOf(s.ch), C0 = fit.crown[0] / J.s - (fit.crown[0] > 0.26 ? 0.095 : 0.070), C2 = Math.min(-0.012, fit.crown[1] / J.s * 0.7);
+  const q = k.pan.quaternion, P = k.r, fit = fitOf(s.ch), C0 = fit.crown[0] / J.s - (fit.spikes ? 0.087 : 0.070), C2 = Math.min(-0.012, fit.crown[1] / J.s * 0.7);
   PN[3] = ss(12.55, 12.80, b);
   if (b < 17) { PN[0] = P.x; PN[1] = 0.006 + 0.03 * Math.abs(sin((b - 12.6) * 9)) * Math.exp(-(b - 12.6) * 5); PN[2] = P.z; const j = b < 14 ? 0 : 0.10 * (hit9(b, 15) + hit9(b, 16)); PN[1] += j * 0.4; q.setFromEuler(_e.set(j * 1.5, 2.6, 0)); if (b < 12.5) PN[3] = 0; return PN; }
   // on the head: upside down, a little forward and to one side
